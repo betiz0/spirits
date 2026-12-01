@@ -161,6 +161,15 @@ bun scripts/managed-pi-compat/run.ts \
 
 `Compatibility met` の読み方には落とし穴がある。ランナーの定義では role / `/clear` / model のマトリクス行は「1 つでも目的が観測されれば confirmed」で、何個観測できたかは本文の行数にしか出ない。また `host-upgrade` の側は `confirmed` か `limited` を成功と数えるが、`managed-pi-compatibility` と実装は必須観測の `confirmed` を要求する。本変更は実装と同じ `Compatibility met` を正とし、この食い違いは直さない。判定の根拠として、必須観測の確認状況 (`## Required observations not confirmed` が `none` であること) と `not-run` の各行を必ず読む。
 
+セルを実行する子プロセスは固定版の Bun に対して作った実測で動いている。版が上がったら次を固定版 (`process.execPath` が対象版の実行ファイルになる場所) で実測し、外れていたらこの手順の修正として扱う:
+
+- `BUN_BE_BUN=1` と `--no-env-file run -` で `.ts` の本文が起動し、初回応答が速いこと (本文は標準入力から与えられ、子はディスク上のファイルを要しない)
+- セッションの作業ディレクトリに `.env` と preload 付き `bunfig.toml` を置いたとき、子側の `process.env` に `.env` の値が入らず、preload が残すファイルが無いこと
+- 見張り Worker の EOF: 親を `SIGKILL` したときに子が数秒以内に消えること (孤児が残らない)
+- 成否確定の待機に対して、セルが登録した 0ms タイマーが先に発火すること (成否を組み立てる前の猶予が意味を持つのは、発火が間に合うときだけ)
+
+この 4 つのうち上 3 つは 6. のランナーが項目として測る (`tsrepl cell child observations`、`cell child ignores the project .env and preload`、`no orphan cell child when the host is killed`、加えて `tsrepl cell cut short by timeout loses its state` と `tsrepl cell child survives an escaped failure`)。公式モードを 1 回通せば同じ手順で再検証され、数値は結果 JSON の `data` に残る。0ms タイマーの順序だけがテスト側の観測で、`packages/spirits/test/child-entry.test.ts` の「`setTimeout(0)` の throw が発生元セルの error になる」ケースがそれを固定している (順序が変わればこのケースが落ちる)。
+
 ### 7. ビルドした起動役を対話起動で確認する
 
 ```sh

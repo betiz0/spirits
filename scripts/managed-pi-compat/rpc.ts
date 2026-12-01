@@ -32,6 +32,13 @@ export interface RpcRecord {
 	success?: boolean;
 	error?: string;
 	data?: unknown;
+	/**
+	 * Wall-clock milliseconds when the probe read this line (staged probes only).
+	 *
+	 * The host stamps nothing that times a tool call, and the span between a cell starting and answering
+	 * is the only way to see what a cell costs on top of the host.
+	 */
+	at?: number;
 	[key: string]: unknown;
 }
 
@@ -55,11 +62,21 @@ export interface RpcProbeResult {
 	exitCode: number;
 	/** Set by the abort probe: whether the abort request reached the process' stdin. */
 	abortSent?: boolean;
+	/** Set by a staged probe that killed its own process: the wall clock of the kill. */
+	killedAt?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 /** How often a staged probe looks at the records its background reader has collected. */
 const STAGE_POLL_MS = 10;
+/** How long a process the probe killed is given to be seen dead before the probe stops waiting. */
+const EXIT_AFTER_KILL_MS = 5_000;
+
+function killAgain(child: { kill(signal?: string | number): void }): number {
+	child.kill(9);
+	// The exit code of a process the probe killed twice is not a verdict about the product.
+	return -1;
+}
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -162,6 +179,13 @@ export interface StagedRpcProbeOptions {
 	env: Record<string, string | undefined>;
 	stages: readonly RpcStep[];
 	timeoutMs?: number;
+	/**
+	 * End the process with `SIGKILL` once the records show the moment the probe needed.
+	 *
+	 * Some behaviour only exists when a process dies without a chance to clean up, and no polite request
+	 * does that. The time is returned so the caller measures whatever survived against it.
+	 */
+	externalKillWhen?: (records: readonly RpcRecord[], since: number) => boolean;
 }
 
 /**
@@ -207,7 +231,9 @@ export async function runStagedRpcProbe(options: StagedRpcProbeOptions): Promise
 				buffer = buffer.slice(newline + 1);
 				if (!line.trim()) continue;
 				try {
-					records.push(JSON.parse(line) as RpcRecord);
+					const record = JSON.parse(line) as RpcRecord;
+					record.at = Date.now();
+					records.push(record);
 				} catch {
 					records.push({ type: "invalid-json", raw: line });
 				}
@@ -215,6 +241,7 @@ export async function runStagedRpcProbe(options: StagedRpcProbeOptions): Promise
 		}
 		ended = true;
 	})();
+	let killedAt: number | undefined;
 	for (const stage of options.stages) {
 		const since = records.length;
 		const expected = new Set(stage.requests.map((request) => request.id));
@@ -227,6 +254,10 @@ export async function runStagedRpcProbe(options: StagedRpcProbeOptions): Promise
 			for (const record of records.slice(since)) {
 				if (record.type === "response" && record.id) expected.delete(record.id);
 			}
+			if (records.length > since && killedAt === undefined && options.externalKillWhen?.(records, since)) {
+				killedAt = Date.now();
+				child.kill(9);
+			}
 			const satisfied =
 				stage.waitFor === undefined ? expected.size === 0 : records.length > since && stage.waitFor(records, since);
 			if (satisfied || ended || Date.now() >= deadline) break;
@@ -235,10 +266,15 @@ export async function runStagedRpcProbe(options: StagedRpcProbeOptions): Promise
 		if (ended) break;
 	}
 	child.stdin.end();
-	const exitCode = await child.exited;
+	// A probe that killed its own process must not hold the run open: whatever the process was doing when it
+	// died has no reason to stop politely, and the second kill is the same death the probe already chose.
+	const exitCode =
+		killedAt === undefined
+			? await child.exited
+			: await Promise.race([child.exited, sleep(EXIT_AFTER_KILL_MS).then(() => killAgain(child))]);
 	await readStderr;
 	await drainStdout;
-	return { records, stderr, exitCode };
+	return { records, stderr, exitCode, killedAt };
 }
 
 /**

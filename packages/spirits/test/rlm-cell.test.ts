@@ -120,8 +120,15 @@ test("tool description unchanged without host fns", () => {
 test("tool abort propagates to child", async () => {
 	const controller = new AbortController();
 	let spawnSignal: AbortSignal | undefined;
+	// The abort has to arrive while the child session is running. A cell now has a process to start before it
+	// reaches `rlm`, so "after a tick" is no longer inside the child's run.
+	let childStarted = () => {};
+	const childRunning = new Promise<void>((resolve) => {
+		childStarted = resolve;
+	});
 	const spawn: SpawnFn = (params) => {
 		spawnSignal = params.signal;
+		childStarted();
 		return new Promise((resolve) => {
 			params.signal.addEventListener("abort", () => resolve(abortedResult()), { once: true });
 		});
@@ -129,7 +136,7 @@ test("tool abort propagates to child", async () => {
 	const tool = makeRlmTool(spawn);
 
 	const promise = executeCell(tool, 'return await rlm("x")', { signal: controller.signal });
-	await tick();
+	await childRunning;
 	controller.abort();
 	const result = await promise;
 

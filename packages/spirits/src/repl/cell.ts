@@ -18,8 +18,8 @@ import {
 	formatSyntaxError,
 } from "./format.ts";
 import { isRecord } from "./guards.ts";
-import type { CellMetrics, CellOutcome, ToolCallRecord } from "./metrics.ts";
-import type { HostFnCallable, HostFnRegistry, HostFnScope } from "./registry.ts";
+import { emptyCellMetrics, type CellMetrics, type CellOutcome, type ToolCallRecord } from "./metrics.ts";
+import type { CellToolContext, HostFnCallable, HostFnRegistry, HostFnScope } from "./registry.ts";
 import {
 	spillNotice,
 	spillReason,
@@ -47,6 +47,15 @@ export interface CellOptions {
 export interface ReplOptions {
 	/** Destination for the whole text of a truncated result. Defaults to a file in `os.tmpdir()`. */
 	writeOutput?: SpillWriter;
+	/**
+	 * Wait between the cell finishing and its result being confirmed, inside the cell's own async
+	 * context. Return the error text of a failure that named this cell as its source during that
+	 * wait; the cell then fails instead of returning its value, and `_` stays where it was.
+	 *
+	 * The cell child supplies it (design D5): a failure the cell started only reveals itself after the
+	 * value is already in hand. Without a settle hook the result is confirmed as soon as it lands.
+	 */
+	settle?: () => Promise<string | undefined>;
 }
 
 /** `Repl.run` result: the formatted text plus the measurement of the cell that produced it. */
@@ -70,11 +79,12 @@ function cellMetrics(
 ): CellMetrics {
 	const { result } = evaluation;
 	return {
+		// A cell the Pi process ran itself caught nothing and lost nothing, because there was no second process to
+		// catch in or lose. The cell child fills those fields in for the cells it runs (design D3).
+		...emptyCellMetrics(options.code, Date.now() - startedAt),
 		outcome: evaluation.outcome,
-		durationMs: Date.now() - startedAt,
 		timeoutMs: resolveCellTimeouts(options.timeout).cellMs ?? null,
 		reset: options.reset === true,
-		codeChars: options.code.length,
 		valueChars: result.details.value?.length ?? 0,
 		printedChars: result.details.printed?.length ?? 0,
 		outputChars: result.raw.length,
@@ -89,6 +99,9 @@ interface CellState {
 	hostFns: Map<string, HostFnCallable>;
 	value: unknown;
 }
+
+/** What waiting on the cell produced: its value, or a failure that took the cell instead. */
+type CellSettled = { kind: "value"; value: unknown } | { kind: "captured"; text: string };
 
 export interface CellTimeouts {
 	/** Cell-wide cutoff. `undefined` (no timeout specified) means the cell is never cut off. */
@@ -107,7 +120,13 @@ export function resolveCellTimeouts(timeout: number | undefined): CellTimeouts {
 	return { cellMs, syncMs: Math.min(cellMs ?? DEFAULT_SYNC_WATCHDOG, DEFAULT_SYNC_WATCHDOG) };
 }
 
-function clampCellTimeout(timeout: number | undefined): number | undefined {
+/**
+ * The cell-wide cutoff a request gets, or `undefined` when the request means "never".
+ *
+ * Exported because the parent enforces the same number for a different reason: it is waiting for a process that
+ * may have stopped running cell code, and its own deadline has to agree with the one the child was told about.
+ */
+export function clampCellTimeout(timeout: number | undefined): number | undefined {
 	// Only a value that is not a number, and NaN, mean "no timeout". `Infinity` clamps to the
 	// maximum like any other oversized value, so the log still reports a `timeoutMs`.
 	if (typeof timeout !== "number" || Number.isNaN(timeout)) {
@@ -120,12 +139,14 @@ export class Repl {
 	readonly #registry: HostFnRegistry;
 	readonly #context: ReplContext;
 	readonly #writeOutput: SpillWriter;
+	readonly #settle: (() => Promise<string | undefined>) | undefined;
 	readonly #storage = new AsyncLocalStorage<CellState>();
 	#tail: Promise<unknown> = Promise.resolve();
 
 	constructor(registry: HostFnRegistry, options: ReplOptions = {}) {
 		this.#registry = registry;
 		this.#writeOutput = options.writeOutput ?? spillToTempFile;
+		this.#settle = options.settle;
 		this.#context = new ReplContext({
 			registry,
 			resolveHostFn: (name) => this.#storage.getStore()?.hostFns.get(name),
@@ -133,7 +154,7 @@ export class Repl {
 	}
 
 	/** Serialize cells and run one. `toolContext` supplies cwd, signal, and executeTool. */
-	async run(options: CellOptions, toolContext: ExtensionToolContext): Promise<CellRunResult> {
+	async run(options: CellOptions, toolContext: CellToolContext): Promise<CellRunResult> {
 		const previous = this.#tail;
 		let release: () => void = () => {};
 		this.#tail = new Promise<void>((resolve) => {
@@ -148,7 +169,7 @@ export class Repl {
 	}
 
 	/** One cell run: the model-facing result plus the measurement of the same cell. */
-	async #runCell(options: CellOptions, toolContext: ExtensionToolContext): Promise<CellRunResult> {
+	async #runCell(options: CellOptions, toolContext: CellToolContext): Promise<CellRunResult> {
 		const startedAt = Date.now();
 		const toolCalls: ToolCallRecord[] = [];
 		const spill: { outcome?: SpillOutcome } = {};
@@ -158,7 +179,7 @@ export class Repl {
 
 	async #evaluate(
 		options: CellOptions,
-		toolContext: ExtensionToolContext,
+		toolContext: CellToolContext,
 		toolCalls: ToolCallRecord[],
 		spill: { outcome?: SpillOutcome },
 	): Promise<Evaluation> {
@@ -206,12 +227,25 @@ export class Repl {
 		}
 
 		try {
-			const returned = await this.#storage.run(state, async () => {
+			// The settle wait runs inside the storage scope: a failure that arrives during it has to
+			// still carry this cell's context, or it cannot be attributed to the cell it came from.
+			const settled = await this.#storage.run(state, async (): Promise<CellSettled> => {
 				const script = new vm.Script(transpiled.code, { filename: CELL_FILENAME });
 				const execution = script.runInContext(this.#context.context, { timeout: syncMs }) as Promise<unknown>;
-				return await raceTermination(execution, cellMs, timeoutError, controller.signal, abortError);
+				const returned = await raceTermination(execution, cellMs, timeoutError, controller.signal, abortError);
+				const captured = this.#settle === undefined ? undefined : await this.#settle();
+				return captured === undefined
+					? { kind: "value", value: typeof returned === "undefined" ? state.value : returned }
+					: { kind: "captured", text: captured };
 			});
-			const value = typeof returned === "undefined" ? state.value : returned;
+			if (settled.kind === "captured") {
+				return {
+					result: await this.#spillFormatted(formatFailure(settled.text), spill),
+					outcome: "error",
+					underscoreSet: false,
+				};
+			}
+			const value = settled.value;
 			// Only a cell that produced a value moves `_`. A print-only cell leaves it, and a failing
 			// cell never reaches this line.
 			const underscoreSet = typeof value !== "undefined";
@@ -392,7 +426,7 @@ function terminationMessage(timeouts: CellTimeouts, reason: TerminationReason): 
 	lines.push("`reset: true` でコンテキストを初期化できます。");
 	lines.push(
 		reason === "sync"
-			? "提案: 処理を `await` を含む単位へ分割してください(例: 大きなループを数行ごとに `await null` で区切る、または `timeout` を指定する)。"
+			? "提案: セルを分けるか、1 セルの入力を小さくしてください。"
 			: "提案: reset: true で再生成するか、timeout を増やして再実行してください。",
 	);
 	return lines.join("\n");

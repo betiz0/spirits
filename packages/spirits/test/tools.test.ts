@@ -10,7 +10,10 @@ import { OUTPUT_LIMIT } from "../src/repl/format.ts";
 import { createShHostFn } from "../src/repl/hostfns.ts";
 import { createRlmHostFn } from "../src/rlm/hostfn.ts";
 import type { SpawnParams } from "../src/rlm/spawn.ts";
-import { createTsreplTool, TSREPL_PROMPT_SNIPPET } from "../src/tools.ts";
+import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { CHILD_TMPDIR_PREFIX } from "../src/repl/supervisor.ts";
+import { createTsreplTool, registerTsrepl, TSREPL_PROMPT_SNIPPET, type TsreplTool } from "../src/tools.ts";
 import { sessionEntryToContextMessages, SessionManager } from "./pi-runtime/session-manager.ts";
 import { FakePi } from "./routing/fake-pi.ts";
 import { makeToolContext } from "./support.ts";
@@ -25,6 +28,65 @@ function textOf(result: { content: readonly unknown[] }): string {
 	}
 	return "";
 }
+
+/** The cell child directories the temporary root holds right now. */
+function childDirectories(): string[] {
+	return readdirSync(tmpdir()).filter((name) => name.startsWith(CHILD_TMPDIR_PREFIX));
+}
+
+// The supervisor starts the child at the first cell, not when the tool is built: a session that never runs a
+// cell should not leave a process and a directory behind, and the extension registers this tool on every
+// startup.
+test("ツール登録時点では子を起動しない", async () => {
+	const before = childDirectories().length;
+	const pi = new FakePi();
+	registerTsrepl(asExtensionApi(pi));
+	const tool = pi.tools.find((entry) => entry.name === "tsrepl") as unknown as TsreplTool | undefined;
+	if (tool === undefined) throw new Error("the extension registered no tsrepl tool");
+	expect(childDirectories().length).toBe(before);
+
+	await tool.execute("id", { code: "return 1" }, undefined, undefined, makeToolContext());
+	expect(childDirectories().length).toBeGreaterThan(before);
+
+	// The session ending is what stops it again.
+	for (const handler of pi.handlers.get("session_shutdown") ?? []) {
+		await handler({ type: "session_shutdown" } as never, undefined as never);
+	}
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(childDirectories().length).toBe(before);
+}, 30_000);
+
+test("切り替えが取り消されたら子は生き残る", async () => {
+	// The host lets an extension answer `cancel` to a switch and to a fork, and then the session carries on. A
+	// cell process closed at that point would leave a session that stayed put without its `globalThis` and `_`,
+	// so only the point after the transition is watched (design D2).
+	const pi = new FakePi();
+	registerTsrepl(asExtensionApi(pi));
+	const tool = pi.tools.find((entry) => entry.name === "tsrepl") as unknown as TsreplTool | undefined;
+	if (tool === undefined) throw new Error("the extension registered no tsrepl tool");
+	expect(pi.handlersFor("session_before_switch")).toBe(0);
+	expect(pi.handlersFor("session_before_fork")).toBe(0);
+
+	const first = await tool.execute(
+		"id",
+		{ code: "globalThis.acrossSwitch = 7; return 1" },
+		undefined,
+		undefined,
+		makeToolContext(),
+	);
+	expect(textOf(first)).toContain("1");
+
+	// The transition is announced and then called off. Nothing was subscribed to it, so the child is still the
+	// one that holds the state the first cell left behind.
+	for (const event of ["session_before_switch", "session_before_fork"]) {
+		for (const handler of pi.handlers.get(event) ?? []) {
+			await handler({ type: event } as never, undefined as never);
+		}
+	}
+	const second = await tool.execute("id", { code: "return acrossSwitch" }, undefined, undefined, makeToolContext());
+	expect(textOf(second)).toContain("7");
+	await tool.close();
+}, 30_000);
 
 test("tool schema", () => {
 	const tool = createTsreplTool();
@@ -74,6 +136,30 @@ test("description states the new limits", () => {
 	]) {
 		expect(description).toContain(needle);
 	}
+});
+
+// What the model has to know about a cell that runs beside it: where it runs, what happens to a failure that
+// escapes it, what a lost child takes with it, and what a cutoff costs.
+test("案内の掲載", () => {
+	const description = createTsreplTool().description;
+	for (const needle of [
+		"別の子プロセス",
+		"セルから抜け出した失敗",
+		"`globalThis` と `_` は失われます",
+		"自動で再実行しません",
+		"子ごと終了させます",
+		"作業ディレクトリと環境変数は子に留まり",
+	]) {
+		expect(description).toContain(needle);
+	}
+});
+
+test("プロセス全体が応答しなくなる旨を含まない", () => {
+	// The sentence described a cell that could take the host down with it. A cell no longer shares that
+	// process, and telling the model otherwise would keep it away from the one shape that needs trying.
+	const description = createTsreplTool().description;
+	expect(description).not.toContain("プロセス全体");
+	expect(description).not.toContain("応答しなく");
 });
 
 test("timeout parameter description matches the new limits", () => {
@@ -132,26 +218,106 @@ test("tsrepl_cell entry is appended per cell", async () => {
 
 	const cells = cellEntries(pi);
 	expect(cells.length).toBe(2);
+	// The entry is the whole per-cell measurement, including the four fields the cell child process fills in.
+	// These two cells caught nothing on the way, so the child reported nothing to report.
 	expect(Object.keys(cells[0]).sort()).toEqual([
+		"captures",
+		"childExit",
 		"codeChars",
 		"durationMs",
 		"outcome",
 		"outputChars",
+		"pendingHostFns",
 		"printedChars",
 		"reset",
 		"spill",
+		"stateLost",
 		"timeoutMs",
 		"toolCalls",
 		"truncated",
 		"underscoreSet",
 		"valueChars",
 	]);
+	expect(cells[0].captures).toEqual([]);
+	expect(cells[0].stateLost).toBe(false);
+	expect(cells[0].childExit).toBeNull();
+	expect(cells[0].pendingHostFns).toEqual([]);
 	expect(cells[0].outcome).toBe("ok");
 	expect(cells[0].timeoutMs).toBeNull();
 	expect(cells[0].toolCalls).toEqual([]);
 	expect(cells[0].underscoreSet).toBe(true);
 	expect(cells[1].outcome).toBe("error");
 });
+
+// The four ways a cell child speaks about itself, read off the entry the tool appends rather than off the
+// child's own report: a rejection nobody attributed, a failure that arrived after its cell answered, a child
+// that ended itself, and a child the supervisor had to stop.
+test("子実行のフィールドが載る", async () => {
+	const pi = new FakePi();
+	const tool = createTsreplTool({ pi });
+	try {
+		await tool.execute("id", { code: "Promise.reject(new Error('entry-rejection')); return 1;" }, undefined, undefined, makeToolContext());
+		expect(cellEntries(pi)[0].captures).toEqual([{ kind: "rejection", phase: "assembling", attributed: false }]);
+		expect(cellEntries(pi)[0].stateLost).toBe(false);
+
+		await tool.execute("id", { code: "setTimeout(() => { throw new Error('entry-late'); }, 40); return 2;" }, undefined, undefined, makeToolContext());
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		await tool.execute("id", { code: "return 3;" }, undefined, undefined, makeToolContext());
+		expect(cellEntries(pi)[2].captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true }]);
+
+		// A cell that ends its own process: the loss is recorded, and the cell that asked for it is the failure.
+		const exited = await tool.execute(
+			"id",
+			{ code: 'const p = await use("node:process"); p.exit(0);' },
+			undefined,
+			undefined,
+			makeToolContext(),
+		);
+		expect(exited.isError).toBeTruthy();
+		const selfExit = cellEntries(pi)[3];
+		expect(selfExit.childExit).toEqual({ code: 0, signal: null });
+		expect(selfExit.stateLost).toBe(true);
+		expect(selfExit.outcome).toBe("error");
+
+		// A loop before the first `await` is the one the vm can stop. A loop after it runs outside the vm's
+		// reach, and the cell that will not stop is stopped together with its process.
+		const stuck = await tool.execute(
+			"id",
+			{ code: "await Promise.resolve(); while (true) {}", timeout: 600 },
+			undefined,
+			undefined,
+			makeToolContext(),
+		);
+		expect(stuck.isError).toBeTruthy();
+		const killed = cellEntries(pi).at(-1) as CellMetrics;
+		expect(killed.outcome).toBe("timeout_cell");
+		expect(killed.stateLost).toBe(true);
+		expect(killed.childExit?.signal).toBe("SIGKILL");
+		// A rejection the cell raised while it was still running is recorded with that cell's phase, not as a late
+		// arrival: the entry says where the fact was seen, and `attributed` says whether a source was proved.
+		await tool.execute(
+			"id",
+			{
+				code: "Promise.reject(new Error('entry-during-run')); await new Promise((resolve) => setTimeout(resolve, 150)); return 8;",
+			},
+			undefined,
+			undefined,
+			makeToolContext(),
+		);
+		const duringRun = cellEntries(pi).at(-1) as CellMetrics;
+		expect(duringRun.outcome).toBe("ok");
+		expect(duringRun.captures).toEqual([{ kind: "rejection", phase: "running", attributed: false }]);
+
+		// The measurement carries no exception text, code, or value from any of these.
+		const recorded = JSON.stringify(cellEntries(pi));
+		expect(recorded).not.toContain("entry-rejection");
+		expect(recorded).not.toContain("entry-late");
+		expect(recorded).not.toContain("entry-during-run");
+		expect(recorded).not.toContain("while (true)");
+	} finally {
+		await tool.close();
+	}
+}, 30_000);
 
 test("tsrepl_cell entry has no cell contents", async () => {
 	const pi = new FakePi();

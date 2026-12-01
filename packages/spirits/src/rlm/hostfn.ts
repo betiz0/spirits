@@ -14,8 +14,8 @@ import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-codi
 import type { PiModel, ThinkingLevel } from "../types/host.ts";
 import { MODEL_SPEC_SEPARATOR } from "../constants.ts";
 import { isRecord } from "../repl/guards.ts";
-import type { HostFnCallable, HostFnEntry, HostFnScope } from "../repl/registry.ts";
-import { createTsreplTool } from "../tools.ts";
+import { piToolContext, type HostFnCallable, type HostFnEntry, type HostFnScope } from "../repl/registry.ts";
+import { createTsreplTool, type TsreplTool } from "../tools.ts";
 import { depthLimitError, resolveChildMaxDepth, RLM_MAX_CHILD_DURATION_MS } from "./depth.ts";
 import { buildRlmGuidance } from "./guidance.ts";
 import type { RlmOutcome, RlmRunResult, RlmTokens, SpawnParams } from "./spawn.ts";
@@ -98,7 +98,10 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 		create(scope: HostFnScope): HostFnCallable {
 			return async (prompt: unknown, opts?: unknown): Promise<string> => {
 				const started = Date.now();
-				const model = scope.toolContext.model;
+				// `rlm` reads the session and the model of the run that asked for it, both of which live in the Pi
+				// process. A cell in the child process reaches it as a proxy, never as this entry.
+				const host = piToolContext(scope);
+				const model = host.model;
 				// The recorded model is the one the child actually got, and only when a child session was
 				// created: a call that stopped before `spawn` records null for every model field.
 				const appendUsage = (outcome: RlmOutcome, sessionId: string | null, record?: UsageRecord): void => {
@@ -155,6 +158,9 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 				// signal handed to `spawn`. A child that still reports `completed` after the timer fired is
 				// a child that finished, so its answer wins over the limit.
 				const limit = newChildDurationLimit(childDurationLimitMs, scope.signal);
+				// Declared outside the region below because its `finally` is what stops the cell process this
+				// tool owns, and a tool that was never created has nothing to stop.
+				let childTool: TsreplTool | undefined;
 				// Everything from here runs inside the region whose `finally` hands the turn to the next
 				// caller, so no throw on this side of `spawn` can leave the queue occupied (Decision 4).
 				try {
@@ -162,13 +168,13 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 					// successful response are read at the moment the child starts, not when the cell asked.
 					let child: ChildTarget;
 					try {
-						child = resolveChildModel(model, scope.toolContext);
+						child = resolveChildModel(model, host);
 					} catch (error) {
 						appendUsage("error", null);
 						throw error;
 					}
 					const childMax = resolveChildMaxDepth(maxDepth, parsed.requestedMaxDepth);
-					const childTool = createTsreplTool({
+					childTool = createTsreplTool({
 						// The same resolver, so a child that delegates again never sees a virtual model either.
 						hostFns: [
 							createRlmHostFn({ pi, depth: depth + 1, maxDepth: childMax, spawn, resolveChildModel }),
@@ -186,7 +192,7 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 					};
 					// The level the routing resolved for the parent's run wins; without one the child runs at
 					// the level the parent session selected, as it did before routing knew about levels.
-					const childThinkingLevel = child.thinkingLevel ?? scope.toolContext.thinkingLevel;
+					const childThinkingLevel = child.thinkingLevel ?? host.thinkingLevel;
 					if (childThinkingLevel !== undefined) {
 						params.thinkingLevel = childThinkingLevel;
 					}
@@ -213,6 +219,10 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 					}
 					throw errorFromResult(result, childModel);
 				} finally {
+					// The child session is over, so its cell process is too. Leaving it would hold a process and a
+					// temporary directory for the rest of the parent session, which is not a conversation this run
+					// is part of.
+					void childTool?.close();
 					limit.stop();
 					releaseOnce();
 				}

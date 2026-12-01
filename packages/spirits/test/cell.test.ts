@@ -203,7 +203,11 @@ test("sync watchdog message differs from cell timeout message", async () => {
 	expect(cell.isError).toBe(true);
 	expect(sync.text).not.toBe(cell.text);
 	expect(sync.text).toContain("同期実行");
-	expect(sync.text).toContain("`await`");
+	// Splitting a cell is the only proposal that still helps after a hang is cut: inserting `await` moves the
+	// loop into a zone the synchronous watchdog does not watch, where the only way out is killing the child.
+	expect(sync.text).toContain("セルを分ける");
+	expect(sync.text).not.toContain("await null");
+	expect(sync.text).not.toContain("`await` を含む単位へ分割");
 	expect(cell.text).not.toContain("同期実行");
 	for (const text of [sync.text, cell.text]) {
 		expect(text).toContain("打ち切り");

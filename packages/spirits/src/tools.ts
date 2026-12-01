@@ -1,9 +1,13 @@
 /**
  * The `tsrepl` tool definition and registration.
  *
- * The tool owns one `Repl` instance, so its vm context and values persist for the
- * session. `exposure: "direct"` declares it to the model; `executionMode: "sequential"`
- * keeps tool calls from interleaving (the REPL also serializes internally).
+ * The tool owns one `ChildSupervisor`, so one cell process and the state it accumulates live as long as the
+ * session does. `exposure: "direct"` declares it to the model; `executionMode: "sequential"` keeps tool calls
+ * from interleaving (the supervisor serializes internally as well).
+ *
+ * The tool carries `close()` because it owns the process: whoever ends the run that created the tool is the one
+ * who can stop it. The extension closes it when the session shuts down, and an `rlm` child session closes it as
+ * soon as its own run has ended.
  */
 
 import { Type } from "typebox";
@@ -12,12 +16,13 @@ import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-ag
 import type { BuiltTool } from "./types/host.ts";
 import { BASH_PIPE_ALLOW_FILTERS, TSREPL_CELL_ENTRY_TYPE } from "./constants.ts";
 import { MISSING_GLOBALS } from "./repl/context.ts";
-import { DEFAULT_SYNC_WATCHDOG, MAX_TIMEOUT, MIN_TIMEOUT, Repl } from "./repl/cell.ts";
+import { DEFAULT_SYNC_WATCHDOG, MAX_TIMEOUT, MIN_TIMEOUT } from "./repl/cell.ts";
 import { OUTPUT_LIMIT } from "./repl/format.ts";
 import type { CellMetrics } from "./repl/metrics.ts";
 import type { ResultDetails } from "./repl/format.ts";
 import { createBuiltinHostFns } from "./repl/hostfns.ts";
 import { HostFnRegistry, type HostFnEntry } from "./repl/registry.ts";
+import { ChildSupervisor } from "./repl/supervisor.ts";
 
 export const TSREPL_DESCRIPTION = [
 	"永続 TypeScript REPL のセルを実行します。",
@@ -32,8 +37,14 @@ export const TSREPL_DESCRIPTION = [
 	"- `tool(name, args)` の結果は、非ゼロ終了などのエラー扱いでも、そのツールが `outputSchema` を宣言していれば構造化結果として返ります。bash なら `exit_code` を確認してください。例外になるのは構造化結果の無い失敗だけです。",
 	`- 結果テキストの上限は ${OUTPUT_LIMIT} 文字で、超えると先頭と末尾を残します。切り捨てたときは全文が一時ファイルに保存され、結果にそのパスが出ます(大きい出力は \`return\` 前に加工するか \`full_output_path\` を読んでください)。`,
 	"- 値を返して成功したセルの値は、次のセルで `_` として読めます。エラーになったセルは `_` を変えません。",
+	// What a cell runs beside, and what leaves it. A cell is a separate process, so the failures that escape a
+	// cell's own wait, and the cutoffs a waiting cell cannot honour, are decided there and reported here.
+	"- セルは Pi と別の子プロセスで実行します。子はセッションを通じて使い回し、`globalThis` と `_` はその子の中にあります。",
+	"- セルから抜け出した失敗(タイマーの throw、ハンドラの無い error、未処理の Promise 拒否)は子が受け止めます。発生元が特定できればそのセルの error、特定できなければ直後の結果に注記を付けます。未処理の拒否は待機を終わらせません。",
+	"- 子が終了または強制終了すると `globalThis` と `_` は失われます。失われたセルは自動で再実行しません。副作用が起きた可能性があるため、実行し直すかどうかは判断してください。",
+	"- timeout と中断を受け付けずに動き続けるセルは子ごと終了させます。次のセルは新しい子で走ります。",
+	"- `use()` で変えた作業ディレクトリと環境変数は子に留まり、Pi 側と `tool()` / `sh()` には及びません。",
 	`- timeout は既定なし(無制限)で、指定時は [${MIN_TIMEOUT}, ${MAX_TIMEOUT}] にクランプされます。最初の \`await\` より前の同期実行には常に同期実行の watchdog(既定 ${DEFAULT_SYNC_WATCHDOG}ms、timeout 指定時はその値との小さい方)が掛かります。打ち切り後はコンテキストが不整合になり得るため、必要なら \`reset: true\` を使ってください。`,
-	"- 既知の制約: `await` の後に始まる同期ループは中断できず、プロセス全体が応答しなくなります。`reset` では回復できません。",
 ].join("\n");
 
 /** One-line entry in the system prompt's tool list. pi omits a custom tool without it. */
@@ -124,17 +135,17 @@ function buildToolDescription(hostFns: readonly HostFnEntry[] | undefined): stri
 	return [TSREPL_DESCRIPTION, ...extras].join("\n\n");
 }
 
-export function createTsreplTool(options: CreateTsreplToolOptions = {}): BuiltTool<TsreplParameters, TsreplDetails> {
+export function createTsreplTool(options: CreateTsreplToolOptions = {}): TsreplTool {
 	const registry = new HostFnRegistry(createBuiltinHostFns());
 	for (const entry of options.hostFns ?? []) {
 		registry.register(entry);
 	}
-	const repl = new Repl(registry);
+	const supervisor = new ChildSupervisor({ registry });
 	const devLog = createDevLogger(options.dev);
 
 	// Built through `defineTool()` so the definition keeps its concrete schema here and still travels as
 	// one of the host's erased lists, which is where a child session takes it.
-	return defineTool({
+	const tool = defineTool({
 		name: "tsrepl",
 		label: "TypeScript REPL",
 		description: buildToolDescription(options.hostFns),
@@ -151,13 +162,17 @@ export function createTsreplTool(options: CreateTsreplToolOptions = {}): BuiltTo
 			ctx,
 		): Promise<AgentToolResult<TsreplDetails>> {
 			const started = Date.now();
-			const result = await repl.run(
-				{ code: params.code, timeout: params.timeout, reset: params.reset },
-				ctx,
-			);
+			const cell = await supervisor.run({
+				code: params.code,
+				cwd: ctx.cwd,
+				toolContext: ctx,
+				...(params.timeout === undefined ? {} : { timeout: params.timeout }),
+				...(params.reset === undefined ? {} : { reset: params.reset }),
+			});
+			const result = cell.result;
 			// One entry per cell. A failed record never changes the cell result.
 			try {
-				options.pi?.appendEntry(TSREPL_CELL_ENTRY_TYPE, entryData(result.metrics));
+				options.pi?.appendEntry(TSREPL_CELL_ENTRY_TYPE, entryData(cell.metrics));
 			} catch {
 				// The log is measurement, not part of the cell contract.
 			}
@@ -173,14 +188,35 @@ export function createTsreplTool(options: CreateTsreplToolOptions = {}): BuiltTo
 			};
 		},
 	});
+	return Object.assign(tool, { close: (): Promise<void> => supervisor.close() });
 }
+
+/** The tsrepl tool, plus the means to stop the cell process it owns. */
+export type TsreplTool = BuiltTool<TsreplParameters, TsreplDetails> & {
+	close(): Promise<void>;
+};
 
 /** Copy the measurement into entry data, so later mutation of the cell cannot rewrite the log. */
 function entryData(metrics: CellMetrics): CellMetrics {
 	return { ...metrics, toolCalls: metrics.toolCalls.map((call) => ({ ...call })) };
 }
 
-/** Register the tsrepl tool on a pi extension. */
+/**
+ * Register the tsrepl tool on a pi extension, and stop its cell process when the session ends.
+ *
+ * A child left behind would outlive nothing dramatic — it kills itself once the process holding its watchdog
+ * descriptor is gone — but a session that ends while a cell process is idle holds a process and a temporary
+ * directory until then.
+ */
 export function registerTsrepl(pi: ExtensionAPI, options: CreateTsreplToolOptions = {}): void {
-	pi.registerTool(createTsreplTool({ ...options, pi }));
+	const tool = createTsreplTool({ ...options, pi });
+	pi.registerTool(tool);
+	// A child belongs to the conversation that started it, and `session_shutdown` is the point where that
+	// conversation is gone: the host fires it with reason quit / reload / new / resume / fork once the switch or
+	// fork has been accepted. The events before those two are cancellable — an extension may answer `cancel` and
+	// the session carries on — so closing there would leave a session that stayed put without its `globalThis`
+	// and `_` (design D2).
+	pi.on("session_shutdown", () => {
+		void tool.close();
+	});
 }

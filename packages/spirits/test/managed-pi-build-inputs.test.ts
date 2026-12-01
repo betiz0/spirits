@@ -1,11 +1,20 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ChildSupervisor } from "../src/repl/supervisor.ts";
+import { createBuiltinHostFns } from "../src/repl/hostfns.ts";
+import { HostFnRegistry } from "../src/repl/registry.ts";
+import { makeToolContext } from "./support.ts";
 import { MANAGED_PI_EXTENSION_ASSET_NAME, MANAGED_PI_MANIFEST_ASSET_NAME, RELEASE_ARTIFACT_NAME, THEME_ASSET_NAMES } from "../src/constants.ts";
 import { firstSupportedManifest } from "../src/managed-pi/manifest.ts";
 import { sha256Hex } from "../src/managed-pi/overlay.ts";
-import { buildManagedInputs } from "../../../scripts/build-managed-pi-inputs.ts";
+import {
+	assertSelfContainedChildBody,
+	buildChildBody,
+	buildManagedInputs,
+	CHILD_BODY_MARKER,
+} from "../../../scripts/build-managed-pi-inputs.ts";
 import { checkManagedBundleVersion } from "../../../scripts/check-managed-pi-bundle-version.ts";
 
 test("build inputs include manifest and bundle checksums", async () => {
@@ -91,6 +100,61 @@ test("the version check rejects a bundle built for another version", () => {
 	);
 	expect(undefine.ok).toBe(false);
 	expect(undefine.reasons.join("\n")).toContain("SPIRITS_VERSION");
+});
+
+// The cell child travels inside the extension bundle as a string (design D1), so the built bundle is the
+// only place its text can be checked before a machine installs it. Two things are worth an assertion: the
+// body is in there, and the body runs with nothing else beside it — no second asset, no module the child
+// expected to find on a path.
+test("the bundle carries the cell child body, and the body runs alone", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-child-"));
+	try {
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const bundle = await readFile(built.bundlePath, "utf8");
+		expect(built.childBody.length).toBeGreaterThan(1000);
+		// The marker is the build script's own constant: the check and the build cannot drift apart.
+		expect(bundle).toContain(CHILD_BODY_MARKER);
+		// No second asset: the directory holds the bundle, the manifest, and their checksums only.
+		expect((await readdir(dir)).sort()).toEqual([
+			`${MANAGED_PI_EXTENSION_ASSET_NAME}.sha256`,
+			MANAGED_PI_EXTENSION_ASSET_NAME,
+			`${MANAGED_PI_MANIFEST_ASSET_NAME}.sha256`,
+			MANAGED_PI_MANIFEST_ASSET_NAME,
+		].sort());
+
+		// The body a build produced is what a child runs. This is the one check that the text is complete:
+		// a body with a dangling import starts and fails, and only running it says so.
+		const supervisor = new ChildSupervisor({
+			registry: new HostFnRegistry(createBuiltinHostFns()),
+			source: () => built.childBody,
+		});
+		try {
+			const cell = await supervisor.run({
+				code: "return 6 * 7;",
+				cwd: dir,
+				toolContext: makeToolContext({ cwd: dir }),
+			});
+			expect(cell.result.text).toContain("42");
+			expect(cell.metrics.outcome).toBe("ok");
+		} finally {
+			await supervisor.close();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 60_000);
+
+test("the child body check rejects a body that cannot run on its own", async () => {
+	const body = await buildChildBody("9.9.9");
+	expect(() => assertSelfContainedChildBody(body)).not.toThrow();
+	expect(body).not.toContain("SPIRITS_VERSION");
+
+	// Each of the three ways a body stops being a program on its own.
+	expect(() => assertSelfContainedChildBody(`import { x } from "SPIRITS_VERSION";`)).toThrow("SPIRITS_VERSION");
+	expect(() => assertSelfContainedChildBody(`import { x } from "./cell.ts";`)).toThrow("relative path");
+	expect(() => assertSelfContainedChildBody(`import { x } from "@earendil-works/pi-coding-agent";`)).toThrow(
+		"host package",
+	);
 });
 
 test("existing binary outputs are unchanged", () => {

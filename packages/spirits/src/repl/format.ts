@@ -9,6 +9,7 @@
 import type { TranspileFailure } from "./transpile.ts";
 import { isRecord } from "./guards.ts";
 import { MISSING_GLOBALS, type MissingGlobal } from "./context.ts";
+import type { CaptureKind, CapturePhase, CaptureRecord } from "./metrics.ts";
 
 /**
  * Output limit of one cell result, in JavaScript string length, with the head and tail it keeps.
@@ -45,6 +46,70 @@ export interface TruncatedText {
 	text: string;
 	truncated: boolean;
 	truncatedChars: number;
+}
+
+const CAPTURE_LABEL: Record<CaptureKind, string> = {
+	uncaught: "uncaughtException",
+	rejection: "unhandledRejection",
+};
+
+/**
+ * The error text of a cell that failed because an escaped failure named it as the source.
+ *
+ * The three lines the timeout messages carry are here too (cut short, possibly inconsistent state,
+ * `reset: true`), because the cell really was cut short. No stack and no implementation path:
+ * every frame of an escaped failure belongs to whoever woke the emitter, not to the cell.
+ */
+export function formatCapturedFailure(kind: CaptureKind, error: unknown): string {
+	const name = readStringProperty(error, "name") ?? "Error";
+	const message = readStringProperty(error, "message") ?? String(error);
+	return [
+		`CapturedError: 子プロセスが ${CAPTURE_LABEL[kind]} を捕捉しました。このセルが始めた処理の外で起きたため、このセルの失敗として扱います。`,
+		`原因: ${name}: ${message}`,
+		"捕捉の検出で待機を待てずに打ち切ったため、セルの部分実行が残っている可能性があります。",
+		"`reset: true` でコンテキストを初期化できます。",
+		"提案: 開始した処理の `error` イベントや Promise の拒否を、待機と同時に購読してください。",
+	].join("\n");
+}
+
+/**
+ * The one-line notice for captures that changed no cell's outcome.
+ *
+ * It names the kind and whether a source cell was proved, and nothing else: the failure's message,
+ * value, and output belong to the cell that started them and never travel into another result. An unproved
+ * failure names no source at all, because "some other cell" is the one claim the notice cannot make
+ * (spec: 後着の失敗の注記).
+ */
+export function formatLateNotice(records: readonly CaptureRecord[]): string {
+	const parts = records.map((record) =>
+		record.attributed ? `${CAPTURE_LABEL[record.kind]}(発生元: 以前のセル)` : `${CAPTURE_LABEL[record.kind]}(発生元不明)`,
+	);
+	return `[late] 未処理の失敗 (${parts.join(", ")}) を検出しました。この結果の値と出力には含みません。`;
+}
+
+/**
+ * Attach a notice to a finished result.
+ *
+ * A result is a notice's destination whether it succeeded or failed: a cell that failed on its own capture still
+ * carries what the child was holding for it, so a held notice is never dropped (d-verify3 C-2).
+ *
+ * The notice is part of the result text, so the output limit is applied to the whole of it. The
+ * cell's own measurement is left alone: `outputChars` and `truncated` describe what the cell
+ * printed, not what the child appended to it afterwards.
+ */
+export function appendNotice(result: FormattedResult, notice: string): FormattedResult {
+	const raw = `${result.raw}\n\n${notice}`;
+	const limited = applyOutputLimit(raw);
+	return {
+		text: limited.text,
+		raw,
+		isError: result.isError,
+		details: {
+			...result.details,
+			truncated: limited.truncated,
+			truncatedChars: limited.truncatedChars,
+		},
+	};
 }
 
 /** Render a value the same way the model sees it: no exceptions for circular or odd values. */

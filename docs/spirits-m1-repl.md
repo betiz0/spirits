@@ -67,7 +67,7 @@ Pi 拡張として「永続 TypeScript REPL ツール」を単体で動作させ
 4. `tool(name, args)`: `ctx.executeTool` で呼び出せるツール(direct ツール、codemode ツール、deferred ツール)から `tsrepl` 自身を除いたものを実行する。`outputSchema` の宣言を見るのはエラー扱いのときだけである。成功時は宣言にかかわらず、`structuredContent` があればそれを、無ければテキストを返す。エラー扱い(`isError`)のときは、そのツールが `outputSchema` を宣言していて結果に `structuredContent` が含まれる場合だけ例外にせず構造化結果を返すため、bash の非ゼロ終了はデータとして読める(成否は `exit_code` で確認する)。例外になるのは、構造化結果の無い失敗・`outputSchema` を宣言しないツールの失敗・存在しないツール・呼び出せないツール・`tsrepl` 自身の指定で、いずれもツールのエラーテキストを含む例外としてセル内に投げ、セル内で catch できる
 5. `sh(command, options?)`: 上記 `tool("bash", ...)` と同じ経路(`executeTool` と同じ結果規則)で bash を 1 回実行する短縮形で、`repl/hostfns.ts` の `createShHostFn()` が作る。ビルトインではないため子セッションには届かず、cell 組み込みの名簿にも入らない。セルログ(`tsrepl_cell` の `toolCalls`)には `name: "bash"` として載る
 6. 出力捕捉: `print()` は 1 行としてバッファへ追記し、結果の printed として返す。整形後の結果テキスト全体には §6 の出力上限(51200 文字と全文ファイル)が掛かる。`out(v)` は value を設定する。コンテキストのホストグローバルは `setTimeout` / `clearTimeout` / `fetch` / `URL` / `TextEncoder` / `TextDecoder` / `structuredClone` だけとし、`process` / `Bun` / `require` / `console` は提供しない(console 参照は print に誘導)
-7. タイムアウト: 打ち切りを 2 つに分ける。セル全体の timeout は指定時のみ(既定なし=打ち切らない)で [500, 2147483647] にクランプし、外側の race が待つ。同期実行(最初の `await` より前)には同期 watchdog を常にかけて、既定 30000ms、timeout 指定時は `min(timeout, 30000)` を vm の `timeout` に渡す(大きい timeout を指定しても同期ハングは 30000ms で止まる)。打ち切りメッセージは 2 種を区別できる: vm の `ERR_SCRIPT_EXECUTION_TIMEOUT` は同期実行の上限超過と「処理を `await` を含む単位へ分割する」提案、race は従来の文言。どちらも「打ち切った旨、部分実行でコンテキストが不整合になり得る、`reset: true` で初期化できる」を含める。呼び出し元(Esc)の中断は `toolContext.signal` 経由で timeout 未指定でも効く。**既知の制約**: `await` の後に始まる同期ループは中断できず、プロセス全体が応答しなくなる(`reset` でも回復しない)
+7. タイムアウト: 打ち切りを 2 つに分ける。セル全体の timeout は指定時のみ(既定なし=打ち切らない)で [500, 2147483647] にクランプし、外側の race が待つ。同期実行(最初の `await` より前)には同期 watchdog を常にかけて、既定 30000ms、timeout 指定時は `min(timeout, 30000)` を vm の `timeout` に渡す(大きい timeout を指定しても同期ハングは 30000ms で止まる)。打ち切りメッセージは 2 種を区別できる: vm の `ERR_SCRIPT_EXECUTION_TIMEOUT` は同期実行の上限超過と「セルを分けるか、1 セルの入力を小さくしてください」の提案、race は従来の文言。どちらも「打ち切った旨、部分実行でコンテキストが不整合になり得る、`reset: true` で初期化できる」を含める。呼び出し元(Esc)の中断は `toolContext.signal` 経由で timeout 未指定でも効く。**`await` の後に始まる同期ループは待機で打ち切れない**が、セルは別プロセスで走っているので、打ち切りを受け付けないセルは子ごと終了させる(§10)
 8. 実行モード: `executionMode: "sequential"` に加え、セル評価の入口でもキューで直列化する。実行を終えたセル(timeout 打ち切りを含む)の非同期処理が後から `print` / `out` を呼んでも、その出力や値は他のセルの結果へ混ぜない
 
 ## 6. エラー整形方針(format.ts)
@@ -106,7 +106,18 @@ Pi 拡張として「永続 TypeScript REPL ツール」を単体で動作させ
 - 上記テスト全件パス
 - スパイク結果が記録されている
 
-## 10. リスク
+## 10. セルは専用子プロセスで走る(`contain-tsrepl-async-errors`)
+
+セルは Pi と同じプロセス(`vm`)では実行しない。`await` の後に登録されたタイマーやストリームが later に throw すると、それはセルの外で起きた失敗になり、Pi の `uncaughtException` ハンドラが効いてセッションごと終わる。ハンドラを後から差し替えても勝てない(ホストが `prependListener` で先に並んでいる)。なので実行の場を子プロセスへ移し、抜け出した失敗は子の側で受け止める。
+
+- **起動**: `process.execPath` に `BUN_BE_BUN=1`、引数は `--no-env-file run -`。子の本文は標準入力から渡るので、子はディスク上にファイルを要しない。単一の拡張 bundle だけで配るため、本文はビルド時に子専用 bundle として作り、`SPIRITS_TSREPL_CHILD_BODY` 文字列として本体 bundle に埋め込む(追加アセットは増やさない)。ビルドされていない開発実行では、入口ファイルを絶対パスで importする 1 行の本体を渡す。標準入力から読んだ本文には自分のディレクトリがなく、子は中立なディレクトリで始まるため、相対 specifier では入口の `./cell.ts` に届かない
+- **中立な作業ディレクトリ**: 子は `mkdtemp(join(tmpdir(), "spirits-repl-child-"))` で起動する。セッションのプロジェクトで `.env` や preload が読まれるのを防ぐためで、`--no-env-file` がそれを確実なものにする。セッションの作業ディレクトリはセルごとに渡して追う。ただし親の値が動いたときだけ `chdir` するので、セルが `use()` で変えたディレクトリは次のセルに残る。入れないディレクトリは子の失敗にしない(次のセルが再度試す)
+- **孤児を残さない**: 子は fd5 を `readSync` で塞ぐ見張り Worker を持つ。親はその書き口を生きたまま持つだけで、親が死ぬと EOF になって子自身が `SIGKILL` される。正常な終了は IPC の切断で伝え、子は自発的に抜ける。返事をしない子は猶予 (1000ms) の後に親が `SIGKILL` する
+- **発生元の帰属**: 子は AsyncLocalStorage で「今どのセルが走っているか」を持つ。実行中の失敗はそのセルの error になり、値を返した直後の失敗は、結果を組み立てる前に一度だけ待って拾う(待たせるのはその待機まで)。それ以降と、未処理の Promise 拒否(発生元を特定できない)は、次の結果に 1 回だけ注記を付ける。注記に例外本文・コード・値は載せず、`tsrepl_cell` にも `{kind, phase, attributed}` しか残らない
+- **ホスト関数の同期問い合わせ**: `goal()` のように `await` なしで返る関数は、子のブロックする読み込みで答えなければならない。fd3 に要求を書き、fd4 から長さ付きフレームで読む(親は `readSync` を使わず非同期に読むので、親のループは止まらない)。Promise を返す callable は呼び出し ID だけ先返して、IPC の `settle` で成否を届ける。`tool()` と `sh()` は親で完結し、`toolCalls` も親で記録される。Pi 側の作業ディレクトリで走るため、子側で `chdir` しても及ばない
+- **子を失ったセル**: 子は再起動するが、`globalThis` と `_` は失われる。error には REPL 状態喪失・`reset: true`・Pi セッション継続・自動再実行しない旨を載せ、`outcome` は自発終了とシグナル死が `error`、打ち切り要求後の `SIGKILL` が `timeout_cell` / `aborted`、`stateLost` は常に真。進行中のホスト関数は呼び出しごとに `pendingHostFns` へ残す
+
+## 11. リスク
 
 - **vm ESM 未実装の場合**: Phase 1 方式のまま進む。M5 の選択肢が 1 つ減るだけで M1 は完結する
 - **async IIFE ラップによる行番号ずれ**: format.ts のオフセット処理が不十分だと誤誘導する → テスト #4/#5 で担保

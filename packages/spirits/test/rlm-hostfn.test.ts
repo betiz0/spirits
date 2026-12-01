@@ -203,6 +203,30 @@ test("maxDepth raised is clamped", async () => {
 	expect(capturing.params.length).toBe(2);
 });
 
+// The child session's cell process belongs to the run that made it. A parent that delegated ten times has no
+// reason to hold ten processes until the session ends.
+test("`rlm` の終了後に子の終了が呼ばれる", async () => {
+	let childPid = 0;
+	const spawn: SpawnFn = async (params) => {
+		const cell = await params.childTool.execute(
+			"cell",
+			{ code: 'const p = await use("node:process"); return p.pid;' },
+			undefined,
+			undefined,
+			makeToolContext({ cwd: "/work", model: MODEL }),
+		);
+		childPid = Number((cell.details as { value?: string }).value);
+		return completedResult("ok");
+	};
+	const entry = createRlmHostFn({ pi: new FakePi(), depth: 0, maxDepth: 2, spawn });
+	await callRlm(entry, rlmScope(), "x");
+
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(childPid).toBeGreaterThan(0);
+	// Signalling a process that stopped is the way to read that it stopped.
+	expect(() => process.kill(childPid, 0)).toThrow();
+}, 20_000);
+
 test("model missing throws without spawn", async () => {
 	const counting = makeCountingSpawn();
 	const entry = createRlmHostFn({ pi: new FakePi(), depth: 0, maxDepth: DEFAULT_MAX_DEPTH, spawn: counting.spawn });
@@ -604,11 +628,22 @@ test("parent abort is not reported as the duration limit", async () => {
 test("a parent abort mid-child-run records the usage entry only after the child settles", async () => {
 	const pi = new FakePi();
 	const controller = new AbortController();
+	// The abort has to fall while the child session is running, which it did not when the cell and the child
+	// run started in the same instant. Waiting for the spawn to be entered is what makes "mid-child-run" mean
+	// the same thing now that a cell has a process to start first.
+	let childStarted = () => {};
+	const childRunning = new Promise<void>((resolve) => {
+		childStarted = resolve;
+	});
+	const stopping = delayedAbortSpawn(abortedChild("child-abort-1", 40), 30);
 	const entry = createRlmHostFn({
 		pi,
 		depth: 0,
 		maxDepth: 2,
-		spawn: delayedAbortSpawn(abortedChild("child-abort-1", 40), 30),
+		spawn: (params) => {
+			childStarted();
+			return stopping(params);
+		},
 		maxChildDurationMs: 5000,
 	});
 	const tool = createTsreplTool({ hostFns: [entry] });
@@ -619,7 +654,7 @@ test("a parent abort mid-child-run records the usage entry only after the child 
 		undefined,
 		makeToolContext({ cwd: "/work", model: MODEL, signal: controller.signal }),
 	);
-	await tick();
+	await childRunning;
 	controller.abort();
 
 	const result = await cell;

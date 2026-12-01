@@ -23,6 +23,32 @@ import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-
 import type { ManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
 import { sha256Hex, writeOverlayPackage } from "../../packages/spirits/src/managed-pi/overlay.ts";
 import { managedSetFailureMessage, verifyManagedSet } from "../../packages/spirits/src/managed-pi/verify.ts";
+import { buildChildBody } from "../build-managed-pi-inputs.ts";
+import {
+	alivePids,
+	CELL_SESSION_TIMEOUT_MS,
+	CHILD_MEMORY_CELL,
+	CHILD_PID_CELL,
+	cellAnswerSpans,
+	classifyChildObservations,
+	classifyCutOffCell,
+	classifyEscapedFailure,
+	classifyOrphan,
+	classifyProjectFiles,
+	countCrashRecords,
+	FOLLOW_UP_CELL,
+	makeCellProject,
+	numberFromCellText,
+	ORPHAN_LIMIT_MS,
+	observedCells,
+	parseProjectProbe,
+	projectProbeCell,
+	SPAWN_ENOENT_CELL,
+	toolResultText,
+	UNSTOPPABLE_CELL,
+	UNSTOPPABLE_CELL_TIMEOUT_MS,
+	waitForPidExit,
+} from "./cell-child.ts";
 import {
 	type BoundaryJudgement,
 	type BoundaryProvider,
@@ -147,6 +173,7 @@ import {
 	classifyCellFailure,
 	classifyCellOutcome,
 	classifyNormalToolPath,
+	closeProbeTsreplTool,
 	createProbeTsreplTool,
 	executeCapturedTsrepl,
 	simpleReturnValue,
@@ -164,6 +191,12 @@ interface CliOptions {
 	commit?: string;
 	out?: string;
 	keep: boolean;
+}
+
+/** One tsrepl cell the fake provider hands to the model, with the timeout the caller asked for. */
+interface CellScript {
+	code: string;
+	timeout?: number;
 }
 
 const PROBE_EXTENSION = join(import.meta.dir, "fixtures", "probe-extension.ts");
@@ -429,14 +462,6 @@ function promptCommand(id: string, message: string) {
 	return { id, type: "prompt" as const, message };
 }
 
-/** Extract the text content from a `tool_execution_end` record. */
-function toolResultText(record: RpcRecord | undefined): string {
-	if (!record?.result || typeof record.result !== "object") return "";
-	const content = (record.result as { content?: Array<{ type?: string; text?: string }> }).content;
-	if (!Array.isArray(content)) return "";
-	return content.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
-}
-
 async function readProbeState(path: string): Promise<ProbeState | undefined> {
 	try {
 		return JSON.parse(await readFile(path, "utf8")) as ProbeState;
@@ -548,6 +573,9 @@ async function main(): Promise<number> {
 	const notRun = (name: string, detail?: string) => {
 		recorded.set(name, runner.notRun(name, detail));
 	};
+	// The probe cell tool runs a cell child of its own. It is created here so the run can stop it on the way
+	// out: a real session closes its tsrepl on `session_shutdown`, and the runner has no session to shut down.
+	const localTool = createProbeTsreplTool();
 	try {
 		const purposesDefined = deriveRows([]);
 		validateMatrix(purposesDefined);
@@ -556,7 +584,6 @@ async function main(): Promise<number> {
 			detail: `${purposesDefined.length} purpose rows, every row derived from a purpose definition`,
 		}));
 
-		const localTool = createProbeTsreplTool();
 		await run("tsrepl simple cell", async () => {
 			const result = await executeCapturedTsrepl(localTool, "return 1 + 1", runner.workRoot);
 			return simpleReturnValue(result) === 2
@@ -932,7 +959,7 @@ async function main(): Promise<number> {
 							const end = modelEvents(result.records, "tool_execution_end").find(
 								(record) => record.toolName === "tsrepl",
 							);
-							const text = toolResultText(end);
+							const text = toolResultText(end?.result);
 							// The cell ran through pi's tool path, so there is no bypass to report and the
 							// reader takes only what it uses.
 							const value = simpleReturnValue({ text, isError: end?.isError === true });
@@ -981,12 +1008,237 @@ async function main(): Promise<number> {
 							(record) => record.toolName === "tsrepl",
 						);
 						return classifyCellFailure(
-							end?.isError === true && toolResultText(end).includes("cell boom"),
+							end?.isError === true && toolResultText(end?.result).includes("cell boom"),
 							runner.mode === "fixture",
 						);
 					} finally {
 						failureProvider.stop();
 					}
+				});
+
+				// The cell child. What running cells in another process buys is only visible from outside a
+				// single cell: a failure that escapes the cell, a cell that cannot be stopped, a host that dies
+				// mid-cell, and a project that must not reach the cell. Each item drives its own Pi so one
+				// failure cannot explain the next, and every cell goes through the model-to-tool path.
+				const cellTurn =
+					(cells: readonly CellScript[]) =>
+					(body: unknown): FakeReply => {
+						const messages = (body as { messages?: Array<{ role?: string }> } | undefined)?.messages ?? [];
+						const answered = messages.filter((message) => message.role === "tool").length;
+						const cell = cells[answered];
+						if (cell === undefined) return { kind: "text", text: "done" };
+						return {
+							kind: "tool-call",
+							toolCall: {
+								name: "tsrepl",
+								arguments:
+									cell.timeout === undefined
+										? { code: cell.code }
+										: { code: cell.code, timeout: cell.timeout },
+							},
+						};
+					};
+				const cellSession = async (
+					cells: readonly CellScript[],
+					options: {
+						cwd?: string;
+						killWhen?: StagedRpcProbeOptions["externalKillWhen"];
+					} = {},
+				) => {
+					const sessionProvider = startFakeProvider(
+						{ name: "tsrepl", arguments: { code: cells[0]?.code ?? "" } },
+						{ reply: cellTurn(cells) },
+					);
+					try {
+						const session = await stagedProbe({
+							command: launchCommand([PROVIDER_EXTENSION, launch.extensionPath]),
+							cwd: options.cwd ?? runner.workRoot,
+							env: {
+								...baseEnv,
+								[FAKE_PROVIDER_ENV]: sessionProvider.baseUrl,
+								ANTHROPIC_API_KEY: undefined,
+								OPENAI_API_KEY: undefined,
+							},
+							stages: [
+								{
+									requests: [
+										{ id: "model-1", type: "set_model", provider: "compat-fake", modelId: "fake-model" },
+										promptCommand("prompt-1", "run the tsrepl cells"),
+									],
+									// The session is over when every cell answered. A probe that kills the host never
+									// gets there and finishes on its own timeout instead.
+									waitFor: (records) => observedCells(records).length >= cells.length,
+									// Bounded below the general RPC timeout: a host that runs no cell has to stop costing
+									// the run, because a cell that never answers leaves nothing else to end the stage.
+									timeoutMs: CELL_SESSION_TIMEOUT_MS,
+								},
+							],
+							externalKillWhen: options.killWhen,
+							timeoutMs: RPC_TIMEOUT_MS,
+						});
+						return session;
+					} finally {
+						sessionProvider.stop();
+					}
+				};
+				// A fixture host answers tool calls without evaluating cell code, so no cell child is ever
+				// started and these items would measure the fixture. They are a named gap there, and a probe is
+				// not even launched: waiting for cells that cannot answer would cost the whole run.
+				const cellChildGap = (): { state: "not-run"; detail: string } | undefined =>
+					runner.mode === "fixture"
+						? {
+								state: "not-run",
+								detail:
+									"the fixture host accepts tool calls without executing cell code, so it starts no cell child",
+							}
+						: undefined;
+				const tsreplStarts = (records: readonly RpcRecord[]): number =>
+					records.filter((record) => record.type === "tool_execution_start" && record.toolName === "tsrepl")
+						.length;
+
+				await run("tsrepl cell child survives an escaped failure", async () => {
+					const gap = cellChildGap();
+					if (gap !== undefined) return gap;
+					// A spawn whose program cannot be found reports itself on the `error` event, and a cell that
+					// only waits for `exit` never sees it. The failure has to land inside the cell result, which
+					// means the host is the thing that stays alive.
+					const crashFile = join(runner.agentDir, "crashes.json");
+					const before = (await countCrashRecords(crashFile)) ?? 0;
+					const session = await cellSession([{ code: SPAWN_ENOENT_CELL }, { code: FOLLOW_UP_CELL }]);
+					const after = (await countCrashRecords(crashFile)) ?? 0;
+					const judgement = classifyEscapedFailure(observedCells(session.records), before, after);
+					return {
+						state: judgement.holds ? ("confirmed" as const) : ("failed" as const),
+						detail: `${judgement.detail} (crash records in ${crashFile}: ${before} before, ${after} after)`,
+						data: { ...judgement.data, exitCode: session.exitCode },
+					};
+				});
+
+				await run("tsrepl cell cut short by timeout loses its state", async () => {
+					const gap = cellChildGap();
+					if (gap !== undefined) return gap;
+					// The loop starts after an `await`, so nothing inside the cell can be interrupted: only the
+					// parent cutting the child over, and saying so, is a correct answer. The pid cells bracket the
+					// cut-off: the same pid on both sides would mean the child came back with its state, which is
+					// the thing this item promises cannot happen.
+					const session = await cellSession([
+						{ code: CHILD_PID_CELL },
+						{ code: UNSTOPPABLE_CELL, timeout: UNSTOPPABLE_CELL_TIMEOUT_MS },
+						{ code: FOLLOW_UP_CELL },
+					]);
+					const observed = observedCells(session.records);
+					const judgement = classifyCutOffCell(observed, tsreplStarts(session.records), {
+						before: numberFromCellText(observed[0]?.text ?? ""),
+						after: numberFromCellText(observed[2]?.text ?? ""),
+					});
+					return {
+						state: judgement.holds ? ("confirmed" as const) : ("failed" as const),
+						detail: judgement.detail,
+						data: { ...judgement.data, exitCode: session.exitCode },
+					};
+				});
+
+				await run("no orphan cell child when the host is killed", async () => {
+					const gap = cellChildGap();
+					if (gap !== undefined) return gap;
+					// The host has to die while its cell child is still there, and no polite request produces
+					// that. The child outlives the cell it ran, so the probe reads the child's pid out of one
+					// cell and SIGKILLs the host on the spot, then times how long the child takes to go away.
+					const session = await cellSession([{ code: CHILD_PID_CELL }], {
+						killWhen: (records) => observedCells(records).length >= 1,
+					});
+					const reported = numberFromCellText(observedCells(session.records)[0]?.text ?? "") ?? Number.NaN;
+					const pollStartedAt = Date.now();
+					const goneAfterMs =
+						session.killedAt === undefined ? null : await waitForPidExit(reported, ORPHAN_LIMIT_MS);
+					const sinceKill = session.killedAt === undefined ? 0 : Math.max(0, pollStartedAt - session.killedAt);
+					const judgement = classifyOrphan(
+						reported,
+						goneAfterMs === null ? null : goneAfterMs + sinceKill,
+						ORPHAN_LIMIT_MS,
+					);
+					return {
+						state: judgement.holds ? ("confirmed" as const) : ("failed" as const),
+						detail: judgement.detail,
+						data: {
+							...judgement.data,
+							hostKilled: session.killedAt !== undefined,
+							hostExitCode: session.exitCode,
+							stillAlive: alivePids([reported]),
+						},
+					};
+				});
+
+				await run("cell child ignores the project .env and preload", async () => {
+					const gap = cellChildGap();
+					if (gap !== undefined) return gap;
+					// The project is only a real test if the cell actually stands in it, so the same cell reports
+					// whether it can see the `.env` file while reading nothing from it.
+					const project = await makeCellProject();
+					try {
+						const session = await cellSession([{ code: projectProbeCell(project.markerDir) }], {
+							cwd: project.dir,
+						});
+						const observed = observedCells(session.records)[0];
+						if (observed === undefined || observed.isError) {
+							return {
+								state: "failed" as const,
+								detail: `the probe cell did not report the project: ${observed?.text.slice(0, 200) ?? "no result"}`,
+								data: { stderr: session.stderr.slice(0, 300) },
+							};
+						}
+						const seen = parseProjectProbe(observed.text);
+						if (seen === null) {
+							return {
+								state: "failed" as const,
+								detail: `the probe cell did not answer with the project report: ${observed.text.slice(0, 200)}`,
+							};
+						}
+						if (seen.sawProjectEnvFile !== true) {
+							return {
+								state: "not-run" as const,
+								detail: `the cell ran in ${seen.cwd ?? "an unknown directory"}, which is not the project directory`,
+								data: { projectDir: project.dir, ...seen },
+							};
+						}
+						const judgement = classifyProjectFiles(seen.env, seen.ownPreloadMarker);
+						return {
+							state: judgement.holds ? ("confirmed" as const) : ("failed" as const),
+							detail: judgement.detail,
+							data: { ...judgement.data, projectMarkers: seen.markers, cwd: seen.cwd },
+						};
+					} finally {
+						await project.dispose();
+					}
+				});
+
+				await run("tsrepl cell child observations", async () => {
+					const gap = cellChildGap();
+					if (gap !== undefined) return gap;
+					// Three numbers, no threshold: the first cell of a session pays for the child's start-up, the
+					// second one runs in a warm child, and the embedded body is what the bundle carries. A value
+					// that moves is a fact for the report, not a build failure.
+					const session = await cellSession([{ code: CHILD_MEMORY_CELL }, { code: CHILD_MEMORY_CELL }]);
+					const observed = observedCells(session.records);
+					const spans = cellAnswerSpans(session.records);
+					const rssBytes = numberFromCellText(observed[0]?.text ?? "");
+					// Bytes, not UTF-16 code units: the build log reports the same number with `Buffer.byteLength`,
+					// and the body carries Japanese strings so the two would disagree (d-verify2 W-5).
+					const childBodyBytes = Buffer.byteLength(
+						await buildChildBody(runner.evidence.bundleVersion ?? "0.0.0"),
+						"utf8",
+					);
+					const judgement = classifyChildObservations({
+						firstAnswerMs: spans[0] ?? null,
+						warmAnswerMs: spans[1] ?? null,
+						rssBytes: Number.isFinite(rssBytes) ? rssBytes : null,
+						childBodyBytes,
+					});
+					return {
+						state: judgement.holds ? ("confirmed" as const) : ("failed" as const),
+						detail: judgement.detail,
+						data: { ...judgement.data, cells: observed.length },
+					};
 				});
 
 				// Existing-data reads run before any later item rewrites the agent dir, over the redacted
@@ -1244,7 +1496,7 @@ async function main(): Promise<number> {
 								record.type === "response" && (record.command === "abort" || record.id === "abort-rlm"),
 						);
 						return {
-							text: toolResultText(endRecord),
+							text: toolResultText(endRecord?.result),
 							isError: endRecord?.isError === true,
 							usageAtSettled: Array.isArray(fileResult?.rlmUsage)
 								? (fileResult?.rlmUsage as Array<Record<string, unknown>>)
@@ -2453,6 +2705,7 @@ async function main(): Promise<number> {
 		if (options.mode === "official" && !evidence.compatibilityMet) return 1;
 		return 0;
 	} finally {
+		await closeProbeTsreplTool(localTool);
 		if (!options.keep) await runner.cleanup();
 	}
 }

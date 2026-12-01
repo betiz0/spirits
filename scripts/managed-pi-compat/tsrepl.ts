@@ -39,6 +39,18 @@ export function createProbeTsreplTool(): AnyToolDefinition {
 }
 
 /**
+ * Stop the cell child a probe tool started.
+ *
+ * A real session closes its tsrepl through `session_shutdown`; the runner has no session to shut down, so
+ * without this the child it started waits for the runner's own process to die. `AnyToolDefinition` says
+ * nothing about the child, which is why the question is asked here and a tool without one is left alone.
+ */
+export async function closeProbeTsreplTool(tool: AnyToolDefinition): Promise<void> {
+	const closable = tool as unknown as { close?: () => void | Promise<void> };
+	await closable.close?.();
+}
+
+/**
  * Classify the one-time normal-path observation: the model issued a tool call and Pi executed it
  * through its permission and hook path. The auxiliary direct `execute` probe never satisfies this.
  */

@@ -12,7 +12,7 @@
 import type { CustomEntry, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "../types/host.ts";
 import { isRecord } from "../repl/guards.ts";
-import type { HostFnCallable, HostFnEntry, HostFnScope } from "../repl/registry.ts";
+import { piToolContext, type HostFnCallable, type HostFnEntry, type HostFnScope } from "../repl/registry.ts";
 import { buildGoalGuidance } from "./guidance.ts";
 
 /** Custom session entry type recording an explicitly set goal. */
@@ -52,7 +52,7 @@ export function createGoalHostFn(options: CreateGoalHostFnOptions): HostFnEntry 
 
 /** Resolve the goal from the current branch, preferring the latest explicit setting. */
 function resolveGoal(scope: HostFnScope): string {
-	const branch = scope.toolContext.sessionManager.getBranch();
+	const branch = piToolContext(scope).sessionManager.getBranch();
 	let explicit: string | undefined;
 	// `undefined` means "not seen yet"; an empty text still fixes the first user message,
 	// so a later user message cannot become the goal (e.g. an image-only first message).

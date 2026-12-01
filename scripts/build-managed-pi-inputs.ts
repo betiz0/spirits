@@ -11,6 +11,12 @@
  * same value the manifest records. Without the define the bundle reports `0.0.0-dev` and writes its
  * skills into a development directory next to the released one.
  *
+ * The build has two stages because distribution stays one bundle: the cell child's program is built first
+ * as a module of its own, and its text is handed to the extension build as the `SPIRITS_TSREPL_CHILD_BODY`
+ * constant (design D1). The child is then started with `run -` from that text, so no second asset exists
+ * to install, checksum, or leave behind. The child body gets the same version define: a body that still
+ * carried the bare identifier would ask a process that has no version for one.
+ *
  * Usage:
  *   bun scripts/build-managed-pi-inputs.ts --version 0.1.0 [--out dist]
  */
@@ -22,12 +28,25 @@ import {
 	MANAGED_PI_FIRST_PI_VERSION,
 	MANAGED_PI_MANIFEST_ASSET_NAME,
 } from "../packages/spirits/src/constants.ts";
+
+/** The name `packages/spirits/src/repl/child-source.ts` reads the embedded child body from. */
+const CHILD_BODY_DEFINE = "SPIRITS_TSREPL_CHILD_BODY";
+/**
+ * A message only the child says, used to prove the body is inside the bundle.
+ *
+ * The body is embedded as a string literal, so its text is escaped and cannot be searched for directly.
+ * This phrase has nothing to escape, and no other module says it.
+ */
+export const CHILD_BODY_MARKER = "the cell process has not been initialised";
+
 import { hostDescriptor } from "../packages/spirits/src/managed-pi/host.ts";
 import { firstSupportedManifest, type ManagedManifest } from "../packages/spirits/src/managed-pi/manifest.ts";
 import { sha256Hex } from "../packages/spirits/src/managed-pi/overlay.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const ENTRYPOINT = resolve(ROOT, "packages/spirits/src/index.ts");
+/** The cell child's entry point, built on its own and embedded in the bundle below. */
+const CHILD_ENTRYPOINT = resolve(ROOT, "packages/spirits/src/repl/child-entry.ts");
 /**
  * The package's own config. The root config mapped the host specifiers onto this checkout's copy of
  * Pi, which is not what the managed route loads: the extension is typed and built against the host
@@ -51,6 +70,8 @@ export interface BuildManagedInputsResult {
 	manifestPath: string;
 	manifest: ManagedManifest;
 	bundleSha256: string;
+	/** The child's program text that went into the bundle, for a check that runs it. */
+	childBody: string;
 }
 
 function parseArg(args: readonly string[], name: string): string | undefined {
@@ -78,6 +99,62 @@ export function assertEmbeddedVersion(bundle: string, version: string): void {
 	}
 }
 
+/**
+ * Build the cell child's program on its own.
+ *
+ * The child is started from a text body by a process whose working directory is a temporary one, so the
+ * body has to carry everything it needs. Nothing is externalized here on purpose: the child never imports
+ * the host packages, and a build that quietly turned one of them into a runtime import would produce a body
+ * that cannot be resolved anywhere. `assertSelfContainedChildBody` is what keeps that from being a
+ * runtime discovery.
+ */
+export async function buildChildBody(version: string): Promise<string> {
+	const result = await Bun.build({
+		entrypoints: [CHILD_ENTRYPOINT],
+		target: "bun",
+		format: "esm",
+		loader: { ".md": "text" },
+		tsconfig: TSCONFIG,
+		define: { SPIRITS_VERSION: JSON.stringify(version) },
+		throw: false,
+	});
+	if (!result.success) {
+		for (const log of result.logs) console.error(log.message);
+		throw new Error("The cell child bundle failed to build.");
+	}
+	const output = result.outputs.find((entry) => entry.path.endsWith(".js"));
+	if (output === undefined) throw new Error("The cell child build produced no JavaScript output.");
+	const body = await output.text();
+	assertSelfContainedChildBody(body);
+	return body;
+}
+
+/**
+ * Check the child body can run on its own.
+ *
+ * The two ways it cannot are an unresolved import of something the child was supposed to carry, and a
+ * host package that became a runtime import: a body read from standard input in a temporary directory has
+ * no node_modules to look in, and the managed Pi's own copy is not on its path either.
+ */
+export function assertSelfContainedChildBody(body: string): void {
+	if (body.includes("SPIRITS_VERSION")) {
+		throw new Error("The cell child body still references SPIRITS_VERSION, so the version define was not applied.");
+	}
+	if (body.includes(CHILD_BODY_DEFINE)) {
+		throw new Error(
+			"The cell child body reads the constant it is embedded as, which would make it read its own text.",
+		);
+	}
+	for (const host of HOST_EXTERNALS) {
+		if (body.includes(`"${host}"`) || body.includes(`'${host}'`)) {
+			throw new Error(`The cell child body imports the host package ${host}, which it cannot resolve at runtime.`);
+		}
+	}
+	if (/from\s+["']\.\//.test(body)) {
+		throw new Error("The cell child body still imports a relative path, so it is not self-contained.");
+	}
+}
+
 function readSpiritsVersion(): string {
 	const fromEnv = process.env.SPIRITS_VERSION;
 	return fromEnv && fromEnv.length > 0 ? fromEnv : "0.0.0";
@@ -97,6 +174,7 @@ export async function buildManagedInputs(options: BuildManagedInputsOptions): Pr
 	]) {
 		await rm(join(outDir, name), { force: true });
 	}
+	const childBody = await buildChildBody(options.version);
 	const result = await Bun.build({
 		entrypoints: [ENTRYPOINT],
 		outdir: outDir,
@@ -106,7 +184,10 @@ export async function buildManagedInputs(options: BuildManagedInputsOptions): Pr
 		external: HOST_EXTERNALS,
 		loader: { ".md": "text" },
 		tsconfig: TSCONFIG,
-		define: { SPIRITS_VERSION: JSON.stringify(options.version) },
+		define: {
+			SPIRITS_VERSION: JSON.stringify(options.version),
+			[CHILD_BODY_DEFINE]: JSON.stringify(childBody),
+		},
 		throw: false,
 	});
 	if (!result.success) {
@@ -124,6 +205,14 @@ export async function buildManagedInputs(options: BuildManagedInputsOptions): Pr
 		throw new Error('The bundle still contains a with { type: "text" } import.');
 	}
 	assertEmbeddedVersion(bundle, options.version);
+	if (bundle.includes(CHILD_BODY_DEFINE)) {
+		throw new Error(`The bundle still references ${CHILD_BODY_DEFINE}, so the cell child body was not embedded.`);
+	}
+	// The body travels as a string literal, so its text is escaped and cannot be searched for as it is.
+	// What survives escaping is a piece of text with nothing to escape: a message only the child says.
+	if (!bundle.includes(CHILD_BODY_MARKER)) {
+		throw new Error("The bundle does not carry the cell child body it was built with.");
+	}
 	const bundleSha256 = sha256Hex(bundle);
 	const manifest = firstSupportedManifest({
 		version: options.version,
@@ -136,7 +225,7 @@ export async function buildManagedInputs(options: BuildManagedInputsOptions): Pr
 	await Bun.write(`${bundlePath}.sha256`, `${bundleSha256}  ${basename(bundlePath)}\n`);
 	const manifestSha256 = sha256Hex(manifestText);
 	await Bun.write(`${manifestPath}.sha256`, `${manifestSha256}  ${basename(manifestPath)}\n`);
-	return { bundlePath, manifestPath, manifest, bundleSha256 };
+	return { bundlePath, manifestPath, manifest, bundleSha256, childBody };
 }
 
 if (import.meta.main) {
@@ -145,5 +234,8 @@ if (import.meta.main) {
 	const outDir = parseArg(args, "--out") ?? join(ROOT, "dist");
 	const built = await buildManagedInputs({ version, outDir });
 	console.log(`Built ${built.bundlePath} (${built.bundleSha256})`);
+	// The child body is not an asset, so its size is only visible here. It is the part of the bundle that
+	// travels as a string, and the first thing to look at when a bundle grows.
+	console.log(`Embedded cell child body: ${Buffer.byteLength(built.childBody, "utf8")} bytes`);
 	console.log(`Pinned Pi ${MANAGED_PI_FIRST_PI_VERSION} in ${built.manifestPath}`);
 }

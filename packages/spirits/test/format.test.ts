@@ -1,5 +1,16 @@
 import { expect, test } from "bun:test";
-import { applyOutputLimit, formatFailure, formatRuntimeError, formatSuccess, OUTPUT_HEAD, OUTPUT_LIMIT, OUTPUT_TAIL } from "../src/repl/format.ts";
+import {
+	appendNotice,
+	applyOutputLimit,
+	formatCapturedFailure,
+	formatFailure,
+	formatLateNotice,
+	formatRuntimeError,
+	formatSuccess,
+	OUTPUT_HEAD,
+	OUTPUT_LIMIT,
+	OUTPUT_TAIL,
+} from "../src/repl/format.ts";
 import { Repl } from "../src/repl/cell.ts";
 import { createBuiltinHostFns } from "../src/repl/hostfns.ts";
 import { HostFnRegistry } from "../src/repl/registry.ts";
@@ -200,4 +211,76 @@ test("cell output truncation", async () => {
 	expect(result.details.truncatedChars).toBeGreaterThan(0);
 	expect(result.text).toContain("characters truncated");
 	expect(result.text).toContain("/tmp/spirits-tsrepl-format-test.txt");
+});
+
+// A captured failure is the one error the cell did not throw. The text has to say which kind arrived and that
+// the wait was cut short to notice it, without carrying the failure's own message into a form the model has
+// to act on.
+test("捕捉の文案に種別と reset: true が入る", () => {
+	const uncaught = formatCapturedFailure("uncaught", new TypeError("boom"));
+	expect(uncaught).toContain("CapturedError");
+	expect(uncaught).toContain("uncaughtException");
+	expect(uncaught).toContain("TypeError: boom");
+	expect(uncaught).toContain("`reset: true`");
+	expect(uncaught).toContain("待機を待てずに");
+
+	const rejection = formatCapturedFailure("rejection", new Error("nope"));
+	expect(rejection).toContain("unhandledRejection");
+	expect(rejection).not.toContain("uncaughtException");
+});
+
+test("注記は種別と発生元だけを 1 行で返す", () => {
+	const notice = formatLateNotice([
+		{ kind: "uncaught", phase: "late", attributed: true },
+		{ kind: "rejection", phase: "late", attributed: false },
+	]);
+	expect(notice).toContain("[late]");
+	expect(notice).toContain("発生元: 以前のセル");
+	expect(notice).toContain("発生元不明");
+	expect(notice.split("\n")).toHaveLength(1);
+});
+
+test("注記は発生元を特定できない失敗で発生元を断定しない", () => {
+	// A rejection raised by the cell that carries the notice is the case the notice cannot place: calling it
+	// another cell's would be the one claim the child never proved (d-verify3 C-3).
+	const notice = formatLateNotice([{ kind: "rejection", phase: "running", attributed: false }]);
+	expect(notice).toContain("unhandledRejection");
+	expect(notice).toContain("発生元不明");
+	expect(notice).not.toContain("前のセル");
+});
+
+test("捕捉の error の文案に保留中の後着が載る", () => {
+	// A cell that failed on its own capture is still the destination of a notice the child was holding
+	// (d-verify3 C-2): the two failures belong to different cells, so carrying both repeats nothing.
+	const failure = formatFailure(formatCapturedFailure("uncaught", new Error("own-failure")));
+	const withNotice = appendNotice(failure, formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true }]));
+	expect(withNotice.isError).toBe(true);
+	expect(withNotice.raw).toContain("CapturedError");
+	expect(withNotice.raw).toContain("own-failure");
+	expect(withNotice.raw).toContain("[late]");
+	// The notice comes after the cell's own error text and replaces nothing in it.
+	expect(withNotice.raw.indexOf("CapturedError")).toBeLessThan(withNotice.raw.indexOf("[late]"));
+	expect(withNotice.details.error).toBe(failure.details.error);
+});
+
+test("捕捉の文案と注記に実装ファイルのパスとスタックフレームが出ない", () => {
+	const text = formatCapturedFailure("uncaught", new Error("deep"));
+	expect(text).not.toMatch(/\S+\.ts:\d+/);
+	expect(text).not.toMatch(/at \S+ \(/);
+	expect(text).not.toContain("node_modules");
+	// The notice is the one place a failure the cell never saw could be described. It describes the kind.
+	const notice = formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true }]);
+	expect(notice).not.toContain("deep");
+	expect(notice).not.toMatch(/at \S+ \(/);
+});
+
+test("注記を足した結果はセル自身の記録を変えない", () => {
+	const result = formatSuccess("printed line", { a: 1 });
+	const withNotice = appendNotice(result, "[late] 何か検出した");
+	expect(withNotice.raw).toContain("[late]");
+	expect(withNotice.raw.startsWith(result.raw)).toBe(true);
+	// The measurement of the cell is the cell's own: the notice is not output the cell printed.
+	expect(withNotice.details.value).toBe(result.details.value);
+	expect(withNotice.details.truncated).toBe(false);
+	expect(withNotice.isError).toBe(result.isError);
 });
