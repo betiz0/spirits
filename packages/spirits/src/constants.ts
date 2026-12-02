@@ -534,9 +534,12 @@ export interface StepDefinition {
 	continuing: boolean;
 }
 
+/** Name of the propose step, shared with the intent prompt that follows its runs. */
+export const STEP_NAME_OPSX_PROPOSE = "opsx-propose";
+
 /** The workflow steps spirits routes, in the order the settings list shows them. */
 export const STEP_DEFINITIONS: readonly StepDefinition[] = [
-	{ name: "opsx-propose", starters: ["/opsx-propose", "/skill:openspec-propose"], continuing: true },
+	{ name: STEP_NAME_OPSX_PROPOSE, starters: [`/${STEP_NAME_OPSX_PROPOSE}`, "/skill:openspec-propose"], continuing: true },
 	{ name: "opsx-new", starters: ["/opsx-new", "/skill:openspec-new-change"], continuing: true },
 	{ name: "opsx-continue", starters: ["/opsx-continue", "/skill:openspec-continue-change"], continuing: true },
 	{ name: "opsx-ff", starters: ["/opsx-ff", "/skill:openspec-ff-change"], continuing: true },

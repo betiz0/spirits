@@ -14,9 +14,18 @@ import sprtArchitectureGuardsConventionRegistry from "./sprt-architecture-guards
 };
 import sprtArchitectureGuardsPrinciples from "./sprt-architecture-guards/references/principles.md" with { type: "text" };
 import sprtArchitectureGuardsSkill from "./sprt-architecture-guards/SKILL.md" with { type: "text" };
+import sprtOpsxIntentSkill from "./sprt-opsx-intent/SKILL.md" with { type: "text" };
 import sprtOpsxReviewChangeSkill from "./sprt-opsx-review-change/SKILL.md" with { type: "text" };
 import sprtOpsxVerifyDeepSkill from "./sprt-opsx-verify-deep/SKILL.md" with { type: "text" };
 import type { BundledSkill } from "./index.ts";
+
+/**
+ * Directory name of the intent skill.
+ *
+ * The prompt section that carries its `SKILL.md` into an `opsx-propose` run reads this same name,
+ * so the definition and the section cannot drift apart.
+ */
+export const INTENT_SKILL_NAME = "sprt-opsx-intent";
 
 /** Bundled skills compiled into the binary. */
 export function createBundledSkills(): BundledSkill[] {
@@ -29,6 +38,10 @@ export function createBundledSkills(): BundledSkill[] {
 				{ path: "references/convention-registry.md", content: sprtArchitectureGuardsConventionRegistry },
 				{ path: "references/principles.md", content: sprtArchitectureGuardsPrinciples },
 			],
+		},
+		{
+			name: INTENT_SKILL_NAME,
+			files: [{ path: "SKILL.md", content: sprtOpsxIntentSkill }],
 		},
 		{
 			name: "sprt-opsx-review-change",

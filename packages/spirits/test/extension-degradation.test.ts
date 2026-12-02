@@ -9,7 +9,7 @@
 
 import { expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { asExtensionApi, customEntry, fakeModel, nextEntryId, withoutEvent } from "./host/fake-pi.ts";
+import { asExtensionApi, customEntry, fakeBeforeAgentStartEvent, fakeModel, fakeSourceInfo, fakeSystemPromptOptions, hostEventRegistrar, nextEntryId, slashCommandInfo, withoutEvent } from "./host/fake-pi.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -283,6 +283,64 @@ test("a host that refuses agent_before_settle keeps the core and loses only veri
 
 	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(1);
 	expect(pi.errors).toEqual([]);
+});
+
+// spec `opsx-intent` / 節を足さない条件: a host that refuses the layer's own subscription loses the
+// section, not the run. The intent layer subscribes right after the routing, so it is the first
+// `before_agent_start` subscription and the harness's own one still lands.
+class HostWithoutIntentSubscription extends FakePi {
+	beforeAgentStarts = 0;
+	override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
+		if (event === "before_agent_start") {
+			this.beforeAgentStarts += 1;
+			if (this.beforeAgentStarts === 1) throw new Error("before_agent_start is gone");
+		}
+		const record = hostEventRegistrar(this.handlers, this.unsubscribers) as unknown as (
+			e: string,
+			h: unknown,
+		) => () => void;
+		return record(event, handler);
+	}) as ExtensionAPI["on"];
+}
+
+test("a host that refuses the intent subscription loses only that layer", async () => {
+	const pi = new HostWithoutIntentSubscription();
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	expectCoreRegistered(pi);
+	// The harness subscription came after the refused one and is alive.
+	expect(pi.handlersFor("before_agent_start")).toBe(1);
+
+	const first = fakeCatalog();
+	await pi.fire("session_start", { reason: "startup" }, first.ctx);
+	await pi.fire("session_start", { reason: "resume" }, first.ctx);
+
+	expect(first.notices.filter((notice) => notice.includes("intent before propose"))).toHaveLength(1);
+	expect(pi.errors).toEqual([]);
+});
+
+// spec `opsx-intent` / 節を足さない条件: a skill the run cannot read skips the section and leaves every
+// other layer's section alone — the handler is after the harness's, so its success is visible beside it.
+test("a skill the intent layer cannot read leaves the other prompt layers working", async () => {
+	await withSettingsDir(undefined, async (pi, agentDir) => {
+		const missing = join(agentDir, "missing", "SKILL.md");
+		pi.slashCommands = [
+			slashCommandInfo("opsx-propose", "skill"),
+			{ name: "skill:sprt-opsx-intent", source: "skill", sourceInfo: fakeSourceInfo(missing) },
+		];
+		const { ctx } = fakeCatalog();
+		await pi.fire("input", { type: "input", text: "/opsx-propose add-foo", source: "interactive" }, ctx);
+
+		const event = fakeBeforeAgentStartEvent({
+			prompt: "",
+			messageType: "user",
+			systemPromptOptions: fakeSystemPromptOptions({ sections: {}, cwd: "/work" }),
+		});
+		await pi.fire("before_agent_start", event, ctx);
+
+		expect(event.systemPromptOptions.sections.spirits).toBeDefined();
+		expect(event.systemPromptOptions.sections.spirits_intent).toBeUndefined();
+		expect(pi.errors).toEqual([]);
+	});
 });
 
 // The guard is the last registration and sits on the way to every bash call, so the two things worth

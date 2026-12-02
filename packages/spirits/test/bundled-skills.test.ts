@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ResourcesDiscoverResult } from "@earendil-works/pi-coding-agent";
+import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { createBundledSkills } from "../src/harness/bundled-skills/definition.ts";
 import { registerBundledSkills, resolveBundledSkillsVersion, type BundledSkill, validateBundledSkills, writeBundledSkills } from "../src/harness/bundled-skills/index.ts";
 import { bundledSkillsDir, bundledSkillsVersionDir, skillsDir } from "../src/harness/paths.ts";
@@ -52,6 +53,17 @@ function captureResourcesHandlers(
 	return handlers;
 }
 
+/** The text above the frontmatter of one compiled skill. */
+function skillBody(name: string): string {
+	const skill = createBundledSkills().find((candidate) => candidate.name === name);
+	expect(skill).toBeDefined();
+	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
+	return parseFrontmatter(content).body;
+}
+
+const LINE_LIMIT_SENTENCE =
+	"数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。";
+
 /** Return the compiled definition files keyed by their skill-relative path. */
 function definitionFiles(): Map<string, string> {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-architecture-guards");
@@ -62,6 +74,12 @@ function definitionFiles(): Map<string, string> {
 test("bundled skill frontmatter is valid", () => {
 	expect(() => validateBundledSkills([FIXTURE_SKILL])).not.toThrow();
 	expect(() => validateBundledSkills(createBundledSkills())).not.toThrow();
+	expect(createBundledSkills().map((skill) => skill.name)).toEqual([
+		"sprt-architecture-guards",
+		"sprt-opsx-intent",
+		"sprt-opsx-review-change",
+		"sprt-opsx-verify-deep",
+	]);
 
 	expect(() => validateBundledSkills([{ name: "no-file", files: [] }])).toThrow();
 	expect(() =>
@@ -274,6 +292,48 @@ test("sprt-architecture-guards is hidden from the model-facing skill list", asyn
 	expect(skill).toBeDefined();
 	expect(skill?.disableModelInvocation).toBe(true);
 	expect(formatSkillsForPrompt(result.skills)).not.toContain("sprt-architecture-guards");
+});
+
+// spec `opsx-intent` / 同梱スキルの配布, 意図ファイルの内容, 意図ファイルの行数上限.
+test("sprt-opsx-intent is hidden from the model-facing skill list and keeps a short body", async () => {
+	const agentDir = await makeAgentDir();
+	await writeBundledSkills({ agentDir, version: "1.0.0", skills: createBundledSkills() });
+	const result = loadSkills({
+		cwd: agentDir,
+		agentDir,
+		skillPaths: [bundledSkillsVersionDir(agentDir, "1.0.0")],
+		includeDefaults: false,
+	});
+	const skill = result.skills.find((candidate) => candidate.name === "sprt-opsx-intent");
+	expect(skill).toBeDefined();
+	expect(skill?.disableModelInvocation).toBe(true);
+	expect(formatSkillsForPrompt(result.skills)).not.toContain("sprt-opsx-intent");
+
+	const body = skillBody("sprt-opsx-intent");
+	for (const phrase of ["依頼の原文", "Anchor", "やること", "完了条件", "未決事項"]) {
+		expect(body).toContain(phrase);
+	}
+	// The limit counts the four items, never the request text.
+	expect(body).toContain(LINE_LIMIT_SENTENCE);
+	expect(body.split("\n").length).toBeLessThanOrEqual(80);
+});
+
+test("the three intent-aware skills share one line-count rule", () => {
+	for (const name of ["sprt-opsx-intent", "sprt-opsx-review-change", "sprt-opsx-verify-deep"]) {
+		expect(skillBody(name)).toContain(LINE_LIMIT_SENTENCE);
+	}
+});
+
+test("the review skills separate out-of-scope requests from the candidates", () => {
+	for (const name of ["sprt-opsx-review-change", "sprt-opsx-verify-deep"]) {
+		const body = skillBody(name);
+		expect(body).toContain("intent.md");
+		expect(body).toContain("次の候補");
+		expect(body).toContain("範囲外");
+		expect(body).toContain("やらないこと");
+	}
+	expect(skillBody("sprt-opsx-review-change")).toContain("要判断");
+	expect(skillBody("sprt-opsx-verify-deep")).toContain("WARNING");
 });
 
 // spec `sprt-opsx-verify-deep` / 検証レポートの出力, 検証レポートを証拠の読み取りに含めない.

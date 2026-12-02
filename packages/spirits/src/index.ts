@@ -28,6 +28,7 @@ import { registerManagedCommands } from "./commands/register.ts";
 import { registerBashGuard } from "./guard/register.ts";
 import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
+import { registerIntentPrompt } from "./harness/intent/prompt.ts";
 import { registerContinualHarness } from "./harness/install.ts";
 import { getAgentDir } from "./harness/paths.ts";
 import { DEFAULT_MAX_DEPTH } from "./rlm/depth.ts";
@@ -167,6 +168,10 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 			}),
 		() => ({ phase: fallbackRoutingPhase(() => readRoutingSettings(pi.getSettings()).defaultRole) }),
 	);
+	// The intent section follows the step the routing just updated, so it registers after the routing.
+	// Its failure costs that section only: every read and parse error inside the run is already swallowed
+	// there, and this layer only reports a subscription the host would not take.
+	optional("intent before propose", () => registerIntentPrompt(pi, { phase: routing.phase }), () => {});
 
 	// `/spirits-role` and `/spirits-clear` are the command surface of the bundle: they reach the role, the
 	// step, and the conversation through documented host API, so they are registered on every load and

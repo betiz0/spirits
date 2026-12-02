@@ -94,6 +94,7 @@ spirits ships with skills that are available right after install. They are writt
 
 - The bundled skills are:
   - `sprt-architecture-guards` measures a TypeScript repository and generates the convention source of truth plus checks that run in that repository's test runner.
+  - `sprt-opsx-intent` writes `intent.md` inside a propose run, after it creates a new change and before the proposal. Started manually, it only reads.
   - `sprt-opsx-verify-deep` verifies an OpenSpec change deeply, independently of the default verification (verify2).
   - `sprt-opsx-review-change` reviews an OpenSpec change before `/opsx-apply` and returns a YES/NO verdict on starting implementation.
 - Start a bundled skill explicitly, for example with `/skill:sprt-architecture-guards`. Most bundled skills carry `disable-model-invocation: true`, so the model never selects them automatically; `sprt-opsx-review-change` is an exception and may be selected by the model.
