@@ -11,6 +11,10 @@
  * one behavior rather than two that happen to agree. What the list adds over the command is one thing: a
  * model picked out of the catalog, because a command completion never sees the catalog and this does.
  *
+ * One screen inside a submenu keeps a thing to itself: a model row's candidate list can be switched from the
+ * session's scope to every model that can answer, for as long as that submenu is open ({@link modelStages}).
+ * That is a display state held by the submenu, not by a row or a setting, and no write goes through it.
+ *
  * Two things the screen owes the fact that pi keeps the settings it read at startup:
  *
  * - A row shows the model that would answer, not the value that was saved. The resolution comes from the
@@ -71,6 +75,7 @@ import {
 	describeSavePreview,
 	saveDeclination,
 	strongIsUsable,
+	unsetRoleSettingIfPresent,
 	type RoleWrite,
 	type RoleWriteDeps,
 	type SessionSelection,
@@ -79,6 +84,19 @@ import type { SettingsPath } from "./settings-store.ts";
 
 /** The word that returns a setting to unset, the same word the command takes. */
 const UNSET = "unset";
+
+/**
+ * The candidate that switches a model row's list to every model that can answer.
+ *
+ * It is a candidate rather than a key because a candidate takes the gestures every other candidate takes —
+ * this list's confirm input and a click — and it needs no word on the screen saying which key it is. Its
+ * spelling carries no `/`, so it cannot name a model: a reference is always `provider/id` (design Decision
+ * 4). It stays out of every row's {@link RolePanelRow.accepted}, so no write can be asked for it.
+ */
+const ALL_MODELS = "all models";
+
+/** The scope of a session that limits nothing, which is how pi reports one with no `--models` / `enabledModels`. */
+const NO_MODEL_SCOPE: ReadonlySet<string> = new Set();
 
 /** What normal's model row shows when nothing is saved, because pi's own default is what answers. */
 const PI_DEFAULT_LABEL = "pi default";
@@ -197,9 +215,23 @@ export interface RolePanelRow {
 	description: string;
 	/** Value shown at the right of the row. Never blank: an unset row says so. */
 	currentValue: string;
-	/** Every value the row's submenu offers. Empty means the row has nothing to offer. */
+	/**
+	 * Every value the row's submenu offers. Empty means the row has nothing to offer.
+	 *
+	 * For a model row these are the candidates the user sees, which follow the session's model scope; what a
+	 * write accepts is carried apart from them in {@link accepted}.
+	 */
 	values: string[];
-	/** True for a row that chooses among the catalog's models, which decides what an edit accepts. */
+	/**
+	 * The values a write to this row accepts, for a row that writes a model target.
+	 *
+	 * Kept apart from {@link values} because the candidates may be narrowed to the session's scope while the
+	 * write goes on taking every model that can answer: the switch to the full list is a display state, and a
+	 * candidate the user reaches through it is a candidate the setting can hold (spec `managed-commands` /
+	 * 一覧のロールのモデルの行が受け付ける値).
+	 */
+	accepted?: readonly string[];
+	/** True for a row that chooses among the catalog's models, which is the row with the two sets and the switch. */
 	models?: boolean;
 	/**
 	 * The sentence naming the routing off and the model it sits on, empty when the routing is in force.
@@ -266,8 +298,13 @@ export interface RolePanelSnapshot {
 	currentModel?: string;
 	/** Values the settings file holds that routing will not read. */
 	ignored?: readonly IgnoredSetting[];
-	/** Models a role's model row can offer, in `provider/id` spelling. */
-	modelChoices: readonly string[];
+	/**
+	 * What a role's model row shows and what it accepts, in `provider/id` spelling.
+	 *
+	 * Built from the models available at the moment the rows are read, cut by the session's model scope
+	 * ({@link modelChoices}). The scope arrives here already resolved to names: the rows never read the host.
+	 */
+	modelChoices: ModelChoices;
 	/** Steps none of whose starter commands this session has. */
 	missingStarters: ReadonlySet<string>;
 	/** The session's lock and selected model, which is what `save` writes. */
@@ -287,18 +324,42 @@ export interface RolePanelSnapshot {
 }
 
 /**
- * What the models a role can be pointed at: pi's available models, minus every virtual entry.
+ * The candidate sets a model row needs, from the models that can answer and the session's model scope.
  *
- * The session's own model scope is deliberately not applied. A role's target is resolved independently of
- * the scope — the routing reaches it, and the command line writes it — so a list limited by the scope would
- * be a fourth rule about a setting no other surface limits, and a session scoped to `spirits/auto` alone
- * would be left with no candidate and no way back to `unset` (spec `managed-commands` /
- * 一覧の説明は実際の解決結果を示す: 一覧の候補はセッションのスコープで制限しない).
+ * The displayed set and the accepted set are two answers on purpose. The scope is a fact about the session's
+ * selector, not about this setting: the routing reaches a role's target and the command line writes it
+ * whatever the scope says, so narrowing what the row shows may not narrow what a write takes (spec
+ * `managed-commands` / ロールのモデルの候補はセッションのモデルスコープに従う,
+ * 一覧のロールのモデルの行が受け付ける値).
  */
-export function modelChoices(models: readonly PiModel[]): string[] {
+interface ModelChoices {
+	/** Every physical model that can answer, in `provider/id` spelling. */
+	all: string[];
+	/** What the row opens on: {@link all} inside the session's scope, or all of it when the session has none. */
+	display: string[];
+	/** True when {@link display} leaves something out, which is when the row offers the switch to {@link all}. */
+	narrowed: boolean;
+	/** What a write accepts: every model that can answer plus `unset`, whatever the row displays. */
+	accepted: string[];
+}
+
+/**
+ * The models a role can be pointed at: pi's available models, minus every virtual entry, cut by the scope.
+ *
+ * The available side is the base and the scope only cuts. `ctx.scopedModels` is a resolved set that can name
+ * a model whose credentials have gone or whose catalog entry has, and a candidate has to be a model the write
+ * can use — so a name the scope holds that cannot answer is left out. An empty scope is pi's spelling of "the
+ * session limits nothing", and then the candidates are everything that can answer.
+ *
+ * `narrowed` compares lengths rather than contents: {@link ModelChoices.display} is built by filtering
+ * {@link ModelChoices.all}, so the two hold the same entries exactly when they hold the same number of them.
+ */
+export function modelChoices(models: readonly PiModel[], scope: ReadonlySet<string> = NO_MODEL_SCOPE): ModelChoices {
 	// Excluded by api, the same test the routing lookup uses: a virtual entry routes requests instead of
 	// answering them, and another extension's virtual model is not named `spirits/auto`.
-	return models.filter((model) => model.api !== PI_VIRTUAL_MODEL_API).map(formatModelKey);
+	const all = models.filter((model) => model.api !== PI_VIRTUAL_MODEL_API).map(formatModelKey);
+	const display = scope.size === 0 ? all : all.filter((key) => scope.has(key));
+	return { all, display, narrowed: display.length !== all.length, accepted: [...all, UNSET] };
 }
 
 /**
@@ -589,13 +650,33 @@ export class RolePanel {
 			// rather than a user error. Saying so beats writing to a path nobody named.
 			return { message: `${rowId} is not a setting row`, saved: false, failure: "unknown row", wrote: [] };
 		}
-		// A model row accepts only a reference it offered, so an empty catalog — or any value the row never
-		// listed — writes nothing (spec `managed-commands` / 利用できるモデルが無ければ書き込まない).
+		// A model row accepts every model that can answer plus `unset`, whichever set of them it is displaying:
+		// the candidates may be narrowed to the session's scope, and a value outside the accepted set — the
+		// switch's own value included, an empty catalog included — writes nothing (spec `managed-commands` /
+		// 一覧のロールのモデルの行が受け付ける値, 利用できるモデルが無ければ書き込まない).
 		if (setting.item === "model") {
-			const row = this.rows().find((candidate) => candidate.id === rowId);
-			if (!row || row.values.length === 0 || !row.values.includes(value)) {
-				return { message: `no models available, so nothing to set`, saved: false, failure: "no choice offered", wrote: [] };
+			const current = this.read(this.changes);
+			if (!current.modelChoices.accepted.includes(value)) {
+				return {
+					message: `nothing to set: ${value} is not a model this row accepts`,
+					saved: false,
+					failure: "no choice offered",
+					wrote: [],
+				};
 			}
+			// Unsetting goes to the file and not to the settings this screen reads, for two reasons the
+			// effective settings cannot answer (d-verify2 C-1): `pi.getSettings()` merges the trusted project
+			// file this surface never writes to, so a value held only there would buy a global delete that
+			// changes nothing; and `readRoutingSettings` drops a value pi will not interpret, so the row's own
+			// `models.normal: 42` would read as unset and leave the key — and its diagnosis — in place while the
+			// command line deleted both. Whatever sits under the key, a key the file holds is a delete, and a key
+			// it does not hold asks the file for nothing at all: the delete would rewrite the same bytes and move
+			// the modification time, and joining `changes` would buy a reload that replaces the runtime carrying
+			// the last request (design Decision 8).
+			//
+			// The command line keeps its own words and its own unconditional write, which is why this is settled
+			// here rather than in `applyRoleSetting`.
+			if (value === UNSET) return unsetRoleSettingIfPresent(this.writes, setting);
 		}
 		return applyRoleSetting(this.writes, setting, rowValue(value));
 	}
@@ -742,9 +823,13 @@ function modelRow(
 		label: `${role} model`,
 		description: `${lead}${strongWarning ? `${strongWarning} ` : ""}${description}`,
 		currentValue: spec ? modelKey(spec) : role === MODEL_ROLE_NORMAL ? PI_DEFAULT_LABEL : UNSET,
-		// With no catalog there is nothing to pick, and `unset` is not a substitute for one: a row that
-		// offered it would let the screen write where the user chose nothing.
-		values: current.modelChoices.length === 0 ? [] : [...current.modelChoices, UNSET],
+		// The candidates are the models the session's scope leaves, and `unset` is always one of them — so a
+		// row opened on a scope that leaves no model still holds the way back to unset, and no model row ever
+		// opens empty. The switch joins only the narrowed case, and sits before `unset`, which stays last.
+		values: [...current.modelChoices.display, ...(current.modelChoices.narrowed ? [ALL_MODELS] : []), UNSET],
+		// The write takes every model that can answer, including the ones the scope hides until the list is
+		// switched: a candidate the user reaches is a candidate the setting can hold.
+		accepted: current.modelChoices.accepted,
 		models: true,
 		lead,
 	};
@@ -912,11 +997,14 @@ export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePan
 		 * that failed, and a row left on the pre-edit value with `not saved` on it takes back a change the
 		 * session made (d-verify5 W-1).
 		 */
-		const redrawFailed = (rowId: string, value: string, error: unknown): void => {
+		const redrawFailed = (rowId: string, value: string, error: unknown, moved: boolean): void => {
 			const reason = error instanceof Error ? error.message : String(error);
 			const item = items.find((candidate) => candidate.id === rowOfSetting(rowId));
 			if (!item) return;
-			item.currentValue = landedValue(item.currentValue, rowId, value);
+			// Only a change that took something has to be carried by hand. An `unset` that found no key wrote
+			// nothing, and moving its row to `unset` would take back a value the settings still hold — the row
+			// would read as unset while a request kept answering on the project file's model.
+			if (moved) item.currentValue = landedValue(item.currentValue, rowId, value);
 			item.description = afterLead(item.description ?? "", leads.get(item.id) ?? "", `${REDRAW_FAILURE_PREFIX}${reason}.`);
 		};
 
@@ -996,11 +1084,13 @@ export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePan
 				};
 			}
 			// The change is in the session. Re-reading the rows touches the host, and a read that raises here
-			// says so on the row instead of undoing a save that happened (d-verify5 W-1).
+			// says so on the row instead of undoing a save that happened (d-verify5 W-1). Whether anything moved
+			// comes from the write's own `wrote`: a lock is in the session with no file write behind it, and an
+			// `unset` of a key the file never held is a change to nothing.
 			try {
 				refresh();
 			} catch (error) {
-				redrawFailed(rowId, value, error);
+				redrawFailed(rowId, value, error, write.wrote.length > 0);
 			}
 			return write;
 		};
@@ -1139,6 +1229,7 @@ export function rowSubmenu(
 	close: (selected?: string, options?: { navigateTo?: string }) => void,
 ): Component {
 	if (row.values.length === 0) return notice(`${row.label} has no choices to offer right now.`, settingsListTheme(theme), close);
+	if (row.models) return modelStages(row, current, theme, write, close);
 	if (row.step === undefined) {
 		return choiceList(
 			row.values,
@@ -1152,6 +1243,56 @@ export function rowSubmenu(
 		);
 	}
 	return stepStages(row.step, stepRowValue(current), theme, write, close);
+}
+
+/**
+ * The two candidate sets of a model row, inside one submenu.
+ *
+ * The row opens on the models the session's scope leaves and, when that set is narrower than everything that
+ * can answer, one more candidate that switches the list to all of them. The switch writes nothing and lives
+ * only while this submenu is open: Esc goes back to the list, and opening the row again reads the scope again
+ * (spec `managed-commands` / ロールのモデルの候補はセッションのモデルスコープに従う). Nothing about the row's
+ * value, description, or write changes on the way through, and the switch's own value never reaches `write`.
+ */
+function modelStages(
+	row: RolePanelRow,
+	current: string,
+	theme: Theme,
+	write: Writer,
+	close: (selected?: string) => void,
+): Component {
+	// The stage the screen is showing, held here rather than on the row or the snapshot: a view the list kept
+	// would be a second rule about what a row displays, and the rows are rebuilt from the settings after every
+	// write (design Decision 5).
+	let stage = candidates(row.values);
+
+	/**
+	 * One list of candidates, with the switch intercepted before the write.
+	 *
+	 * `accepted` is exactly every model that can answer plus `unset`, so the switched stage needs no third list
+	 * and holds no way back: going back is what Esc and opening the row again are for.
+	 */
+	function candidates(values: readonly string[]): Component {
+		const onPick = (value: string): void => {
+			if (value === ALL_MODELS) {
+				stage = candidates(row.accepted ?? []);
+				return;
+			}
+			write(row.id, value);
+			close();
+		};
+		return choiceList(values, current, theme, onPick, close);
+	}
+
+	return {
+		render: (width) => stage.render(width),
+		invalidate: () => stage.invalidate(),
+		handleInput: (data) => stage.handleInput?.(data),
+		// A step's stages do not take the mouse and these must: `SettingsList` hands the open submenu a mouse
+		// event and `SelectList` answers wheel and click itself, so a wrapper that drops it would take the
+		// click away from candidates the user can click today.
+		handleMouse: (event) => stage.handleMouse?.(event),
+	};
 }
 
 /**
@@ -1236,7 +1377,13 @@ function choiceList(
 	return list;
 }
 
-/** The one-line submenu for a row with nothing to offer. Esc closes it like any other choice list. */
+/**
+ * The one-line submenu for a row with nothing to offer. Esc closes it like any other choice list.
+ *
+ * No row of the list reaches this any more: a model row always offers `unset`, so no model row opens without
+ * a candidate (design Decision 7). The row shape still allows an empty list, so the defense stays for a row
+ * built that way, and the spec asks for nothing from it.
+ */
 function notice(text: string, theme: SettingsListTheme, close: () => void): Component {
 	return {
 		render: () => [theme.description(`  ${text}`), theme.description("  Esc goes back")],

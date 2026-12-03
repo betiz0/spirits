@@ -275,6 +275,32 @@ test("an unset deletes the key rather than writing the word", async () => {
 	]);
 });
 
+// The list asks whether the global file holds the key before it deletes (spec `managed-commands` /
+// 書き込み先にキーが実在しなければ解除は何もしない). The command line does not: the delete and the reload are
+// one unconditional pair here, so an unset of a key the file never held rewrites the same content and
+// reloads anyway. Pinned because the two surfaces read as one operation from the user's side.
+test("the command line unset neither asks about the key nor skips the write", async () => {
+	const pi = new FakePi();
+	const paths: Array<{ path: SettingsPath; value: unknown }> = [];
+	let asks = 0;
+	registerManagedCommands(asExtensionApi(pi), {
+		phase: createRoutingPhase(),
+		patchSettings: () => {},
+		patchSettingsPath: (path, value) => paths.push({ path, value }),
+		settingsPathExists: () => {
+			asks += 1;
+			return false;
+		},
+		saveSettings: () => undefined,
+	});
+
+	const { reloads } = await run(pi, "strong model unset");
+
+	expect(asks).toBe(0);
+	expect(paths).toEqual([{ path: ["models", "strong"], value: undefined }]);
+	expect(reloads()).toBe(1);
+});
+
 // --------------------------------------------------------------- model references
 
 // spec "managed-commands / ロールのモデルの参照は完全一致から部分一致で決める"

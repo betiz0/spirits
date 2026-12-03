@@ -15,6 +15,7 @@ import type { ExtensionModelRegistry, PiModel, ThinkingLevel } from "../src/type
 import { MODEL_ROLE_NORMAL, MODEL_ROLE_STRONG, STEP_DEFINITIONS } from "../src/constants.ts";
 import type { RoutingSettings } from "../src/config.ts";
 import { modelChoices, RolePanel, type RolePanelSnapshot } from "../src/commands/role-panel.ts";
+import type { RoleWriteDeps } from "../src/commands/role-write.ts";
 import { createChildModelResolver } from "../src/routing/child.ts";
 import { createNotificationGuard, createRoutingRoute, type RouteDecision, type RouterDeps } from "../src/routing/router.ts";
 import { modelKey } from "../src/routing/resolve.ts";
@@ -22,6 +23,17 @@ import { AUTO_SELECTION, fakeToolContext } from "./routing/fake-pi.ts";
 
 const SONNET: PiModel = fakeModel("anthropic", "claude-sonnet-4-5", { api: "openai" });
 const OPUS: PiModel = fakeModel("anthropic", "claude-opus-4-7", { api: "openai" });
+
+// These cases read rows and never edit one, so the writes are the quiet ones and the file answers that it
+// holds whatever key an unset would ask about.
+const READ_ONLY_WRITES: RoleWriteDeps = {
+	lockRole: () => {},
+	patchSettings: () => {},
+	patchSettingsPath: () => {},
+	saveSettings: () => ({}),
+	settingsPathExists: () => true,
+	deleteSettingsPathIfPresent: () => true,
+};
 
 const STEP_ROLE_SETTING = STEP_DEFINITIONS.find((step) => step.name === "opsx-propose")!;
 const STEP_DEFAULT_STRONG = STEP_DEFINITIONS.find((step) => step.name === "sprt-opsx-review-change")!;
@@ -114,10 +126,7 @@ test("the route, the child, and the panel agree on the model and the level", () 
 					missingStarters: new Set<string>(),
 																																saveSelection: { role: "normal" },
 				};
-				const panel = new RolePanel(
-					() => snapshot,
-					{ lockRole: () => {}, patchSettings: () => {}, patchSettingsPath: () => {}, saveSettings: () => ({}) },
-				);
+				const panel = new RolePanel(() => snapshot, READ_ONLY_WRITES);
 				const row = panel.rows().find((candidate) => candidate.id === `step:${step.name}`);
 				if (!row) throw new Error(`no row for ${step.name}`);
 				expect(row.description, condition).toContain(`It answers with ${modelKey(routed.model)}.`);
@@ -176,7 +185,7 @@ test("the model row and the lock row agree with the route", () => {
 			missingStarters: new Set<string>(),
 																																saveSelection: { role: "normal" },
 		}),
-		{ lockRole: () => {}, patchSettings: () => {}, patchSettingsPath: () => {}, saveSettings: () => ({}) },
+		READ_ONLY_WRITES,
 	);
 	const rows = panel.rows();
 	const strongModel = rows.find((row) => row.id === "strong.model");
@@ -228,10 +237,7 @@ test("a strong fallback carries the normal level", () => {
 		missingStarters: new Set<string>(),
 																																saveSelection: { role: "normal" },
 	};
-	const panel = new RolePanel(
-		() => snapshot,
-		{ lockRole: () => {}, patchSettings: () => {}, patchSettingsPath: () => {}, saveSettings: () => ({}) },
-	);
+	const panel = new RolePanel(() => snapshot, READ_ONLY_WRITES);
 	expect(panel.rows().find((row) => row.id === "step:opsx-propose")?.description).toContain(
 		`It asks for ${routed.thinkingLevel}.`,
 	);

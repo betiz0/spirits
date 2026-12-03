@@ -52,6 +52,12 @@ export interface SettingsPathWriteOptions {
 	value: unknown;
 }
 
+/** Inputs of one path-addressed read of a file's own content. */
+export interface SettingsPathReadOptions {
+	settingsPath: string;
+	path: SettingsPath;
+}
+
 /**
  * Decide a patch from the settings object currently on disk.
  *
@@ -216,6 +222,52 @@ export function patchSettingsPath(options: SettingsPathWriteOptions): Record<str
 }
 
 /**
+ * Read the file while holding its lock, and ask one question of the content.
+ *
+ * A reader that took no lock could answer from bytes another process is replacing, and the question this one
+ * serves is whether there is anything to write. A directory that is not there holds no file, and a reader
+ * must not create one: the writers make the directory because they are about to fill it.
+ */
+function readUnderLock<T>(settingsPath: string, ask: (current: Record<string, unknown>) => T): T {
+	if (!existsSync(dirname(settingsPath))) return ask({});
+	const release = acquireLockWithRetry(settingsPath);
+	try {
+		return ask(readSettingsFile(settingsPath));
+	} finally {
+		release();
+	}
+}
+
+/** Whether a settings object holds the key this path names, whatever value sits under it. */
+export function holdsSettingsPath(current: unknown, path: SettingsPath): boolean {
+	if (path.length === 0) throw new Error("a settings path needs at least one key");
+	let node: unknown = current;
+	for (const key of path) {
+		if (!isPlainObject(node) || !Object.hasOwn(node, key)) return false;
+		node = node[key];
+	}
+	return true;
+}
+
+/**
+ * Whether the settings file holds the key this path names, read under the writers' own lock.
+ *
+ * The value under the key does not matter: a value pi will not interpret is still a key a delete removes.
+ *
+ * A file that will not read answers true rather than false. Absent is a fact about the file; a read that
+ * raised is not, and answering "nothing to delete" would leave the key in place without ever telling anyone.
+ * Asking for the write is what reports the reason.
+ */
+export function settingsPathExists(options: SettingsPathReadOptions): boolean {
+	if (!existsSync(options.settingsPath)) return false;
+	try {
+		return readUnderLock(options.settingsPath, (current) => holdsSettingsPath(current, options.path));
+	} catch {
+		return true;
+	}
+}
+
+/**
  * Merge a patch decided from the file's own content, once, and leave the file alone when nothing changed.
  *
  * This is the entry a write that must not repeat what is already there goes through: comparing against
@@ -251,6 +303,30 @@ export function patchGlobalSettings(fields: SettingsPatch): Record<string, unkno
  */
 export function patchGlobalSettingsPath(path: SettingsPath, value: unknown): Record<string, unknown> {
 	return patchSettingsPath({ settingsPath: globalSettingsPath(), path, value });
+}
+
+/**
+ * Whether pi's global settings file holds the key this path names.
+ *
+ * The one settings read that is not a question about what a session runs on: it answers what the global file
+ * holds, under the lock the global writers take, so an unset asks about the file it is about to change.
+ */
+export function globalSettingsPathExists(path: SettingsPath): boolean {
+	return settingsPathExists({ settingsPath: globalSettingsPath(), path });
+}
+
+/**
+ * Delete one key of pi's global settings file when that file holds it, and answer whether it deleted.
+ *
+ * The question and the delete share one lock, which is the point of the pair: a reader that answered first
+ * and deleted afterwards let another process take the key away in between, and the delete that followed
+ * rewrote the same bytes and moved the modification time (design Decision 8). A transform that answers
+ * `undefined` is the case `mutateUnderLock` leaves the file alone, so the absent key costs no write.
+ */
+export function deleteGlobalSettingsPathIfPresent(path: SettingsPath): boolean {
+	return mutateUnderLock(globalSettingsPath(), (current) =>
+		holdsSettingsPath(current, path) ? writePathValue(current, path, undefined) : undefined,
+	) !== undefined;
 }
 
 /**

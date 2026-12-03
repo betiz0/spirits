@@ -52,7 +52,8 @@ import {
 import type { RolePanelSnapshot } from "../src/commands/role-panel.ts";
 import type { RoleWriteDeps, SessionSelection } from "../src/commands/role-write.ts";
 import type { SettingsPath } from "../src/commands/settings-store.ts";
-import { writePathValue } from "../src/commands/settings-store.ts";
+import { deleteGlobalSettingsPathIfPresent, holdsSettingsPath, writePathValue } from "../src/commands/settings-store.ts";
+import { resolveRequestPlan } from "../src/routing/plan.ts";
 import { createRoutingPhase } from "../src/routing/phase.ts";
 import { createNotificationGuard, createRoutingRoute } from "../src/routing/router.ts";
 import { modelKey } from "../src/routing/resolve.ts";
@@ -71,6 +72,21 @@ const AUTO: PiModel = fakeModel("spirits", "auto", { api: "pi-virtual" });
  * alone would call this one the routing.
  */
 const PHYSICAL_AUTO: PiModel = fakeModel("spirits", "auto", { api: "openai" });
+
+/**
+ * The candidate that widens a model row's list to every model that can answer.
+ *
+ * Its spelling is the implementation's choice (design Open Questions). The cases below reach it by its place —
+ * the item above `unset` — and name its text only to check where that text has to appear, and that its
+ * neighbours say nothing about the session's scope.
+ */
+const WIDEN_CANDIDATE = "all models";
+
+// The words a candidate list must not say: the host's surface names, the scope's own vocabulary, and the
+// gestures that pick a line. The list shows what can be chosen and nothing about why the set is what it is —
+// `status` is where the scope and its operations are written (design Decision 6).
+const SCOPE_VOCABULARY = ["model selector", "selector", "scoped", "scope", "enabledModels", "--models", "Enter", "Tab", "Space", "click"];
+
 /** The `save` row's pointer to the report, spelled the way the row spells it. */
 const STATUS_POINTER = "run /spirits-role status for the procedure, or the reason there is none";
 
@@ -133,6 +149,10 @@ function panelOf(
 			patchSettings: () => {},
 			patchSettingsPath: (path, value) => locked.push({ path, value }),
 			saveSettings: () => ({}),
+			// The file holds every key a row built here was read from. A panel-level case that means "nothing is
+			// saved" says so through the snapshot, and the screen cases answer this through `driveScreen`.
+			settingsPathExists: () => true,
+			deleteSettingsPathIfPresent: () => true,
 			...writes,
 		},
 		hooks,
@@ -172,8 +192,13 @@ test("rows carry every required field", () => {
 		}
 		expect(row.currentValue.length).toBeGreaterThan(0);
 		expect(Array.isArray(row.values)).toBe(true);
-		// A row with no value to offer is a row that cannot be edited, and pi-tui renders it as one.
-		if (row.values.length === 0) expect(row.models).toBe(true);
+		// A model row carries the candidates it shows and the values a write accepts apart from each other, and
+		// both end with the way back to unset: no model row opens with nothing to offer (spec
+		// `managed-commands` / 一覧のロールのモデルの行が受け付ける値).
+		if (row.models === true) {
+			expect(row.values.at(-1)).toBe("unset");
+			expect(row.accepted?.at(-1)).toBe("unset");
+		}
 		// Every row but the lock names the setting it changes: a role's item by its own id, a step by the
 		// two halves its submenu writes.
 		if (row.step !== undefined) {
@@ -535,18 +560,96 @@ test("the model row drops every virtual model by its api", () => {
 	expect(values).not.toContain("other/router");
 });
 
-// spec scenario "利用できるモデルが無ければ書き込まない": an empty catalog is a real state, and picking
-// from an empty list is not the same as choosing nothing.
-test("an empty model list writes nothing", () => {
-	const { panel, locked } = panelOf({ modelChoices: [] });
+// spec "managed-commands / ロールのモデルの候補はセッションのモデルスコープに従う" and
+// 「一覧のロールのモデルの行が受け付ける値」: the two sets one function builds. The scope cuts the candidates
+// and nothing else, because a role's target is resolved and written without regard to it.
+test("the candidate sets cut the models that can answer by the scope", () => {
+	const scope = (names: readonly string[]) => new Set(names);
+
+	// No scope is pi's own spelling of "this session limits nothing", and then the candidates are everything.
+	const unscoped = modelChoices([AUTO, FAKE_MODEL, FAKE_STRONG]);
+	expect(unscoped.all).toEqual(["compat-fake/fake-model", "compat-fake/fake-strong"]);
+	expect(unscoped.display).toEqual(unscoped.all);
+	expect(unscoped.narrowed).toBe(false);
+
+	// A scope that leaves one of them out narrows the display, and the write goes on taking both.
+	const partial = modelChoices([AUTO, FAKE_MODEL, FAKE_STRONG], scope(["compat-fake/fake-model", "spirits/auto"]));
+	expect(partial.display).toEqual(["compat-fake/fake-model"]);
+	expect(partial.narrowed).toBe(true);
+	expect(partial.accepted).toEqual([...partial.all, "unset"]);
+
+	// A scope that covers every model that can answer narrows nothing, entries it holds beyond them included.
+	const covering = modelChoices([FAKE_MODEL, FAKE_STRONG], scope(["compat-fake/fake-model", "compat-fake/fake-strong", "spirits/auto"]));
+	expect(covering.display).toEqual(covering.all);
+	expect(covering.narrowed).toBe(false);
+
+	// A scope of the routing model alone leaves no candidate, and that is a narrowed display rather than an
+	// escape back to the full list: the row and the host's selector open on the same empty set.
+	const virtualOnly = modelChoices([AUTO, FAKE_MODEL, FAKE_STRONG], scope(["spirits/auto"]));
+	expect(virtualOnly.display).toEqual([]);
+	expect(virtualOnly.narrowed).toBe(true);
+
+	// A name the scope holds that cannot answer is no candidate — `ctx.scopedModels` records a resolution, and a
+	// candidate has to be a model the write can use the moment it is chosen. Nor does it count as narrowing:
+	// the switch offers the models that can answer, and it has nothing left to offer here.
+	const stale = modelChoices([FAKE_STRONG], scope(["compat-fake/fake-model", "compat-fake/fake-strong"]));
+	expect(stale.display).toEqual(["compat-fake/fake-strong"]);
+	expect(stale.narrowed).toBe(false);
+
+	// With nothing that can answer, the only value a write accepts is the way back to unset, and the switch to
+	// every model is not in it: the switch is a display state, never a target (design Decision 4).
+	const none = modelChoices([]);
+	expect(none.all).toEqual([]);
+	expect(none.display).toEqual([]);
+	expect(none.narrowed).toBe(false);
+	expect(none.accepted).toEqual(["unset"]);
+});
+
+// spec scenarios "利用できるモデルが無ければ書き込まない" and "利用できる物理モデルが 0 件でも解除は選べる":
+// an empty catalog is a real state, and it leaves the row a candidate rather than nothing to offer.
+test("an empty model list offers only the way back to unset", () => {
+	const { panel, locked } = panelOf({ modelChoices: modelChoices([]) });
 
 	const row = rowOf(panel, "normal.model");
-	expect(row.values).toEqual([]);
+	// The row is no longer a row with nothing to offer: the way back to unset is always a candidate, so the
+	// screen never writes where the user chose nothing, and it never shows an empty list either.
+	expect(row.values).toEqual(["unset"]);
 	// The row still says what normal answers with today, so the screen is not blank about it.
 	expect(row.description).toContain("pi's default model");
-	// With nothing to choose there is nothing to hand back, and an edit for that row writes nothing.
+	// Nothing that can answer also means nothing to widen to, so the row carries no switch candidate here —
+	// and a value outside the accepted set, an empty one or a name the catalog does not hold, writes nothing.
+	expect(row.values).not.toContain(WIDEN_CANDIDATE);
 	expect(panel.edit("normal.model", "").saved).toBe(false);
+	expect(panel.edit("normal.model", "somewhere/nothing").saved).toBe(false);
 	expect(locked).toEqual([]);
+});
+
+// spec scenarios "切り替えた先のモデルを選ぶとコマンドと同じ書き込みになる" and "受理集合にない値では設定を書かない",
+// read at the row: a narrowed candidate list does not narrow the write, and a value outside the accepted set
+// is refused without touching the file.
+test("a narrowed row writes a model it does not display and nothing it does not accept", () => {
+	const { panel, locked } = panelOf({ modelChoices: modelChoices([FAKE_MODEL, FAKE_STRONG], new Set(["compat-fake/fake-model"])) });
+
+	const row = rowOf(panel, "strong.model");
+	// One model shown, then the switch, then `unset`, and both models behind the write. The switch's spelling
+	// carries no `/`, so it cannot name a model reference (design Decision 4).
+	expect(row.values).toHaveLength(3);
+	expect(row.values[0]).toBe("compat-fake/fake-model");
+	expect(row.values.at(-1)).toBe("unset");
+	const widened = row.values[1]!;
+	expect(widened).not.toContain("/");
+	expect(widened).not.toBe("unset");
+	expect(row.accepted).toEqual(["compat-fake/fake-model", "compat-fake/fake-strong", "unset"]);
+
+	// The model the scope hides is the one the switched list offers, and writing it is the command's write.
+	expect(panel.edit("strong.model", "compat-fake/fake-strong").saved).toBe(true);
+	expect(locked).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-strong" }]);
+
+	// The virtual routing model, an empty value, and the switch's own value are outside the accepted set.
+	expect(panel.edit("strong.model", "spirits/auto").saved).toBe(false);
+	expect(panel.edit("strong.model", "").saved).toBe(false);
+	expect(panel.edit("strong.model", widened).saved).toBe(false);
+	expect(locked).toHaveLength(1);
 });
 
 // spec "一覧のロックの行は保存に失敗してもセッションのロックを示す": the session keeps the lock a list
@@ -566,6 +669,8 @@ test("a failed lock save keeps the session lock on the row", () => {
 			},
 			patchSettingsPath: () => {},
 			saveSettings: () => ({}),
+			settingsPathExists: () => true,
+			deleteSettingsPathIfPresent: () => true,
 		},
 		{ lockDrawn: (role) => drawn.push(role) },
 	);
@@ -592,7 +697,14 @@ test("a row follows the write it just made", () => {
 		const raw = written.reduce<unknown>((current, change) => writePathValue(current, change.path, change.value), file);
 		return snapshot({ settings: readRoutingSettings(raw) });
 	};
-	const panel = new RolePanel(read, { lockRole: () => {}, patchSettings: () => {}, patchSettingsPath: () => {}, saveSettings: () => ({}) });
+	const panel = new RolePanel(read, {
+		lockRole: () => {},
+		patchSettings: () => {},
+		patchSettingsPath: () => {},
+		saveSettings: () => ({}),
+		settingsPathExists: () => true,
+		deleteSettingsPathIfPresent: () => true,
+	});
 
 	const before = rowOf(panel, "strong.model");
 	expect(before.currentValue).toBe("unset");
@@ -1504,15 +1616,16 @@ test("a trusted project still answers after the save and the reload", async () =
  * Activate the row under the cursor the way a terminal's click does.
  *
  * `SettingsList` reads a press and a click as a pair of events on a row index, so the test drives both
- * rather than reaching into the component for the activation behind them.
+ * rather than reaching into the component for the activation behind them. While a submenu is open the host
+ * hands the event to that submenu, and `line` counts the submenu's own rows from its first line.
  */
-function activateByMouse(list: ScreenList): void {
+function activateByMouse(list: ScreenList, line = 0): void {
 	const withMouse = list as unknown as {
 		handleMouse(event: { type: string; button: string; x: number; y: number }): unknown;
 	};
 	// The cursor the test just moved to is the row a click on the first list line lands on.
-	withMouse.handleMouse({ type: "press", button: "left", x: 2, y: 0 });
-	withMouse.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
+	withMouse.handleMouse({ type: "press", button: "left", x: 2, y: line });
+	withMouse.handleMouse({ type: "click", button: "left", x: 2, y: line });
 }
 
 /**
@@ -1611,12 +1724,29 @@ test("a row on a physical model states the routing being off once", () => {
 	expect(rowOf(panel, "strong.model").description).toContain("strong has no usable model");
 });
 
-// spec scenario "一覧の候補はセッションのスコープで制限しない": a role's target is resolved without regard to the
-// session's scope — the routing reaches it and the command line writes it — so the row offers every model
-// that can answer. Intersecting the candidates with the scope made a rule only this screen had, and on a
-// session scoped to `spirits/auto` alone it left nothing to offer: not a target, and not even the way back
-// to `unset`.
-test("the candidates are every model that can answer, whatever the session's scope", async () => {
+// spec scenario "スコープが設定されていなければ従来どおりの全候補": a session that limits nothing opens the row
+// on every model that can answer, and has nothing to widen to.
+test("an unscoped session offers every model that can answer and no way to widen", async () => {
+	const run = await driveScreen((list) => {
+		list.selectItem("strong.model");
+		list.handleInput(ENTER);
+		const submenu = screenText(list);
+		expect(submenu).toContain("compat-fake/fake-model");
+		expect(submenu).toContain("compat-fake/fake-strong");
+		expect(submenu).toContain("back to unset");
+		expect(submenu).not.toContain(WIDEN_CANDIDATE);
+		list.handleInput(ESCAPE);
+	});
+
+	expect(run.written).toEqual([]);
+	// And no row diagnoses a scope the resolution never consulted.
+	expect(run.text()).not.toContain("outside the models this session selects");
+});
+
+// spec scenario "スコープが利用できる物理モデルすべてを覆うなら切り替えの項目は出ない": the switch belongs to the
+// display being narrower, not to a scope being set, so a scope that covers every model that can answer — and
+// some names outside the catalog besides — shows the same list an unscoped session sees.
+test("a scope covering every model that can answer shows them all and no way to widen", async () => {
 	const run = await driveScreen(
 		(list) => {
 			list.selectItem("strong.model");
@@ -1625,19 +1755,441 @@ test("the candidates are every model that can answer, whatever the session's sco
 			expect(submenu).toContain("compat-fake/fake-model");
 			expect(submenu).toContain("compat-fake/fake-strong");
 			expect(submenu).toContain("back to unset");
+			expect(submenu).not.toContain(WIDEN_CANDIDATE);
 			list.handleInput(ESCAPE);
 		},
-		{ scoped: [AUTO], settings: { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { strong: "compat-fake/fake-strong" } } },
+		{ scoped: [FAKE_MODEL, FAKE_STRONG, AUTO] },
 	);
 
 	expect(run.written).toEqual([]);
-	// And no row diagnoses a scope the resolution never consulted.
-	expect(run.text()).not.toContain("outside the models this session selects");
 });
+
+// spec scenario "スコープ内の物理モデルだけが候補に出る": the candidates open on the scope, and the row adds the
+// one candidate that reaches the rest.
+test("the candidates open on the scope with one candidate that widens them", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			const submenu = screenText(list);
+			expect(submenu).toContain("compat-fake/fake-model");
+			expect(submenu).not.toContain("compat-fake/fake-strong");
+			// The routing model routes instead of answering, so holding it in the scope makes it no candidate.
+			expect(submenu).not.toContain("spirits/auto");
+			expect(submenu).toContain(WIDEN_CANDIDATE);
+			expect(submenu).toContain("back to unset");
+			list.handleInput(ESCAPE);
+		},
+		{ scoped: [FAKE_MODEL, AUTO] },
+	);
+
+	expect(run.written).toEqual([]);
+});
+
+// spec scenario "スコープ内に利用できる物理モデルが無ければ候補は切り替えと解除だけになる": a session scoped to the
+// routing model alone opens the row with no model in it, which is the case the old rule retreated from. The
+// widening and the unset are the list, and the widening is one keystroke from the catalog.
+test("a scope of the routing model alone leaves only the widening and the unset", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			const empty = screenText(list);
+			expect(empty).not.toContain("compat-fake/fake-model");
+			expect(empty).not.toContain("compat-fake/fake-strong");
+			expect(empty).toContain(WIDEN_CANDIDATE);
+			expect(empty).toContain("back to unset");
+			// The row holds `unset`, the last candidate, so one step up is the widening.
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			expect(screenText(list)).toContain("compat-fake/fake-model");
+			expect(screenText(list)).toContain("compat-fake/fake-strong");
+			list.handleInput(ESCAPE);
+		},
+		{ scoped: [AUTO] },
+	);
+
+	expect(run.written).toEqual([]);
+});
+
+// spec scenario "開き直すとスコープに従った候補に戻る" and "スコープ設定下の候補と切り替えは Esc で閉じられる": the
+// widened list is a state of the open submenu, not of the row or the setting. Esc leaves it the way it found
+// the row, and an reopen reads the scope again.
+test("the widening writes nothing and lives only while the list is open", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			expect(screenText(list)).not.toContain("compat-fake/fake-strong");
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			expect(screenText(list)).toContain("compat-fake/fake-strong");
+			// Back to the list: no write, and the row still reads as the row the session came in with — its
+			// value and the resolution its description states alike.
+			list.handleInput(ESCAPE);
+			expect(rowValueOn(screenText(list), "strong model")).toBe("unset");
+			// The description wraps at the screen width, so the phrase is read unwrapped.
+			expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("strong has no model of its own");
+			// Opening the same row again opens on the scope, not on the set the submenu was left on.
+			list.handleInput(ENTER);
+			expect(screenText(list)).not.toContain("compat-fake/fake-strong");
+			expect(screenText(list)).toContain(WIDEN_CANDIDATE);
+			list.handleInput(ESCAPE);
+		},
+		{ scoped: [FAKE_MODEL, AUTO] },
+	);
+
+	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
+});
+
+// spec scenario "切り替えた先のモデルを選ぶとコマンドと同じ書き込みになる": the widened list is a way to reach a
+// candidate, not a weaker one. The write is the one `/spirits-role strong model <provider/id>` performs.
+test("a model reached through the widening writes what the command writes", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			// The widened list holds `unset` as its last candidate, so one step up is the strong model.
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+		},
+		{ scoped: [FAKE_MODEL, AUTO] },
+	);
+
+	expect(run.written).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-strong" }]);
+	expect(run.reloads).toBe(1);
+});
+
+// spec ロールのモデルの候補はセッションのモデルスコープに従う and 一覧のロールのモデルの行が受け付ける値:
+// the two candidate sets and the write at the end of them, read as sets rather than as the presence of one line.
+// The row opens on the scope, the switch reaches every model that can answer, and the model reached through it
+// is written the way the command writes it.
+test("the candidate list switches as a set and writes the model it reaches", async () => {
+	// Records what the settings file was asked to take, and lets it through: `written` only holds what
+	// landed, so "no write was attempted" needs the request counted rather than the result (task 2.5).
+	const attempts: Array<readonly string[]> = [];
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			// The scoped set, exactly: the one model the scope leaves, the switch, and the way back to unset.
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", WIDEN_CANDIDATE, "unset"].sort());
+
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			// Every model that can answer plus `unset`, and the switch itself is gone: it belongs to the
+			// narrowed list, which is the only set that has somewhere wider to go.
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", "compat-fake/fake-strong", "unset"].sort());
+			// Getting here asked the settings file for nothing.
+			expect(attempts).toEqual([]);
+
+			// The model the scope hides, one step up from the `unset` the widened list preselects, lands as
+			// the command's write — on the row's value column, not only in the file.
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			expect(rowValueOn(screenText(list), "strong model")).toBe("compat-fake/fake-strong");
+		},
+		{ scoped: [FAKE_MODEL, AUTO], fail: (path) => (attempts.push(path), false) },
+	);
+
+	expect(attempts).toEqual([["models", "strong"]]);
+	expect(run.written).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-strong" }]);
+
+	// A value the accepted set does not hold — the switch's own spelling, the routing model, an empty
+	// reference, a name the catalog has never held — writes nothing. No keystroke carries such a value, so
+	// this half is read off the row over the same scope.
+	const { panel, locked } = panelOf({ modelChoices: modelChoices([AUTO, FAKE_MODEL, FAKE_STRONG], new Set(["compat-fake/fake-model", "spirits/auto"])) });
+	for (const refused of [WIDEN_CANDIDATE, "spirits/auto", "", "somewhere/nothing"]) {
+		expect(panel.edit("strong.model", refused).saved).toBe(false);
+	}
+	expect(locked).toEqual([]);
+});
+
+// spec "開き直すとスコープに従った候補に戻る" and "スコープ設定下の候補と切り替えは Esc で閉じられる": the switch is
+// a state of the open candidate list and nothing else. `Esc` leaves either set with the settings and the row
+// exactly as they were, and opening the row again builds the candidates from the scope once more.
+test("escape leaves either candidate set untouched and an reopen follows the scope again", async () => {
+	const scoped = [FAKE_MODEL, AUTO];
+	// Back to the list from the widened set, and the reopened list holds the scoped set again — model,
+	// switch, and unset alike, with nothing the widening had left in it.
+	const fromWidened = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", "compat-fake/fake-strong", "unset"].sort());
+			list.handleInput(ESCAPE);
+			expect(rowValueOn(screenText(list), "strong model")).toBe("unset");
+			expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("strong has no model of its own");
+			// A widening is not a write that failed, so no refusal stands on the row either.
+			expect(screenText(list)).not.toContain("not saved:");
+
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", WIDEN_CANDIDATE, "unset"].sort());
+			// And `Esc` from the scoped list, which never widened, lands on the same row.
+			list.handleInput(ESCAPE);
+			expect(rowValueOn(screenText(list), "strong model")).toBe("unset");
+			expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("strong has no model of its own");
+		},
+		{ scoped },
+	);
+
+	expect(fromWidened.written).toEqual([]);
+	expect(fromWidened.reloads).toBe(0);
+
+	// The same `Esc` on a list that was never widened, on its own.
+	const fromScoped = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", WIDEN_CANDIDATE, "unset"].sort());
+			list.handleInput(ESCAPE);
+			expect(rowValueOn(screenText(list), "strong model")).toBe("unset");
+			expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("strong has no model of its own");
+		},
+		{ scoped },
+	);
+
+	expect(fromScoped.written).toEqual([]);
+	expect(fromScoped.reloads).toBe(0);
+});
+
+// spec 「切り替えの項目は設定を書かず、候補の一覧だけを変えなければならない」, measured where a failed write is
+// indistinguishable from an unattempted one: `written` records successes, so this counts the attempts the
+// settings file was asked to take. A candidate that only widens the list must leave the count at zero even on
+// a host that refuses every write, and must not move the row's value back as a failure would.
+test("the widening asks the settings file nothing even when every write fails", async () => {
+	const attempts: Array<readonly string[]> = [];
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			// The list widened, so the keystroke did its work without the file.
+			expect(screenText(list)).toContain("compat-fake/fake-strong");
+			list.handleInput(ESCAPE);
+		},
+		{ scoped: [FAKE_MODEL, AUTO], fail: (path) => (attempts.push(path), true) },
+	);
+
+	expect(attempts).toEqual([]);
+	expect(run.written).toEqual([]);
+	// No refusal stands on the row either: nothing was attempted, so nothing failed to land, and the row is
+	// on the value it started on rather than returned to it.
+	expect(run.text()).not.toContain("not saved:");
+	expect(rowValueOn(run.text(), "strong model")).toBe("unset");
+	expect(run.reloads).toBe(0);
+});
+
+// spec 「候補の集合の切り替えは他の候補と同じ操作で作動する」: the widening is a candidate of the same list, so
+// the mouse and the key the session confirms with reach it exactly as they reach a model. A step's stages hand
+// the mouse to no list; a model row's stages have to.
+test("the widening and the models behind it answer the mouse and the confirm key", async () => {
+	// The scoped list: a click on its one model writes what Enter writes.
+	const scoped = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			activateByMouse(list);
+		},
+		{ scoped: [FAKE_MODEL, AUTO] },
+	);
+	expect(scoped.written).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-model" }]);
+
+	// The widened list: the same gesture, one line down, writes the model the scope hides. The click picks the
+	// row it lands on, so the selection the keys left behind is not what answers.
+	const widened = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			activateByMouse(list, 1);
+		},
+		{ scoped: [FAKE_MODEL, AUTO] },
+	);
+	expect(widened.written).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-strong" }]);
+
+	// The widening answers this session's confirm input rather than a key of its own, so moving that input
+	// moves the widening with it — and Enter, no longer the confirm input, leaves the list alone.
+	const moved = useConfirmKey("ctrl+y");
+	try {
+		const confirm = await driveScreen(
+			(list) => {
+				list.selectItem("strong.model");
+				list.handleInput("\x19");
+				expect(screenText(list)).toContain(WIDEN_CANDIDATE);
+				// One step up from `unset`, confirmed with the moved key, is the widened list.
+				list.handleInput(UP);
+				expect(screenText(list)).not.toContain("compat-fake/fake-strong");
+				list.handleInput("\x19");
+				expect(screenText(list)).toContain("compat-fake/fake-strong");
+				list.handleInput(ESCAPE);
+			},
+			{ scoped: [FAKE_MODEL, AUTO] },
+		);
+		expect(confirm.written).toEqual([]);
+	} finally {
+		moved.restore();
+	}
+});
+
+// spec scenario "スコープ内の対象で利用できないものは候補に出ない": the candidates are built from the models that
+// can answer at the moment the row is built, and the scope only cuts them. `compat-fake/fake-model` is named
+// by the scope and is not among the models that can answer, so no candidate is made of it while
+// `compat-fake/fake-strong`, which can, is.
+test("a scoped name that cannot answer is no candidate", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			const submenu = screenText(list);
+			expect(submenu).toContain("compat-fake/fake-strong");
+			expect(submenu).not.toContain("compat-fake/fake-model");
+			list.handleInput(ESCAPE);
+		},
+		{ available: [AUTO, FAKE_STRONG], scoped: [FAKE_MODEL, FAKE_STRONG, AUTO] },
+	);
+
+	expect(run.written).toEqual([]);
+});
+
+// spec scenario "スコープ内の対象で利用できないものは候補に出ない" with the unusable name inside the catalog:
+// `getAll()` reports `unauth/unused` because its provider registered, while `getAvailable()` leaves it out for
+// want of credentials. The scope holding the name makes it no candidate, because the candidates are the models
+// that can answer at the moment the row is built (design Risks: no mid-session change of either set is carried
+// into the list, and the provider is kept out of the authenticated ones so the fake cannot answer on it).
+test("a registered model with no credentials is no candidate", async () => {
+	const unauthenticated = fakeModel("unauth", "unused", { api: "openai" });
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			// `compat-fake/fake-strong` answers and is a candidate. `unauth/unused` is named by the scope and is
+			// not, and a name that cannot answer is not a model the widened list has to offer either.
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-strong", "unset"]);
+			expect(screenText(list)).not.toContain("unauth/unused");
+			list.handleInput(ESCAPE);
+		},
+		{
+			available: [AUTO, FAKE_STRONG],
+			registered: [AUTO, FAKE_STRONG, unauthenticated],
+			authed: ["compat-fake"],
+			scoped: [unauthenticated, FAKE_STRONG, AUTO],
+		},
+	);
+
+	expect(run.written).toEqual([]);
+});
+
+// spec scenario "保存済みの対象がスコープ外でも説明に診断を出さない" and "候補の集合と切り替えは解決の規則を変えない": a
+// strong target the session's scope leaves out is still the row's value and still the model that answers. The
+// scope belongs to `status`, and the candidate list — opened, widened, closed — reaches no resolution.
+test("a target saved outside the scope keeps its row, its answer, and no diagnosis", async () => {
+	const settings = { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { strong: "compat-fake/fake-strong" } };
+	// The route's answer for a strong request under these settings, read the way a row reads it.
+	const routing = readRoutingSettings(settings);
+	const lookup = registry([AUTO, FAKE_MODEL, FAKE_STRONG]);
+	const answers: string[] = [];
+
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			const shown = screenText(list).replace(/\s*\n\s*/g, " ");
+			// The value column is the saved reference, whatever the scope makes of it.
+			expect(rowValueOn(screenText(list), "strong model")).toBe("compat-fake/fake-strong");
+			expect(shown).toContain("strong answers with compat-fake/fake-strong");
+			// Neither the scope's diagnosis nor the host's own operations are named on the screen.
+			expect(shown).not.toContain("model scope");
+			expect(shown).not.toContain("/scoped-models");
+			expect(shown).not.toContain("enabledModels");
+			expect(shown).not.toContain("model selector");
+			answers.push(modelKey(resolveRequestPlan({ settings: routing, phaseRole: MODEL_ROLE_STRONG, lookup }).model!));
+
+			list.handleInput(ENTER);
+			// The candidates leave the saved target out, and the widening is what reaches it. The row's own value
+			// is in none of them, so the list opens on its first candidate and the switch is the step down to it.
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", WIDEN_CANDIDATE, "unset"].sort());
+			list.handleInput(DOWN);
+			list.handleInput(ENTER);
+			// Widened, the saved target is a candidate again — and it is the one the widened list selects, which
+			// is the same row value the list has been showing all along.
+			expect(candidateSet(list)).toEqual(["compat-fake/fake-model", "compat-fake/fake-strong", "unset"].sort());
+			expect(screenText(list).split("\n").find((line) => line.startsWith("\u2192 "))).toContain("compat-fake/fake-strong");
+			answers.push(modelKey(resolveRequestPlan({ settings: routing, phaseRole: MODEL_ROLE_STRONG, lookup }).model!));
+			list.handleInput(ESCAPE);
+		},
+		{ scoped: [FAKE_MODEL, AUTO], settings },
+	);
+
+	// One answer before the widening and after it, and nothing written or reloaded on the way.
+	expect(answers).toEqual(["compat-fake/fake-strong", "compat-fake/fake-strong"]);
+	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
+});
+
+test("a candidate list says nothing about the scope or the gesture that picks a line", async () => {
+	await driveScreen(
+		(list) => {
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			const narrowed = screenText(list);
+			// The widening is there, and it says nothing but what it opens. Its spelling carries no `/`, so it
+			// cannot name a model reference (design Decision 4).
+			expect(narrowed).toContain(WIDEN_CANDIDATE);
+			expect(WIDEN_CANDIDATE).not.toContain("/");
+			for (const words of SCOPE_VOCABULARY) expect(narrowed).not.toContain(words);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			const widened = screenText(list);
+			expect(widened).toContain("compat-fake/fake-strong");
+			for (const words of SCOPE_VOCABULARY) expect(widened).not.toContain(words);
+			list.handleInput(ESCAPE);
+		},
+		{ scoped: [FAKE_MODEL, AUTO] },
+	);
+});
+
+/**
+ * The value column of one row of the settings list, read off a rendered screen.
+ *
+ * A row is drawn as its label, padded, and then its value, with the theme's escape codes around both. A test
+ * that wants the value rather than any text near it takes the word after the label.
+ */
+function rowValueOn(text: string, label: string): string {
+	const line = text.split("\n").find((candidate) => candidate.includes(label));
+	if (!line) throw new Error(`the screen shows no ${label} row`);
+	return line.slice(line.indexOf(label) + label.length).replace(/\u001b\[[0-9;]*m/g, "").trim();
+}
+
+/**
+ * The open candidate list as a set of labels, sorted so a test can compare it for equality.
+ *
+ * Checking that one candidate appears would let a second, wrong one slip by, and the rule is about which
+ * models the list holds. `SettingsList` renders only the open submenu while one is open, so these lines are
+ * the candidate set and nothing else: each is the cursor and then the candidate's own text, with a shared
+ * padding column before the description only `unset` carries. A candidate label holds one space and its
+ * padding is two or more, so the label is what stands before the first run of two spaces.
+ */
+function candidateSet(list: ScreenList): string[] {
+	return screenText(list)
+		.split("\n")
+		.map((line) => line.replace(/\u001b\[[0-9;]*m/g, "").replace(/^\u2192 /, "  "))
+		// The scroll indicator counts the list rather than naming a candidate of it.
+		.filter((line) => line.trim() !== "" && !/^\s*\(\d+\/\d+\)\s*$/.test(line))
+		.map((line) => line.trimStart().split(/ {2,}/)[0]!.trim())
+		.sort();
+}
 
 // spec "managed-commands / 一覧の説明は実際の解決結果を示す": the scope and its operations are `status`'s
 // business, not the list's, and the routing-off sentence is stated once per row rather than once per fact
-// about the session. Counted here because both halves are things a row must not do.
+// about the session. Counted here because both halves are things a row must not do. The same words are checked
+// inside an open candidate list, where the narrowing is visible, by the case above.
 test("a row states the routing being off once and says nothing about the scope", () => {
 	const { panel } = panelOf({
 		routingOff: true,
@@ -1855,6 +2407,11 @@ async function driveScreen(
 	options: {
 		settings?: Record<string, unknown>;
 		available?: readonly PiModel[];
+		/**
+		 * Everything the catalog holds, as `getAll()` reports it, for a model that is registered but cannot
+		 * answer — a provider the session has no credentials for. Defaults to {@link available}.
+		 */
+		registered?: readonly PiModel[];
 		authed?: readonly string[];
 		fail?: (path: readonly string[]) => boolean;
 		failLock?: boolean;
@@ -1931,6 +2488,9 @@ async function driveScreen(
 		patchSettingsPath: (path, value) => {
 			if (options.fail?.(path)) throw new Error("EACCES: the settings file is read-only");
 			written.push({ path, value });
+			// The same object answers the unset's question about what the file holds, so a write that landed has
+			// to be visible in it — and one the file refused is not.
+			file = writePathValue(file, path, value);
 		},
 		// A real agent dir stands for both halves of the `save` path; anything else keeps the seams.
 		...(options.realGlobalDir
@@ -1942,6 +2502,18 @@ async function driveScreen(
 								readGlobalSettings: () => {
 									if (options.failSaveRead) throw new Error("the global settings file is unreadable");
 									return file;
+								},
+								// The unset's question about what the file holds goes to the same stand-in, so a case says
+								// "saved" by putting the key in `file` and says "the project holds it" by leaving it out.
+								settingsPathExists: (path) => holdsSettingsPath(file, path),
+								// The delete re-asks the same stand-in and only writes when the key is there, which is the
+								// pair the real store closes inside one lock.
+								deleteSettingsPathIfPresent: (path) => {
+									if (!holdsSettingsPath(file, path)) return false;
+									if (options.fail?.(path)) throw new Error("EACCES: the settings file is read-only");
+									written.push({ path, value: undefined });
+									file = writePathValue(file, path, undefined);
+									return true;
 								},
 						  }),
 					saveSettings: (decide) => {
@@ -1957,6 +2529,7 @@ async function driveScreen(
 	});
 	const context = fakeCommandContext({
 		available: options.available ?? [AUTO, FAKE_MODEL, FAKE_STRONG],
+		...(options.registered ? { registered: options.registered } : {}),
 		authedProviders: options.authed ?? ["compat-fake"],
 		model: options.noModel ? undefined : (options.model ?? AUTO),
 		mode: options.mode ?? "tui",
@@ -2041,22 +2614,232 @@ test("escape closes a choice list without writing", async () => {
 	expect(run.reloads).toBe(0);
 });
 
-// spec scenario "候補が空の案内を Esc で閉じる": the notice is not a `SelectList`, so it needs its own Esc,
-// and the list has to be reachable from it again.
-test("escape closes the empty model notice", async () => {
+// spec scenario "候補が空の案内を Esc で閉じる", which is a candidate list rather than a notice now: a model row
+// always holds the way back to unset, so a session with no model that can answer opens a list of one and `Esc`
+// still closes it with nothing changed (design Decision 7). The notice itself stays as a defense for a row
+// shape the list no longer builds, and no row of it reaches that screen.
+test("escape closes a list that holds only the way back to unset", async () => {
 	const run = await driveScreen(
 		(list) => {
 			list.selectItem("normal.model");
 			list.handleInput(ENTER);
-			// The notice is showing, not a choice list.
-			expect(screenText(list)).toContain("no choices to offer");
+			const submenu = screenText(list);
+			// A choice list, not a notice: `unset` is a candidate even where there is nothing to set.
+			expect(submenu).toContain("back to unset");
+			expect(submenu).not.toContain("no choices to offer");
 			list.handleInput(ESCAPE);
 		},
 		{ available: [AUTO], authed: [] },
 	);
 
 	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
 	expect(run.text()).toContain("normal model");
+});
+
+// spec scenario "利用できる物理モデルが 0 件でも解除は選べる": a row that cannot be pointed at a model can still
+// be returned to unset from the list, and that is the delete the command performs. The candidate list is that
+// one choice, not a notice that there is nothing to offer, and the delete still earns the close-time reload.
+test("a session with no model that can answer unsets what was saved", async () => {
+	const attempts: Array<readonly string[]> = [];
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("normal.model");
+			list.handleInput(ENTER);
+			// `unset` alone: no model, no widening with nothing wider to reach, and no notice screen in place of
+			// a candidate list (design Decision 7).
+			expect(candidateSet(list)).toEqual(["unset"]);
+			expect(screenText(list)).not.toContain("no choices to offer");
+			list.handleInput(ENTER);
+		},
+		{
+			available: [AUTO],
+			settings: { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { normal: "compat-fake/fake-strong" } },
+			// Saved is the global file's own fact, which is the file this list writes to: the row reads the
+			// effective settings, and an unset asks the file (design Decision 8).
+			file: { models: { normal: "compat-fake/fake-strong" } },
+			fail: (path) => (attempts.push(path), false),
+		},
+	);
+
+	// The delete was asked for once and landed, and the screen's one close-time reload reads it back.
+	expect(attempts).toEqual([["models", "normal"]]);
+	expect(run.written).toEqual([{ path: ["models", "normal"], value: undefined }]);
+	expect(run.reloads).toBe(1);
+	// The row moved to what an unset normal reads as: pi's own default is what answers it.
+	expect(rowValueOn(run.text(), "normal model")).toBe("pi default");
+});
+
+// spec scenario "未設定のままで解除を選ぶと設定は変わらない": the same choice on a key nobody saved changes nothing, so it
+// asks the settings file for nothing and costs the screen no reload (design Decision 8). Counted as attempts,
+// because a write never attempted and a write the file refused both leave `written` empty, and a row sent back
+// on `not saved` would read as a write the file denied.
+test("an unset that was never set leaves the settings as they were", async () => {
+	const attempts: Array<readonly string[]> = [];
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("normal.model");
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["unset"]);
+			list.handleInput(ENTER);
+		},
+		{
+			available: [AUTO],
+			settings: { defaultProvider: "compat-fake", defaultModel: "fake-model" },
+			fail: (path) => (attempts.push(path), false),
+		},
+	);
+
+	expect(attempts).toEqual([]);
+	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
+	expect(run.text()).not.toContain("not saved:");
+	// The row keeps saying what an unset normal answers with, which is what it said before the choice.
+	expect(rowValueOn(run.text(), "normal model")).toBe("pi default");
+});
+
+// spec scenario "読み解けない値が保存されていても一覧から解除できる": the row's diagnosis is a value pi will not read,
+// and returning to unset has to clear it. Asking the effective settings here answered "nothing is saved" —
+// `readRoutingSettings` drops the value — so the key, and the diagnosis it produced, stayed while the command
+// line deleted both (d-verify2 C-1).
+test("an unset clears a saved value the routing will not read", async () => {
+	const attempts: Array<readonly string[]> = [];
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("normal.model");
+			expect(screenText(list)).toContain("models.normal not a provider/id or model id");
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["unset"]);
+			list.handleInput(ENTER);
+		},
+		{
+			available: [AUTO],
+			settings: { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { normal: 42 } },
+			file: { models: { normal: 42 } },
+			fail: (path) => (attempts.push(path), false),
+		},
+	);
+
+	// The key was in the file, so the delete was asked for and landed, and the reload followed it.
+	expect(attempts).toEqual([["models", "normal"]]);
+	expect(run.written).toEqual([{ path: ["models", "normal"], value: undefined }]);
+	expect(run.reloads).toBe(1);
+	// With the key gone the row has no diagnosis left to show, and reads as the unset it now is.
+	expect(run.text()).not.toContain("not a provider/id or model id");
+	expect(rowValueOn(run.text(), "normal model")).toBe("pi default");
+});
+
+// spec scenario "書き込み先にキーが実在しなければ解除は何もしない": the session reads a saved normal the global file does
+// not hold — a trusted project file's value, which `pi.getSettings()` merges and this surface never writes to.
+// The delete would ask for a key that is not there, move the file's modification time, and buy a reload that
+// changes nothing, so the choice asks for nothing and the row stays as it was.
+test("an unset asks for nothing when only the project file holds the value", async () => {
+	const attempts: Array<readonly string[]> = [];
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("normal.model");
+			expect(rowValueOn(screenText(list), "normal model")).toBe("compat-fake/fake-strong");
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["unset"]);
+			list.handleInput(ENTER);
+		},
+		{
+			available: [AUTO],
+			settings: { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { normal: "compat-fake/fake-strong" } },
+			// The global file — the only thing this list writes — holds no `models.normal`.
+			file: {},
+			fail: (path) => (attempts.push(path), false),
+		},
+	);
+
+	expect(attempts).toEqual([]);
+	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
+	expect(run.text()).not.toContain("not saved:");
+	// The value the project file set is still what the row shows, and nothing reloaded it away.
+	expect(rowValueOn(run.text(), "normal model")).toBe("compat-fake/fake-strong");
+});
+
+// design Decision 8's pair, seen from the row: the read that opens the way and the delete are two looks at
+// the file, and the delete is the one that holds it. A key another process took away in between has to leave
+// the file alone rather than rewritten, so the row trusts the delete's `false` — done, no change waiting for
+// a reload, and no `not saved` (spec `managed-commands` / 書き込み先にキーが実在しなければ解除は何もしない).
+test("an unset whose key went away before the delete asks for nothing", () => {
+	const locked: Array<{ path: readonly string[]; value: unknown }> = [];
+	const panel = new RolePanel(() => snapshot(), {
+		lockRole: () => {},
+		patchSettings: () => {},
+		patchSettingsPath: (path, value) => locked.push({ path, value }),
+		saveSettings: () => ({}),
+		settingsPathExists: () => true,
+		deleteSettingsPathIfPresent: () => false,
+	});
+
+	const result = panel.edit("strong.model", "unset");
+
+	expect(result.saved).toBe(true);
+	expect(result.wrote).toEqual([]);
+	expect(result.message).toContain("was already unset");
+	expect(panel.hasWrites()).toBe(false);
+	expect(locked).toEqual([]);
+});
+
+// The same pair on a real file, where the lock is the thing under test: a key the file holds goes, whatever
+// sits under it, and a key it does not hold leaves both the bytes and the modification time alone.
+test("the settings file deletes a key it holds and leaves one it does not", () => {
+	const dir = mkdtempSync(join(tmpdir(), "spirits-unset-"));
+	const settingsPath = join(dir, SETTINGS_FILE_NAME);
+	const previous = process.env[ENV_AGENT_DIR];
+	process.env[ENV_AGENT_DIR] = dir;
+	try {
+		// A value pi will not read is still a key, and returning to unset has to clear it.
+		const stored = JSON.stringify({ theme: "dark", models: { normal: 42 } }, null, 2);
+		writeFileSync(settingsPath, stored, "utf-8");
+		expect(deleteGlobalSettingsPathIfPresent(["models", "normal"])).toBe(true);
+		const cleared = readFileSync(settingsPath, "utf-8");
+		expect((JSON.parse(cleared) as { theme?: string }).theme).toBe("dark");
+		expect((JSON.parse(cleared) as { models?: Record<string, unknown> }).models ?? {}).toEqual({});
+
+		// The same key a second time: nothing to delete, so nothing written and the modification time kept.
+		const mtime = statSync(settingsPath).mtimeMs;
+		expect(deleteGlobalSettingsPathIfPresent(["models", "normal"])).toBe(false);
+		expect(readFileSync(settingsPath, "utf-8")).toBe(cleared);
+		expect(statSync(settingsPath).mtimeMs).toBe(mtime);
+	} finally {
+		if (previous === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previous;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// spec "書き込み先にキーが実在しなければ解除は何もしない" の AND 節, on the path a redraw failure used to break: an
+// `unset` that wrote nothing has no value to carry into a redraw that could not read the session, so the row
+// keeps the model the project file holds and shows only the redraw's reason (d-verify6 C-2).
+test("an unset that wrote nothing keeps its row when the redraw fails", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("normal.model");
+			expect(rowValueOn(screenText(list), "normal model")).toBe("compat-fake/fake-strong");
+			list.handleInput(ENTER);
+			expect(candidateSet(list)).toEqual(["unset"]);
+			list.handleInput(ENTER);
+		},
+		{
+			available: [AUTO],
+			settings: { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { normal: "compat-fake/fake-strong" } },
+			// The global file holds no `models.normal`, so the choice writes nothing. Read 1 builds the screen
+			// and read 2 is the accepted-set check inside the edit, so read 3 is the redraw.
+			file: {},
+			failRead: 3,
+		},
+	);
+
+	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
+	expect(run.text()).toContain("not redrawn:");
+	expect(run.text()).not.toContain("not saved:");
+	// The project file's model is still what the row answers with: nothing here moved it.
+	expect(rowValueOn(run.text(), "normal model")).toBe("compat-fake/fake-strong");
 });
 
 /**

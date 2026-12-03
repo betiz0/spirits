@@ -82,6 +82,26 @@ export interface RoleWriteDeps {
 	/** Change one nested key of pi's global settings file. `undefined` deletes it. */
 	patchSettingsPath(path: SettingsPath, value: unknown): void;
 	/**
+	 * Whether pi's global settings file holds the key this path names, whatever value sits under it.
+	 *
+	 * The question an `unset` asks before it deletes: the effective settings cannot answer it, because they
+	 * merge the project file this surface never writes to and because they drop a value pi will not read —
+	 * while the key stays in the file the delete is meant to clear. Read under the same lock the writers
+	 * take, so the answer and the write describe one content (spec `managed-commands` /
+	 * 書き込み先にキーが実在しなければ解除は何もしない).
+	 */
+	settingsPathExists(path: SettingsPath): boolean;
+	/**
+	 * Delete one key of pi's global settings file when that file still holds it, answering whether it deleted.
+	 *
+	 * The list's `unset` writes through here rather than through {@link patchSettingsPath}, because the
+	 * answer above and the delete below have to describe one content: this re-asks inside the lock the delete
+	 * takes, so a key another process removed in between leaves the file alone instead of rewriting it
+	 * (spec `managed-commands` / 書き込み先にキーが実在しなければ解除は何もしない). The command line keeps
+	 * {@link patchSettingsPath}, which deletes whether or not the key is there (design Decision 8).
+	 */
+	deleteSettingsPathIfPresent(path: SettingsPath): boolean;
+	/**
 	 * Write what a decider finds different in pi's global settings file, once, under its lock.
 	 *
 	 * The return value is the settings object the file holds afterwards, or `undefined` when the decider
@@ -112,6 +132,27 @@ export function applyRoleSetting(deps: RoleWriteDeps, setting: SettingItem, valu
 	const path = settingPath(setting);
 	const write = saveFile(() => deps.patchSettingsPath(path, value), `set ${shown}`, "the setting");
 	return { ...write, wrote: [{ path, value }] };
+}
+
+/**
+ * Clear one role or step setting only when the write target holds it.
+ *
+ * The list's `unset` runs through this and the command line does not. Both answers — the read that found no
+ * key and the locked delete that found it gone first — say the same thing: done rather than refused, with
+ * nothing in `wrote`, because joining `changes` would buy a reload that replaces the runtime carrying the
+ * last request (design Decision 8).
+ */
+export function unsetRoleSettingIfPresent(deps: RoleWriteDeps, setting: SettingItem): RoleWrite {
+	const path = settingPath(setting);
+	// The read answers the common case — a key this surface never set — without taking the write path at all.
+	if (!deps.settingsPathExists(path)) return alreadyUnset(setting);
+	if (!deps.deleteSettingsPathIfPresent(path)) return alreadyUnset(setting);
+	return { message: `${setting.name} ${setting.item} unset`, saved: true, wrote: [{ path, value: undefined }] };
+}
+
+/** The answer of an `unset` that found nothing to clear: done, and no change waiting for a reload. */
+function alreadyUnset(setting: SettingItem): RoleWrite {
+	return { message: `${setting.name} ${setting.item} was already unset`, saved: true, wrote: [] };
 }
 
 /** Run one file write and describe the outcome the same way in both surfaces. */

@@ -18,7 +18,12 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "../types/host.ts";
 import { readIgnoredSettings, readRoutingSettings } from "../config.ts";
-import { globalSettingsPath, readSettingsFile } from "./settings-store.ts";
+import {
+	deleteGlobalSettingsPathIfPresent,
+	globalSettingsPath,
+	globalSettingsPathExists,
+	readSettingsFile,
+} from "./settings-store.ts";
 import type { RoutingSettings } from "../config.ts";
 import {
 	CLEAR_ENTRY_TYPE,
@@ -125,6 +130,22 @@ export interface ManagedCommandsDeps {
 	 */
 	saveSettings?: (decide: SettingsPatchDecider) => Record<string, unknown> | undefined;
 	/**
+	 * Whether pi's global settings file holds one key, which is what an unset in the list asks before it deletes.
+	 *
+	 * A test seam beside the writers, for the same reason: the list's unset asks the file rather than the
+	 * effective settings, and a test drives that answer without pointing the extension at a real agent
+	 * directory (design Decision 8 of `align-role-model-candidates-with-scope`).
+	 */
+	settingsPathExists?: (path: SettingsPath) => boolean;
+	/**
+	 * The list's `unset` delete, which asks the file the same question under the lock it takes to delete.
+	 *
+	 * The same seam for the same reason: a test answers it without pointing the extension at a real agent
+	 * directory, and the answer is what keeps a key another process removed from buying a rewrite of the
+	 * same bytes (design Decision 8 of `align-role-model-candidates-with-scope`).
+	 */
+	deleteSettingsPathIfPresent?: (path: SettingsPath) => boolean;
+	/**
 	 * The read of pi's global settings file behind the `save` row's preview.
 	 *
 	 * A test seam, not a production switch: the default is `globalSettingsPath()`'s real file, injected for
@@ -166,6 +187,8 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 		patchSettings: deps.patchSettings ?? patchGlobalSettings,
 		patchSettingsPath: deps.patchSettingsPath ?? patchGlobalSettingsPath,
 		saveSettings: deps.saveSettings ?? patchGlobalSettingsIfChanged,
+		settingsPathExists: deps.settingsPathExists ?? globalSettingsPathExists,
+		deleteSettingsPathIfPresent: deps.deleteSettingsPathIfPresent ?? deleteGlobalSettingsPathIfPresent,
 	};
 
 	/**
@@ -461,11 +484,11 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 					...(ctx.model ? { currentModel: modelKey(ctx.model) } : {}),
 					ignored,
 					// The command completion cannot see the catalog and so cannot offer models; this screen
-					// can, and it is where a user who typed a reference wrong comes to fix it. The candidates are
-					// every model that can answer: the session's model scope is no part of the choice, because the
-					// routing and the command line never limit a target by it, and a scope of `spirits/auto` alone
-					// would leave the row nothing to offer — not even the way back to `unset`.
-					modelChoices: modelChoices(ctx.modelRegistry.getAvailable()),
+					// can, and it is where a user who typed a reference wrong comes to fix it. The candidates open
+					// on the models the session's scope leaves, which is the set the host's own model selector
+					// opens on, and the row keeps a way to every model that can answer. The write is not cut by the
+					// scope: the routing and the command line never limit a target by it.
+					modelChoices: modelChoices(ctx.modelRegistry.getAvailable(), modelScopeOf(ctx)),
 					missingStarters: missingStartersFor(pi.getCommands()),
 					// The `save` row previews the file, not the effective settings, and the host's read is the
 					// wrong one for it: `pi.getSettings()` merges the trusted project file the save never writes
@@ -697,6 +720,20 @@ export function isPhysicalSelection(ctx: Pick<ExtensionContext, "model">): boole
 	// routing-off notice is about a model the user chose (spec `managed-commands` /
 	// save はディスク上の結果と実効状態を区別する: モデル未選択のセッションを物理モデルの選択として扱わない).
 	return ctx.model !== undefined && !isRoutingModel(ctx.model);
+}
+
+/**
+ * The session's model scope in the spelling a candidate is built in.
+ *
+ * pi resolves `--models` / `enabledModels` into `ctx.scopedModels` at session start and swaps that set when
+ * `/scoped-models` or the model selector changes it, so the list reads it on every draw and owns no copy of
+ * it. An empty list is pi's own "the session limits nothing", and it leaves the candidates unlimited. The
+ * names are cut against the models that can answer, never the other way round, because a scope entry can
+ * outlive the model's credentials (spec `managed-commands` /
+ * ロールのモデルの候補はセッションのモデルスコープに従う).
+ */
+function modelScopeOf(ctx: Pick<ExtensionContext, "scopedModels">): Set<string> {
+	return new Set(ctx.scopedModels.map((entry) => formatModelKey(entry.model)));
 }
 
 /**
