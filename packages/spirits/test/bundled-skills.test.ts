@@ -64,6 +64,27 @@ function skillBody(name: string): string {
 const LINE_LIMIT_SENTENCE =
 	"数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。";
 
+// spec `sprt-opsx-review-change` and `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘.
+const SCOPE_BASELINE_SENTENCE =
+	"対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である";
+/** The column that keeps findings out of the verdict, named the same way in both skills. */
+const NON_COUNTING_HEADING = "判定に数えない指摘";
+/** The four severities both skills may pick for a finding that needs a judgement. */
+const SEVERITY_SENTENCE =
+	"通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。";
+/** The shape of every recommendation and option list. */
+const RECOMMENDATION_SENTENCE =
+	"欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。";
+
+/** The body between `start` (inclusive) and the next `end` marker, to scope assertions to one section. */
+function section(body: string, start: string, end: string): string {
+	const from = body.indexOf(start);
+	expect(from).toBeGreaterThanOrEqual(0);
+	const rest = body.slice(from + start.length);
+	const to = rest.indexOf(end);
+	return to < 0 ? rest : rest.slice(0, to);
+}
+
 /** Return the compiled definition files keyed by their skill-relative path. */
 function definitionFiles(): Map<string, string> {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-architecture-guards");
@@ -334,6 +355,103 @@ test("the review skills separate out-of-scope requests from the candidates", () 
 	}
 	expect(skillBody("sprt-opsx-review-change")).toContain("要判断");
 	expect(skillBody("sprt-opsx-verify-deep")).toContain("WARNING");
+});
+
+// spec `sprt-opsx-review-change` / 範囲の基準と判定に数えない指摘, Blocker の認定範囲, 推奨と選択肢の形,
+// モデルへの指示で実現するシナリオに自動テストを求めない.
+test("sprt-opsx-review-change body carries the scope baseline and the severity gate", () => {
+	const body = skillBody("sprt-opsx-review-change");
+	expect(body).toContain(SCOPE_BASELINE_SENTENCE);
+	expect(body).toContain(SEVERITY_SENTENCE);
+	// The fifth Blocker kind is the seam without a decision record.
+	expect(body).toContain("design の Decision の無い継ぎ目。");
+	expect(body).toContain("F2 の Decision の不在");
+	expect(body).toContain("C4（変更が述べたシナリオの挙動を変えうる問いに限定）");
+	expect(body).toContain(NON_COUNTING_HEADING);
+	expect(body).toContain("対象外にする");
+	expect(body).toContain("範囲内の指摘はこの欄に載せず");
+	expect(body).toContain("停止条件が優先");
+	expect(body).toContain("参考");
+	expect(body).toContain(RECOMMENDATION_SENTENCE);
+	// D2: a prompt-implemented scenario is verified by its body text and a live observation.
+	expect(body).toContain("自動テストの追加を求める指摘をしない");
+	expect(body).toContain("実機での観測");
+	// The report template carries the column and its empty case, scoped to the output-format section
+	// so deleting the heading there still fails (d-verify1 W-1).
+	const template = section(body, "## 3. 出力形式", "\n## 4. 制約");
+	expect(template).toContain(`\n## ${NON_COUNTING_HEADING}\n`);
+	expect(template).toContain("該当が無い場合はその旨を書く");
+	// The intent check offers the out-of-scope option, and the old wording is gone (d-verify1 C-1).
+	const intent = section(body, "## 意図ファイルとの照合", "\n## 0. 事前収集");
+	expect(intent).toContain("「対象外にする」と「利用者が依頼の原文の節に追記してから再レビューする」");
+	expect(intent).toContain("範囲の基準");
+	expect(body).not.toContain("今回から外す");
+	// The verdict section itself refuses the column, so keeping the heading while flipping the count
+	// back on still fails (d-verify2 W-1).
+	const verdict = section(body, "### 実装開始の判定", "\n## 3. 出力形式");
+	expect(verdict).toContain(`Blocker の件数に「${NON_COUNTING_HEADING}」は含めない`);
+	expect(verdict).toContain("未回答の要判断として数えない");
+});
+
+// spec `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, CRITICAL の認定範囲,
+// 再検証モードで判定に数える範囲, モデルへの指示で実現するシナリオに自動テストを求めない.
+test("sprt-opsx-verify-deep body carries the scope baseline, the severity gate, and the re-verification range", () => {
+	const body = skillBody("sprt-opsx-verify-deep");
+	expect(body).toContain(SCOPE_BASELINE_SENTENCE);
+	expect(body).toContain(SEVERITY_SENTENCE);
+	// The mechanical stop conditions stay CRITICAL, so the four kinds only narrow judged findings.
+	expect(body).toContain("機械的な停止条件");
+	expect(body).toContain("`openspec validate <change> --strict` の失敗");
+	expect(body).toContain("挙動を変える spec 外の変更");
+	expect(body).toContain("未完了のタスク");
+	expect(body).toContain(NON_COUNTING_HEADING);
+	expect(body).toContain("範囲内の指摘はこの欄に載せず");
+	expect(body).toContain("停止条件が優先");
+	expect(body).toContain("参考");
+	expect(body).toContain(RECOMMENDATION_SENTENCE);
+	// The stop conditions stay CRITICAL inside their own block (d-verify1 W-1).
+	const stops = section(body, "**機械的な停止条件**", "**CRITICAL**");
+	expect(stops).toContain("`openspec validate <change> --strict` の失敗");
+	expect(stops).toContain("テストの失敗、`must` 規約の検査の失敗");
+	expect(stops).toContain("CRITICAL");
+	// Re-verification counts the listed range and recomputes the verdict from this run.
+	expect(body).toContain("総合判定は今回の集計で");
+	expect(body).toContain("差分の基点が取れない場合");
+	expect(body).toContain("前回レポートの検証対象に HEAD の記載が無い");
+	expect(body).toContain("自動テストの追加を求める指摘をしない");
+	expect(body).toContain("実機での観測");
+	expect(body).toContain("再検証の対象外");
+	// The report template carries the column heading, scoped to the output-format section.
+	const template = section(body, "## 出力形式", "\n## レポートの保存");
+	expect(template).toContain(`\n### ${NON_COUNTING_HEADING}\n`);
+	expect(template).toContain("該当が無い場合はその旨を書く");
+	// Cross-cutting views keep the failure path, not a severity (d-verify1 W-2, task 2.3).
+	expect(section(body, "### B-5", "### B-6")).not.toContain("CRITICAL");
+	expect(section(body, "4. **重複の実測**", "5. **規約との照合**")).not.toContain("CRITICAL");
+	// No view fixes or raises a severity on its own either (d-verify2 C-1, task 2.3).
+	expect(section(body, "### B-2", "### B-3")).not.toContain("WARNING にとどめる");
+	expect(section(body, "4. **重複の実測**", "5. **規約との照合**")).not.toContain("重大度を上げる");
+	// The verdict counts only CRITICAL, SPEC, and WARNING, never the column (d-verify2 W-1).
+	const verdict = section(body, "## 判定", "\n## 出力形式");
+	expect(verdict).toContain(`${NON_COUNTING_HEADING}」の項目は CRITICAL・SPEC・WARNING の件数に数えない`);
+	// Re-verification keeps a mechanical stop condition in the verdict, in the preamble and in step 6
+	// (d-verify2 S-1).
+	const reverify = section(body, "## 再検証モード", "\n## 重大度");
+	expect(reverify).toContain("機械的な停止条件");
+	expect(reverify.split("CRITICAL として判定に数える").length - 1).toBeGreaterThanOrEqual(2);
+	// A design follow-up is the recommendation for structure added to answer an earlier finding.
+	const grew = section(body, "前回または前段の指摘への対応", "\n\n**WARNING**");
+	expect(grew).toContain("design への追記");
+});
+
+// spec `sprt-opsx-review-change` and `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, 推奨の形.
+test("the two review skills share the scope, severity, and recommendation sentences", () => {
+	for (const name of ["sprt-opsx-review-change", "sprt-opsx-verify-deep"]) {
+		const body = skillBody(name);
+		expect(body).toContain(NON_COUNTING_HEADING);
+		expect(body).toContain(SEVERITY_SENTENCE);
+		expect(body).toContain(RECOMMENDATION_SENTENCE);
+	}
 });
 
 // spec `sprt-opsx-verify-deep` / 検証レポートの出力, 検証レポートを証拠の読み取りに含めない.
