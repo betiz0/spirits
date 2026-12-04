@@ -33,7 +33,6 @@ import type { ExtensionModelRegistry, PiModel, ThinkingLevel } from "../types/ho
 import {
 	type Component,
 	getKeybindings,
-	matchesKey,
 	SelectList,
 	SettingsList,
 	type SelectListTheme,
@@ -48,8 +47,6 @@ import {
 	MODEL_ROLE_NORMAL,
 	MODEL_ROLE_STRONG,
 	PI_VIRTUAL_MODEL_API,
-	ROLE_SAVE_ROW,
-	ROLE_SAVE_WORD,
 	ROUTING_MODEL_REFERENCE,
 	STEP_DEFINITIONS,
 	THINKING_LEVELS,
@@ -70,15 +67,11 @@ import {
 } from "./role.ts";
 import {
 	applyRoleLock,
-	applyRoleSave,
 	applyRoleSetting,
-	describeSavePreview,
-	saveDeclination,
 	strongIsUsable,
 	unsetRoleSettingIfPresent,
 	type RoleWrite,
 	type RoleWriteDeps,
-	type SessionSelection,
 } from "./role-write.ts";
 import type { SettingsPath } from "./settings-store.ts";
 
@@ -135,57 +128,6 @@ const ROUTING_OFF_LEAD = "routing is off while";
 function routingOffLead(model: string | undefined): string {
 	return `${ROUTING_OFF_LEAD} ${model ?? "a physical model"} is selected; if routing were in force, `;
 }
-
-/**
- * The same fact, stated as a fact, for the one row that describes no resolution.
- *
- * The `save` row talks about the settings file, not about what a request would answer, so the conditional
- * the ordinary rows need would read as a hedge on a write that either landed or did not. It says the
- * routing is off once, the way every row does, and stops there (spec `managed-commands` /
- * save はディスク上の結果と実効状態を区別する).
- */
-function routingOffFact(model: string | undefined): string {
-	return `${ROUTING_OFF_LEAD} ${model ?? "a physical model"} is selected. `;
-}
-
-/** The row id of the blank separator that follows `save`. The list owns it: no command takes it. */
-export const SEPARATOR_ROW = "separator";
-
-/**
- * Whether a row is an action row, which acts only on confirm Enter.
- *
- * `save` is the only one: the two `use` rows were removed with the operation that read as "run this
- * conversation on that role" while it only locked the session and saved a default (spec
- * `managed-commands` / `/spirits-role` は対話端末で設定と稼働の一覧を開く).
- */
-function isActionRow(rowId: string): boolean {
-	return rowId === ROLE_SAVE_ROW;
-}
-
-/**
- * What the `save` row says about a decline: the write's own reason, then the pointer to the report.
- *
- * The list's rule keeps the enabling operation off these rows — one row in a twelve-row window cannot
- * carry a selector tutorial — and `status` is where the answer is written down. What the pointer promises
- * is the report, never a procedure: a catalog with no routing model leaves nothing to run, and the report
- * says that instead (spec `managed-commands` / 一覧は手順を名指さず status を示す).
- */
-function declinedRow(reason: string): string {
-	return `${reason}. ${DECLINE_POINTER}`;
-}
-
-/** The `save` row's pointer to the report, which holds the procedure or the reason there is none. */
-const DECLINE_POINTER = "run /spirits-role status for the procedure, or the reason there is none";
-
-/**
- * The one value the `save` row carries.
- *
- * `SettingsList` acts on a row either through a submenu or by cycling `values`, and a row with neither does
- * nothing. One value that never changes is therefore what makes the row answer Enter through `onChange`
- * while leaving its right-hand column blank — a second value would give the row something to switch to
- * (design Decision 1).
- */
-const SAVE_ROW_VALUE = "";
 
 /**
  * What a row says for the level pi itself holds when nothing of ours is set and the snapshot carried no
@@ -307,20 +249,6 @@ export interface RolePanelSnapshot {
 	modelChoices: ModelChoices;
 	/** Steps none of whose starter commands this session has. */
 	missingStarters: ReadonlySet<string>;
-	/** The session's lock and selected model, which is what `save` writes. */
-	saveSelection: SessionSelection;
-	/**
-	 * pi's global settings file, read for the `save` row's preview.
-	 *
-	 * The file and not `pi.getSettings()`, because the effective settings merge the trusted project file
-	 * that `save` does not write to, and a preview built from them would promise a change to something the
-	 * save leaves alone. Absent when the read failed, which costs the preview and nothing else: the
-	 * ordinary rows are read through the host and stay usable (spec `managed-commands` /
-	 * save はディスク上の結果と実効状態を区別する).
-	 */
-	globalSettings?: Record<string, unknown>;
-	/** Why {@link globalSettings} is absent, shown on the `save` row in place of the preview. */
-	globalSettingsError?: string;
 }
 
 /**
@@ -454,13 +382,6 @@ export class RolePanel {
 	/** Writes that reached the settings file, in the order the user made them. */
 	private readonly changes: PendingWrite[] = [];
 	/**
-	 * The last `save` this list ran, kept so the row can report the disk rather than a promise.
-	 *
-	 * Only the newest one is carried: the row is one line, and a user who saves twice wants to know what the
-	 * second write did.
-	 */
-	private lastSave: RoleWrite | undefined;
-	/**
 	 * The reason the last edit refused, carried by the row that refused it.
 	 *
 	 * A list edit goes wrong inside the list, so its reason belongs there rather than in notices stacking
@@ -482,14 +403,16 @@ export class RolePanel {
 
 	/** Whether anything this list changed is waiting to be read back by a reload. */
 	hasWrites(): boolean {
-		// Only an ordinary edit earns the close-time reload. A `save` writes the next session's defaults
-		// and deliberately leaves this one alone, so a screen that only saved — or only declined — closes
-		// without a restart (spec `managed-commands` / save はディスク上の結果と実効状態を区別する).
+		// Every edit this list makes is an ordinary edit, written the moment it is made. What waits for the
+		// close is the one reload that reflects the batch (spec `managed-commands` /
+		// /spirits-role は対話端末で設定と稼働の一覧を開く).
 		return this.changes.length > 0;
 	}
 
 /**
- * Every row, in screen order: `save`, a blank separator, the lock, the two roles, then each step's items.
+ * Every row, in screen order: the lock, the two roles' model and thinking, then each step's items.
+ *
+ * No action row and no blank row: every row is a setting, and every setting row opens a candidate list.
  */
 	rows(): RolePanelRow[] {
 		const refused = this.refused;
@@ -507,26 +430,34 @@ export class RolePanel {
 	/** The rows as the session reads, before a refused edit is written on one of them. */
 	private buildRows(): RolePanelRow[] {
 		const current = this.read(this.changes);
-		const rows: RolePanelRow[] = [saveRow(current, this.lastSave), { ...SEPARATOR_ROW_SHAPE }];
+		const rows: RolePanelRow[] = [];
 		const settings = current.settings;
 		const step = current.step;
 		// The role the running step actually takes, which is its own setting, then the step list's default,
 		// then the lock. `current.lock` alone would say a strong-default step runs on the lock.
 		const stepRole = step ? resolveRequestRole(step, settings, step.defaultRole ?? current.lock) : current.lock;
-		// The resolution the route would reach right now, so a row never promises a model that would not
-		// answer and never calls an unreadable value unset.
+		// One lead for the whole screen: a session either routes or it does not, and every row's resolution is
+		// read under the assumption the lead states. The same fact decides which verb a row uses for a model
+		// that answers in place of another role, so the resolution is read with it: a row of an off session may
+		// not state in the present a model the session will not use.
+		const off = current.routingOff === true;
 		const targets = roleResolutionLines(settings, current.lookup, {
 			...(current.previous ? { previous: current.previous } : {}),
 			...(current.ignored ? { ignored: current.ignored } : {}),
+			runWord: answerVerbs(off, false).run,
 		});
-		// One lead for the whole screen: a session either routes or it does not, and every row's resolution is
-		// read under the assumption the lead states.
-		const lead = current.routingOff ? routingOffLead(current.currentModel) : "";
+		const lead = off ? routingOffLead(current.currentModel) : "";
 		// The lead already says the routing is not working, so the notice a command would send keeps only its
-		// own content here: one row that named the same fact twice would read as two different failures.
+		// own content here: one row that named the same fact twice would read as two different failures. The
+		// lock row is the one surface that also names the model behind the role it falls back to, read off the
+		// resolution above rather than resolved a second time.
 		const warning = strongSettingWarning(
 			current.lock === MODEL_ROLE_STRONG || stepRole === MODEL_ROLE_STRONG,
 			!strongIsUsable(settings, current.lookup),
+			{
+				...(targetAnswers(targets.normal) ? { instead: targets.normal.target } : {}),
+				run: answerVerbs(off, true).run,
+			},
 		);
 		rows.push({
 				id: LOCK_ROW,
@@ -558,52 +489,6 @@ export class RolePanel {
 		}
 		for (const definition of STEP_DEFINITIONS) rows.push(stepRow(definition, current, targets, lead));
 		return rows;
-	}
-
-	/**
-	 * Save the session's lock and selected model into pi's global settings.
-	 *
-	 * The list's `save` row and `/spirits-role save` run the same operation, and the list shows its result
-	 * on the row rather than in a notice, which is where every other fact on this screen is read (spec
-	 * `managed-commands` / `/spirits-role save` はセッションの選択状況を設定に保存する). The result stays on
-	 * the row through the later redraws, because the row has to say what reached the disk and not what it
-	 * would have written.
-	 */
-	save(): RoleWrite {
-		const current = this.read(this.changes);
-		const write = applyRoleSave(this.writes, current.saveSelection, current.lookup);
-		this.lastSave = write;
-		// The save does not join `changes`: those are folded onto the host's effective settings to redraw
-		// the ordinary rows, and a global value written there would paint over a project file this screen
-		// must keep showing (design Decision 7).
-		return write;
-	}
-
-	/**
-	 * The `save` row's description after a save, for a redraw that could not read the session.
-	 *
-	 * The result is held rather than rebuilt, because the read that would rebuild it is the one that
-	 * failed, and a row sent back to its preview would take back a write the file accepted (design
-	 * Decision 6). `lead` is the routing-off sentence the row already opened with.
-	 */
-	saveResult(lead: string): string | undefined {
-		if (!this.lastSave) return undefined;
-		const declined = this.lastSave.declined;
-		// A decline keeps the same words the row carried before the read that failed, pointer included
-		// (spec `managed-commands` / 見送りの理由は再描画の失敗で失われない).
-		return `${lead}${declined === undefined ? this.lastSave.message : declinedRow(declined)}`;
-	}
-
-	/**
-	 * Run the one action row, `save`.
-	 *
-	 * It is invoked only by the list's confirm Enter, and it leaves the ordinary rows alone: an action row
-	 * reports on the row (or, when it closes the screen, in a notice) rather than through `pending` writes
-	 * that would repaint a project's effective settings.
-	 */
-	activate(rowId: string): RoleWrite {
-		if (rowId === ROLE_SAVE_ROW) return this.save();
-		return { message: `${rowId} is not an action row`, saved: false, failure: "unknown row", wrote: [] };
 	}
 
 	/**
@@ -720,59 +605,6 @@ function answerVerbs(off: boolean, plural: boolean): { answer: string; ask: stri
 }
 
 /**
- * The row that saves the session's selection, and the blank row that separates it from the settings.
- *
- * `save` is one row rather than a submenu because the operation has nothing to choose: it writes what the
- * session already holds, and the row says what that is before it is asked and what reached the file after.
- * Its right-hand column stays empty — the row is an action, and a value there would read as a setting the
- * row owns (spec `managed-commands` / `/spirits-role` は対話端末で設定と稼働の一覧を開く).
- */
-function saveRow(current: RolePanelSnapshot, lastSave: RoleWrite | undefined): RolePanelRow {
-	const lead = current.routingOff ? routingOffFact(current.currentModel) : "";
-	// A decline outranks both the preview and a file that will not read: the row is not promising a write,
-	// and the file's state is not the reason there is none (spec `managed-commands` /
-	// global が読めないときも見送り理由が行に出る).
-	const declined = saveDeclination(current.saveSelection);
-	// Once the row has been used it reports the disk, not the plan: the user who pressed it is asking what
-	// happened, and a preview left standing after a refusal would still be promising the write that failed.
-	const body =
-		declined !== undefined
-			? declinedRow(declined)
-			: lastSave
-				? lastSave.message
-				: current.globalSettings === undefined
-					? `nothing to preview: ${current.globalSettingsError ?? "pi's global settings could not be read"}.`
-					: describeSavePreview(current.saveSelection, current.globalSettings, current.lookup);
-	return {
-		id: ROLE_SAVE_ROW,
-		label: ROLE_SAVE_WORD,
-		description: `${lead}${body}`,
-		currentValue: SAVE_ROW_VALUE,
-		// One value that is never shown, so the row answers the list's confirm input without ever cycling
-		// into a candidate list (design Decision 1).
-		values: [SAVE_ROW_VALUE],
-		lead,
-	};
-}
-
-/**
- * The blank row between `save` and the settings: no label, no value, no description, no choices.
- *
- * It takes the cursor and the scroll like any row and does nothing with either, which is what keeps the
- * action row from reading as the first setting. A description would be the only way this row could say
- * something, and the spec gives it nothing to say (spec `managed-commands` /
- * 区行はいずれの確定操作でも候補を開かず、設定とセッションを変えてはならない).
- */
-const SEPARATOR_ROW_SHAPE: RolePanelRow = {
-	id: SEPARATOR_ROW,
-	label: "",
-	description: "",
-	currentValue: "",
-	values: [],
-	lead: "",
-};
-
-/**
  * The row for one role's model: the saved reference as the value, the model that would answer as the
  * description.
  *
@@ -813,10 +645,15 @@ function modelRow(
 						: `${role} ${verbs.answer} ${target.target} (${target.source}).`;
 	// The same warning a command sends for strong, on the row that sets strong's target: a user who sets a
 	// step to strong from the list needs it there too, where no notice is allowed (design Decision 4). The
-	// routing-off half is left to the lead, which is already in front of the row.
+	// routing-off half is left to the lead, which is already in front of the row, and the verb follows it: a
+	// row of an off session may not state in the present the requests that fall back to normal (spec
+	// `managed-commands` / 一覧の説明は実際の解決結果を示す: 振り分けが無効なときは仮定法で述べる). The substitute
+	// model is not named on it — the row's own description already names what answers.
 	const strongWarning =
 		role === MODEL_ROLE_STRONG
-			? strongSettingWarning(true, !strongIsUsable(current.settings, current.lookup))
+			? strongSettingWarning(true, !strongIsUsable(current.settings, current.lookup), {
+					run: answerVerbs(off, true).run,
+				})
 			: undefined;
 	return {
 		id: `${role}.model`,
@@ -929,9 +766,12 @@ function stepRow(
 			: "It ends with its run.",
 	];
 	// The warning opens the row rather than trailing the answer, which is what it qualifies, and the
-	// routing-off half is the lead's job.
+	// routing-off half is the lead's job. Its verb is the plural one the rows of an off session use, so the
+	// step row states the fallback as the assumption it is, and names no substitute model here either.
 	const strongWarning =
-		plan.role === MODEL_ROLE_STRONG && plan.strongUnavailable ? strongSettingWarning(true, true) : undefined;
+		plan.role === MODEL_ROLE_STRONG && plan.strongUnavailable
+			? strongSettingWarning(true, true, { run: answerVerbs(current.routingOff === true, true).run })
+			: undefined;
 	if (current.missingStarters.has(definition.name)) sentences.push("This session has none of its starter commands.");
 	return {
 		id: `${STEP_ROW}${definition.name}`,
@@ -954,8 +794,6 @@ function stepRow(
  * for it.
  */
 export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePanel): Promise<boolean> {
-	/** The result an action row closes with, told to the user after the screen is gone. */
-	let closingNotice: string | undefined;
 	await ctx.ui.custom<void>((_tui, theme, _keybindings, done) => {
 		const items: TuiSettingItem[] = [];
 
@@ -1008,58 +846,6 @@ export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePan
 			item.description = afterLead(item.description ?? "", leads.get(item.id) ?? "", `${REDRAW_FAILURE_PREFIX}${reason}.`);
 		};
 
-		/** Mark effective rows stale when a save's redraw fails without attributing a failure to the save. */
-		const markRowsNotRedrawn = (error: unknown): void => {
-			const reason = error instanceof Error ? error.message : String(error);
-			for (const item of items) {
-				if (item.id === ROLE_SAVE_ROW || item.id === SEPARATOR_ROW) continue;
-				const lead = leads.get(item.id) ?? "";
-				item.description = afterLead(item.description ?? "", lead, `${REDRAW_FAILURE_PREFIX}${reason}.`);
-			}
-		};
-
-		/**
-		 * Run the shared save and put its result on the row, without a notice until the screen closes.
-		 *
-		 * A save the file refused and a save the session declined are both reported by the row they were
-		 * pressed on — the same place every other failure on this screen is reported — and leave the screen
-		 * open. A write that landed, or a file that already agreed, closes the screen and reports in a notice,
-		 * so the result is still readable afterwards (spec `managed-commands` / 成立した保存は一覧を閉じて通知する,
-		 * 一覧の `save` の行は見送りを行に出し、一覧を閉じない).
-		 */
-		const runSave = (): void => {
-			let write: RoleWrite;
-			try {
-				write = panel.activate(ROLE_SAVE_ROW);
-			} catch (error) {
-				// Reading the session back is the only thing here that can raise outside the file write, and the
-				// write itself reports through `lastSave`. The host calls `handleInput` without a try, so this
-				// catch is what keeps a refused save from ending the terminal.
-				showFailure(ROLE_SAVE_ROW, error);
-				return;
-			}
-			try {
-				refresh();
-			} catch (error) {
-				// The redraw could not read the session, but the save's result is held by the panel. Keep it
-				// on the row rather than falling back to the preview, and mark the effective rows stale rather
-				// than leaving old settings to look current (spec `managed-commands` /
-				// 失敗の理由は再描画の失敗でも失われない).
-				const result = panel.saveResult(leads.get(ROLE_SAVE_ROW) ?? "");
-				if (result !== undefined) {
-					const item = items.find((candidate) => candidate.id === ROLE_SAVE_ROW);
-					if (item) item.description = result;
-				}
-				markRowsNotRedrawn(error);
-			}
-			// A refusal and a decline both keep the screen open, so their reason stays where the user pressed;
-			// a write and a no-op close and leave their message in a notice (spec `managed-commands` /
-			// 一覧の `save` の行は見送りを行に出し、一覧を閉じない).
-			if (write.failure !== undefined || write.declined !== undefined) return;
-			closingNotice = write.message;
-			done();
-		};
-
 		const write: Writer = (rowId, value) => {
 			let write: RoleWrite;
 			try {
@@ -1107,111 +893,33 @@ export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePan
 				// description together; `SettingsList` reads these fields, not the row it was handed.
 				description: row.description,
 				currentValue: row.currentValue,
-				// The ordinary rows offer their choices through a submenu, and a row that has one is never read
-				// for `values`. The action rows are the rows without a submenu, and their single value is what
-				// makes the list hand them to `onChange` at all.
-				...(row.values.length === 0 || isActionRow(row.id) ? { values: [...row.values] } : {}),
-				// The action rows and the separator have no submenu: the first act on Enter through `onChange`
-				// and the last acts on nothing, and giving either a submenu would open a list of candidates
-				// where the spec forbids one.
-				...(isActionRow(row.id) || row.id === SEPARATOR_ROW
-					? {}
-					: // The `done` pi-tui hands in closes this submenu and returns to the list. The outer `done`
-						// from `ctx.ui.custom()` ends the screen, so nothing a submenu does may call it — an Esc that
-						// dismisses the whole settings screen instead of one choice list is the bug that proves it.
-						{ submenu: (current: string, close: (selected?: string, options?: { navigateTo?: string }) => void) => rowSubmenu(row, current, theme, write, close) }),
+				// Every row is a setting and every setting row offers its candidates through a submenu, so the
+				// host's own `SettingsList` needs nothing beside it: no row is read for `values`, and no row is
+				// handed to `onChange`.
+				submenu: (current: string, close: (selected?: string, options?: { navigateTo?: string }) => void) =>
+					rowSubmenu(row, current, theme, write, close),
 			});
 		}
-		return new RolePanelList(
-			items,
-			MAIN_VISIBLE_ROWS,
-			settingsListTheme(theme),
-			runSave,
-			() => done(),
-		);
+		// The `done` pi-tui hands a submenu closes that submenu and returns to the list. The `done` here ends
+		// the screen, so nothing a submenu does may call it — an Esc that dismisses the whole settings screen
+		// instead of one choice list is the bug that proves it.
+		return new SettingsList(items, MAIN_VISIBLE_ROWS, settingsListTheme(theme), () => {}, () => done());
 	});
 	// The panel knows what reached the file, so a screen the user only looked through costs no restart.
 	// Reading it here rather than threading a flag through the callbacks is what keeps the submenu code
 	// about editing and nothing else.
-	//
-	// The notice is posted through the UI object rather than through `ctx.ui` after a successful reload: the
-	// host invalidates the context, and the reload also clears the transcript that a notice written before it
-	// would land in. The UI object belongs to the interactive mode, which survives the reload, so the result
-	// stays readable after the screen is gone.
-	const ui = ctx.ui;
-	if (!panel.hasWrites()) {
-		if (closingNotice !== undefined) ui.notify(closingNotice, "info");
-		return false;
-	}
+	if (!panel.hasWrites()) return false;
 	try {
 		await ctx.reload();
 	} catch (error) {
-		// A save that landed is not undone by a host that refused the reload while it was answering; the
-		// two facts are reported apart so the user does not read the refusal as a lost write.
+		// The edits landed in the file, and a host that refused the reload while it was answering did not
+		// undo them. The two facts are reported apart so the user does not read the refusal as a lost write
+		// (spec `managed-commands` / `/spirits-role` は選んだ値を既定として保存する).
 		const reason = error instanceof Error ? error.message : String(error);
-		const saved = closingNotice === undefined ? "" : `${closingNotice}; `;
-		ctx.ui.notify(`${saved}saved, but the reload did not finish: ${reason}`, "warning");
+		ctx.ui.notify(`saved, but the reload did not finish: ${reason}`, "warning");
 		return true;
 	}
-	if (closingNotice !== undefined) ui.notify(closingNotice, "info");
 	return true;
-}
-
-/**
- * Whether a key is the Enter the list reads as confirm.
- *
- * Both halves are needed. `matchesKey` says the key the terminal sent is Enter; the keybinding says this
- * session's confirm input is Enter, which it is by default but not necessarily — a user who moved the
- * confirm key to another one gets no save from either key, and keeps the command (spec
- * `managed-commands` / save は確認 Enter だけで作動する).
- */
-function isConfirmEnter(data: string): boolean {
-	return matchesKey(data, "enter") && getKeybindings().matches(data, "tui.select.confirm");
-}
-
-/**
- * The list, with the action rows' one input rule added.
- *
- * `SettingsList` hands Enter, Space, and a click to the same activation, and a row with values cycles them
- * into `onChange` — so the three arrive indistinguishable, and the action rows would fire on all three. This
- * subclass keeps the key that Enter confirm is while the list is working on it, which is the only window in
- * which an action row's `onChange` writes (design Decision 1). Nothing else changes: Space, the mouse,
- * another confirm key, the ordinary rows, the scroll, and Esc are the host's own behaviour, and no
- * non-public member is touched.
- *
- * The withdrawal condition is the host's own: once `SettingsList` offers an action row that names its
- * trigger, this subclass and the single-value rows it exists to serve both go away.
- */
-class RolePanelList extends SettingsList {
-	/** True while the list is handling a key this session confirms with Enter. */
-	private confirmEnter = false;
-
-	constructor(
-		items: TuiSettingItem[],
-		maxVisible: number,
-		theme: SettingsListTheme,
-		onActivate: (rowId: string) => void,
-		onCancel: () => void,
-	) {
-		super(
-			items,
-			maxVisible,
-			theme,
-			(id) => {
-				if (this.confirmEnter && isActionRow(id)) onActivate(id);
-			},
-			onCancel,
-		);
-	}
-
-	override handleInput(data: string): void {
-		this.confirmEnter = isConfirmEnter(data);
-		try {
-			super.handleInput(data);
-		} finally {
-			this.confirmEnter = false;
-		}
-	}
 }
 
 /**

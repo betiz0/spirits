@@ -30,7 +30,6 @@ const READ_ONLY_WRITES: RoleWriteDeps = {
 	lockRole: () => {},
 	patchSettings: () => {},
 	patchSettingsPath: () => {},
-	saveSettings: () => ({}),
 	settingsPathExists: () => true,
 	deleteSettingsPathIfPresent: () => true,
 };
@@ -124,7 +123,6 @@ test("the route, the child, and the panel agree on the model and the level", () 
 					sessionThinkingLevel: "medium",
 					modelChoices: modelChoices(available),
 					missingStarters: new Set<string>(),
-																																saveSelection: { role: "normal" },
 				};
 				const panel = new RolePanel(() => snapshot, READ_ONLY_WRITES);
 				const row = panel.rows().find((candidate) => candidate.id === `step:${step.name}`);
@@ -183,7 +181,6 @@ test("the model row and the lock row agree with the route", () => {
 			sessionThinkingLevel: "medium",
 			modelChoices: modelChoices(available),
 			missingStarters: new Set<string>(),
-																																saveSelection: { role: "normal" },
 		}),
 		READ_ONLY_WRITES,
 	);
@@ -235,7 +232,6 @@ test("a strong fallback carries the normal level", () => {
 		sessionThinkingLevel: "medium",
 		modelChoices: modelChoices([SONNET, OPUS]),
 		missingStarters: new Set<string>(),
-																																saveSelection: { role: "normal" },
 	};
 	const panel = new RolePanel(() => snapshot, READ_ONLY_WRITES);
 	expect(panel.rows().find((row) => row.id === "step:opsx-propose")?.description).toContain(

@@ -14,14 +14,11 @@ import type { ModelSpec } from "../config.ts";
 /**
  * Catalog view a resolver needs. `ctx.modelRegistry` satisfies it.
  *
- * `getRegisteredProviderIds` is optional because a resolver that only answers for the current session
- * has no use for it, and a test double that does not model provider provenance leaves it out. Where it
- * is present it is the host's own list of providers an extension registered — the one signal that tells
- * a model every project can reach from one a project extension brought with it.
+ * The two methods are the whole question a target answers: is this model in the catalog, and can this
+ * session authenticate to it. Provider provenance is deliberately absent — nothing that resolves a target
+ * for the running session needs to know which extension registered a provider.
  */
-export type ModelLookup = Pick<ExtensionModelRegistry, "getAvailable" | "hasConfiguredAuth"> & {
-	getRegisteredProviderIds?: ExtensionModelRegistry["getRegisteredProviderIds"];
-};
+export type ModelLookup = Pick<ExtensionModelRegistry, "getAvailable" | "hasConfiguredAuth">;
 
 /** How a normal target was reached: the setting, pi's default model, or the last successful model. */
 export type NormalSource = "spec" | "default" | "previous";

@@ -372,12 +372,6 @@ export function fakeCatalog(options: {
 	scopedModels?: readonly ScopedModel[];
 	/** How `ui.select()` answers. Absent means the session has no dialog-capable host to ask. */
 	select?: FakeSelectBehavior;
-	/**
-	 * Providers an extension registered, as `modelRegistry.getRegisteredProviderIds()` reports them.
-	 * Absent leaves the method out, which is the shape of a host that publishes no provenance; the
-	 * default reports a known-empty list, the shape of the pinned host when nothing registered one.
-	 */
-	registeredProviders?: readonly string[];
 	/** The value `custom()` hands back, standing for the result a closed screen reports. */
 	customResult?: unknown;
 	/**
@@ -451,9 +445,6 @@ export function fakeCatalog(options: {
 				find: (provider: string, modelId: string) =>
 					(options.available ?? []).find((model) => model.provider === provider && model.id === modelId),
 				hasConfiguredAuth: (model: PiModel) => authed.has(model.provider),
-				...(options.registeredProviders === undefined
-					? { getRegisteredProviderIds: () => [] }
-					: { getRegisteredProviderIds: () => [...options.registeredProviders!] }),
 			}),
 		}),
 	};

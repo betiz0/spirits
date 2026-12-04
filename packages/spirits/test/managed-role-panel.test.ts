@@ -14,34 +14,29 @@
 
 import { expect, test } from "bun:test";
 import { getKeybindings, type KeyId, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asExtensionApi, fakeModel, fakeModelRegistry, fakeTheme, slashCommandInfo } from "./host/fake-pi.ts";
-import type { Component, ExtensionMode, ExtensionModelRegistry, PiModel } from "../src/types/host.ts";
+import type { Component, ExtensionModelRegistry, PiModel } from "../src/types/host.ts";
 import {
 	COMMAND_SPIRITS_ROLE,
 	ENV_AGENT_DIR,
 	MODEL_ROLE_NORMAL,
 	MODEL_ROLE_STRONG,
-	ROLE_SAVE_ROW,
-	ROLE_SAVE_WORD,
 	SETTINGS_FILE_NAME,
-	ROLE_ENTRY_TYPE,
 	ROLE_MODEL_STATUS_KEY,
 	ROLE_STATUS_KEY,
 	STEP_DEFINITIONS,
 } from "../src/constants.ts";
 import type { RoutingSettings } from "../src/config.ts";
-import { readRoutingSettings } from "../src/config.ts";
+import { readIgnoredSettings, readRoutingSettings } from "../src/config.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import {
 	missingStartersFor,
 	modelChoices,
 	openRolePanel,
 	RolePanel,
-	SEPARATOR_ROW,
 	rowSetting,
 	rowSubmenu,
 	selectListTheme,
@@ -50,20 +45,18 @@ import {
 	type PanelRead,
 } from "../src/commands/role-panel.ts";
 import type { RolePanelSnapshot } from "../src/commands/role-panel.ts";
-import type { RoleWriteDeps, SessionSelection } from "../src/commands/role-write.ts";
-import type { SettingsPath } from "../src/commands/settings-store.ts";
-import { deleteGlobalSettingsPathIfPresent, holdsSettingsPath, writePathValue } from "../src/commands/settings-store.ts";
+import type { RoleWriteDeps } from "../src/commands/role-write.ts";
+import { deleteGlobalSettingsPathIfPresent, writePathValue } from "../src/commands/settings-store.ts";
 import { resolveRequestPlan } from "../src/routing/plan.ts";
 import { createRoutingPhase } from "../src/routing/phase.ts";
 import { createNotificationGuard, createRoutingRoute } from "../src/routing/router.ts";
 import { modelKey } from "../src/routing/resolve.ts";
 import { fakeCommandContext, FakePi } from "./routing/fake-pi.ts";
 import { mergeSettingsPatch } from "./support.ts";
+// The screen driver, the models every screen case resolves against, and the way to ask the same host for the
+// report live in `role-screen.ts`, so `managed-role-status.test.ts` drives the same screen.
+import { AUTO, driveScreen, DOWN, ENTER, ESCAPE, FAKE_MODEL, FAKE_STRONG, LOCKABLE, rowValueOn, screenText, statusLine, UP, type ScreenList, type ScreenRun } from "./role-screen.ts";
 
-const FAKE_MODEL: PiModel = fakeModel("compat-fake", "fake-model", { api: "openai" });
-const FAKE_STRONG: PiModel = fakeModel("compat-fake", "fake-strong", { api: "openai" });
-/** pi lists the routing entry among the available models, so every candidate list has to drop it. */
-const AUTO: PiModel = fakeModel("spirits", "auto", { api: "pi-virtual" });
 /**
  * A physical catalog entry that spells the routing model's name.
  *
@@ -86,9 +79,6 @@ const WIDEN_CANDIDATE = "all models";
 // gestures that pick a line. The list shows what can be chosen and nothing about why the set is what it is —
 // `status` is where the scope and its operations are written (design Decision 6).
 const SCOPE_VOCABULARY = ["model selector", "selector", "scoped", "scope", "enabledModels", "--models", "Enter", "Tab", "Space", "click"];
-
-/** The `save` row's pointer to the report, spelled the way the row spells it. */
-const STATUS_POINTER = "run /spirits-role status for the procedure, or the reason there is none";
 
 const SETTINGS: RoutingSettings = {
 	defaultProvider: "compat-fake",
@@ -119,10 +109,6 @@ function snapshot(overrides: Partial<RolePanelSnapshot> = {}): RolePanelSnapshot
 		sessionThinkingLevel: "medium",
 		modelChoices: modelChoices([AUTO, FAKE_MODEL, FAKE_STRONG]),
 		missingStarters: new Set<string>(),
-		// A session on the routing model with a global file that has no default role and no default model,
-		// which is the state every preview below starts from before a case overrides one of them.
-		saveSelection: { role: "normal", model: { provider: "spirits", id: "auto" } },
-		globalSettings: {},
 		...overrides,
 	};
 }
@@ -148,7 +134,6 @@ function panelOf(
 			lockRole: (role) => locks.push(role),
 			patchSettings: () => {},
 			patchSettingsPath: (path, value) => locked.push({ path, value }),
-			saveSettings: () => ({}),
 			// The file holds every key a row built here was read from. A panel-level case that means "nothing is
 			// saved" says so through the snapshot, and the screen cases answer this through `driveScreen`.
 			settingsPathExists: () => true,
@@ -169,27 +154,15 @@ test("rows carry every required field", () => {
 	const { panel } = panelOf();
 	const rows = panel.rows();
 
-	// The save row, its separator, the lock, the two roles' model and thinking, and one row for every listed
-	// step: a step is a pair of settings shown as one setting, not two rows (spec 一覧のステップの行は 2 段で選ぶ).
-	// The list starts with save and the separator (spec `managed-commands` / 一覧の開閉).
-	expect(rows).toHaveLength(1 + 1 + 1 + 2 * 2 + STEP_DEFINITIONS.length);
+	// The lock, the two roles' model and thinking, and one row for every listed step: a step is a pair of
+	// settings shown as one setting, not two rows (spec 一覧のステップの行は 2 段で選ぶ). There is no action row
+	// and no separator, so every row carries a label, a description, a value, and candidates
+	// (spec `managed-commands` / 一覧の開閉, 区行は操作を受け付けない).
+	expect(rows).toHaveLength(1 + 2 * 2 + STEP_DEFINITIONS.length);
 	for (const row of rows) {
 		expect(row.id.length).toBeGreaterThan(0);
-		// The separator is the one row with nothing on it at all, and the action rows are the ones with
-		// nothing in the right-hand column: the first is a separator, the others act rather than set.
-		if (row.id === SEPARATOR_ROW) {
-			expect(row.label).toBe("");
-			expect(row.description).toBe("");
-			expect(row.currentValue).toBe("");
-			expect(row.values).toEqual([]);
-			continue;
-		}
 		expect(row.label.length).toBeGreaterThan(0);
 		expect(row.description.length).toBeGreaterThan(0);
-		if (row.id === ROLE_SAVE_ROW) {
-			expect(row.currentValue).toBe("");
-			continue;
-		}
 		expect(row.currentValue.length).toBeGreaterThan(0);
 		expect(Array.isArray(row.values)).toBe(true);
 		// A model row carries the candidates it shows and the values a write accepts apart from each other, and
@@ -207,12 +180,9 @@ test("rows carry every required field", () => {
 			expect(rowSetting(row.id)).toBeDefined();
 		}
 	}
-	// The save row and the separator are the first two, and neither names a setting.
-	const leading = rows.slice(0, 2).map((row) => row.id);
-	expect(leading).toEqual([ROLE_SAVE_ROW, SEPARATOR_ROW]);
-	for (const row of rows.slice(0, 2)) {
-		expect(rowSetting(row.id)).toBeUndefined();
-	}
+	// The lock leads, and it is the only row that names no setting of its own.
+	expect(rows[0]?.id).toBe("lock");
+	expect(rowSetting("lock")).toBeUndefined();
 
 	// The rows the spec lists by name are all there.
 	const ids = rows.map((row) => row.id);
@@ -281,6 +251,62 @@ test("an unreadable normal still names the answering model", () => {
 	expect(description).toContain("compat-fake/fake-model");
 });
 
+// The same rule read on strong, which is the role that has to fall back rather than answer: the diagnosis
+// stays, and the same line names the model a strong request runs on. The spelling is the one the unusable
+// target already uses — `runs <model> (<where it came from>)` — and the row's own warning is what says the
+// request runs normal (spec `managed-commands` / 一覧の説明は実際の解決結果を示す: 読めない設定値の診断).
+test("an unreadable strong row names the model a strong request runs on", () => {
+	const deep: PiModel = fakeModel("deep-fake", "a", { api: "openai" });
+	const raw = { models: { strong: 42, normal: "deep-fake/a" } };
+	const { panel } = panelOf({
+		settings: readRoutingSettings(raw),
+		lookup: registry([deep], ["deep-fake"]),
+		ignored: readIgnoredSettings(raw),
+	});
+
+	const description = rowOf(panel, "strong.model").description;
+	expect(description).toContain("models.strong");
+	expect(description).toContain("not a provider/id or model id");
+	expect(description).toContain("runs deep-fake/a (models.normal)");
+	expect(description).toContain("these requests run normal");
+});
+
+// With no normal to answer on either, the row keeps saying there is no answering model. It does not invent
+// one to fill the line.
+test("an unreadable strong row with no normal still says nothing answers", () => {
+	const raw = { models: { strong: 42, normal: 42 } };
+	const { panel } = panelOf({
+		settings: readRoutingSettings(raw),
+		ignored: readIgnoredSettings(raw),
+	});
+
+	const description = rowOf(panel, "strong.model").description;
+	expect(description).toContain("not a provider/id or model id");
+	expect(description).toContain("runs nothing");
+});
+
+// spec scenario "振り分けが無効なときは仮定法で述べる": the model a row names in place of a strong it cannot use
+// follows the same verb rule as every other answer on the screen, because the row describes a resolution the
+// session is not running on. `status` states that same resolution in the present tense, so this is read off
+// the row: an off session whose row said `runs <model>` promised a model it will not use.
+test("an unreadable strong row names its substitute in the conditional while the routing is off", () => {
+	const deep: PiModel = fakeModel("deep-fake", "a", { api: "openai" });
+	const raw = { models: { strong: 42, normal: "deep-fake/a" } };
+	const { panel } = panelOf({
+		settings: readRoutingSettings(raw),
+		lookup: registry([deep], ["deep-fake"]),
+		ignored: readIgnoredSettings(raw),
+		routingOff: true,
+		currentModel: "deep-fake/a",
+	});
+
+	const description = rowOf(panel, "strong.model").description;
+	// The lead still states the assumption the rest of the row reads under, and the substitute is named on it.
+	expect(description).toContain("routing is off while deep-fake/a is selected");
+	expect(description).toContain("would run deep-fake/a (models.normal)");
+	expect(description).not.toContain("; runs ");
+});
+
 // The last successful response is a target the settings file cannot show at all, and it is the one a
 // normal request falls back to. A description that ignored it would call normal unset while a request was
 // answering on it (spec `dual-model-routing` / normal の対象解決).
@@ -319,6 +345,39 @@ test("the lock row carries the warnings a command would notify", () => {
 
 	// And the way out of a step, which is the thing a user reading this row is most likely after.
 	expect(rowOf(off.panel, "lock").description).toContain("/spirits-clear");
+});
+
+// The lock row is the one surface that also names the model behind the role the strong requests fall back
+// to: "these requests run normal" on a row this wide leaves the reader to work out which model that is, and
+// the row already resolves it for every other row (spec `managed-commands` / 一覧の説明は実際の解決結果を示す:
+// 設定済みで使えない対象の行には、使えない旨とその理由、代わりに応答するモデルを出す).
+test("the lock row names the model that answers in place of a strong with nothing to run on", () => {
+	const settings: RoutingSettings = { defaultProvider: "compat-fake", defaultModelId: "fake-model" };
+	const routed = panelOf({ lock: MODEL_ROLE_STRONG, settings, lookup: registry([FAKE_MODEL]) });
+	expect(rowOf(routed.panel, "lock").description).toContain(
+		"strong has no usable model, so these requests run normal on compat-fake/fake-model.",
+	);
+
+	// An off session gets the conditional verb the rest of its rows use, with the same model named on it.
+	const off = panelOf({
+		lock: MODEL_ROLE_STRONG,
+		settings,
+		lookup: registry([FAKE_MODEL]),
+		routingOff: true,
+		currentModel: "compat-fake/fake-model",
+	});
+	expect(rowOf(off.panel, "lock").description).toContain(
+		"strong has no usable model, so these requests would run normal on compat-fake/fake-model.",
+	);
+
+	// Where nothing answers normal either, the row keeps the sentence it has always had rather than naming
+	// the `unresolved` of the resolution as if it were a model.
+	const nothing = panelOf({
+		lock: MODEL_ROLE_STRONG,
+		settings: { defaultProvider: "nowhere", defaultModelId: "gone" },
+		lookup: registry([]),
+	});
+	expect(rowOf(nothing.panel, "lock").description).toContain("so these requests run normal. set one with");
 });
 
 // spec scenario "一覧の説明は実際の解決結果を示す" for a step: the row describes what a request in that
@@ -668,7 +727,6 @@ test("a failed lock save keeps the session lock on the row", () => {
 				throw new Error("EACCES: the settings file is read-only");
 			},
 			patchSettingsPath: () => {},
-			saveSettings: () => ({}),
 			settingsPathExists: () => true,
 			deleteSettingsPathIfPresent: () => true,
 		},
@@ -701,7 +759,6 @@ test("a row follows the write it just made", () => {
 		lockRole: () => {},
 		patchSettings: () => {},
 		patchSettingsPath: () => {},
-		saveSettings: () => ({}),
 		settingsPathExists: () => true,
 		deleteSettingsPathIfPresent: () => true,
 	});
@@ -720,895 +777,122 @@ test("a row follows the write it just made", () => {
 	expect(after.description).not.toContain("has no model of its own");
 });
 
-// --- the save row ----------------------------------------------------------------------------
+// --- the row order ---------------------------------------------------------------------------
 
-// spec scenario "一覧の開閉": `save` leads, the blank row follows it, and the settings keep their order behind them.
-test("the rows are save, separator, lock, roles, steps", async () => {
+// spec scenario "一覧の開閉" and scenario "区行は操作を受け付けない": `role lock` leads, the two roles' model and
+// thinking follow, then the steps, and neither an action row nor a blank separator stands in front of them.
+test("the rows are role lock, roles, steps", async () => {
 	const run = await driveScreen(() => {});
 	const shown = run.text();
 
-	// Save is the first line and the separator the second, then the lock, both roles' model and thinking,
-	// and the step settings — the rows the spec names, in the order it names them. No line offers to use a
-	// role, because the state it existed to create is the state in which save writes nothing.
 	const lines = shown.split("\n");
-	expect(lines[0]).toContain(ROLE_SAVE_WORD);
-	expect(lines[1]!.trim()).toBe("");
-	expect(lines[2]).toContain("role lock");
-	expect(lines[3]).toContain("normal model");
-	expect(lines[4]).toContain("normal thinking");
-	expect(lines[5]).toContain("strong model");
-	expect(lines[6]).toContain("strong thinking");
-	expect(lines[7]).toContain("opsx-propose");
+	expect(lines[0]).toContain("role lock");
+	expect(lines[1]).toContain("normal model");
+	expect(lines[2]).toContain("normal thinking");
+	expect(lines[3]).toContain("strong model");
+	expect(lines[4]).toContain("strong thinking");
+	expect(lines[5]).toContain("opsx-propose");
 	expect(shown).not.toContain(`use ${MODEL_ROLE_NORMAL}`);
 	expect(shown).not.toContain(`use ${MODEL_ROLE_STRONG}`);
 
-	// The separator carries no value and no description. The description area only ever shows the selected
-	// row's, so the way to see that the separator has none is to stand on it.
-	const onSeparator = await driveScreen((list) => {
-		list.selectItem(SEPARATOR_ROW);
-	});
-	expect(onSeparator.text()).not.toContain("Requests run on the locked role");
-	expect(onSeparator.text()).not.toContain("nothing to save");
-});
+	// No row line is blank: the separator took the cursor and the scroll like a setting and did nothing with
+	// either, and it is gone with the row it separated. The first twelve lines are the visible rows, and the
+	// cursor on the lock row puts the lock's own description under them.
+	const rowLines = lines.slice(0, 12);
+	expect(rowLines.every((line) => line.trim() !== "")).toBe(true);
+	expect(shown).toContain("Requests run on the locked role");
 
-// spec requirement "`save` の見送りは一覧の行と通知に出す" and scenario "一覧の save 行で見送る": the row a user reads before
-// pressing and the row they read after pressing say the same thing, the screen stays open on a decline, and
-// the file is never asked. The screen is driven with a physical model selected, which is what makes the save
-// a decline.
-test("a declined save stays open and says why on the row", async () => {
-	// The preview, before anything is pressed, on a session sitting on a physical model.
-	const opened = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: FAKE_MODEL },
-	);
-	const preview = opened.text().replace(/\s*\n\s*/g, " ");
-	expect(preview).toContain("save declined");
-	expect(preview).toContain("a physical model is selected");
-	expect(preview).toContain(STATUS_POINTER);
-	expect(opened.saveWrites()).toBe(0);
-
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ model: FAKE_MODEL, file: { models: { normal: "compat-fake/fake-model" } } },
-	);
-
-	// The words are the preview's and not a write's result, and the file was never asked.
-	const shown = run.text().replace(/\s*\n\s*/g, " ");
-	expect(shown).toContain("save declined");
-	expect(shown).toContain(STATUS_POINTER);
-	expect(shown).not.toContain("not saved");
-	expect(run.saveWrites()).toBe(0);
-	expect(run.file()).toEqual({ models: { normal: "compat-fake/fake-model" } });
-	// The screen is still open: the component never asked the host to close it, so there is no notice, and
-	// no reload for a write that never happened.
-	expect(run.closes()).toBe(0);
-	expect(run.notices).toEqual([]);
-	expect(run.reloads).toBe(0);
-	expect(run.phase.current()).toBe(MODEL_ROLE_NORMAL);
-});
-
-// spec scenario "一覧の save 行で見送る" read against the rest of the screen: a decline belongs to the one row
-// that was pressed, so every other row — the lock row and each ordinary setting row — reads exactly as it did
-// before the Enter. The description area only ever shows the selected row's, so the comparison stands the
-// cursor on each row in turn and reads the whole line, and the two runs are the same wiring with and without
-// the Enter.
-test("a declined save leaves the ordinary rows and the lock row unchanged", async () => {
-	// The file disagrees with the session on the role, so an unchanged screen is not a screen that had
-	// nothing to write: the decline is what keeps the difference unwritten.
-	const wiring = { model: FAKE_MODEL, file: { models: { role: MODEL_ROLE_STRONG, normal: "compat-fake/fake-model" } } };
-	const rowIds = ["lock", "normal.model", "normal.thinking", "strong.model", "strong.thinking", "step:opsx-propose"];
-	const capture = async (pressEnter: boolean) => {
-		const lines: string[] = [];
-		const run = await driveScreen((list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			if (pressEnter) {
-				list.handleInput(ENTER);
-				expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("save declined");
-			}
-			for (const id of rowIds) {
-				list.selectItem(id);
-				lines.push(screenText(list).replace(/\s*\n\s*/g, " "));
-			}
-		}, wiring);
-		return { lines, run };
-	};
-
-	const before = await capture(false);
-	const after = await capture(true);
-
-	// Every row's value column and description, taken with the cursor on it, is byte-for-byte what it was
-	// before the Enter.
-	after.lines.forEach((line, index) => expect(line).toBe(before.lines[index]));
-	// The lock row is the session's lock and not the file's, and the decline left the file's disagreement alone.
-	expect(after.lines[0]).toContain("role lock");
-	expect(after.lines[0]).not.toContain("saved");
-	expect(after.run.file()).toEqual({ models: { role: MODEL_ROLE_STRONG, normal: "compat-fake/fake-model" } });
-	expect(after.run.saveAttempts()).toBe(0);
-	expect(after.run.closes()).toBe(0);
-});
-
-// spec scenario "一覧は手順を名指さず status を示す": the row hands the procedure to the report. Naming an
-// operation here would put a selector tutorial on one row of a twelve-row window, and the key that reaches
-// it belongs to the host to draw.
-test("the save row points to status instead of naming a key", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: FAKE_MODEL, scoped: [FAKE_MODEL] },
-	);
-	const plain = run.text().replace(/\s*\n\s*/g, " ");
-
-	expect(plain).toContain("run /spirits-role status");
-	// Not the selector, not its scope switch, not the scope command, not the key bound to either, and not the
-	// scope's own diagnosis — all of which `status` carries.
-	expect(plain).not.toContain("/scoped-models");
-	expect(plain).not.toContain("model scope");
-	expect(plain).not.toContain("Tab");
-	expect(plain).not.toContain("press");
-});
-
-// spec requirement "`save` の見送りは一覧の行と通知に出す" (見送りのために再読み込みを行ってはならない): the decline adds no write to the list's own
-// changes, so a screen whose only action was a declined save closes with nothing to read back.
-// spec scenario "一覧は手順を名指さず status を示す" read against "振り分け用モデルが未登録なら手順を名指さない": a row
-// that promised "the way to turn it on" would be promising a procedure this session may not have. The pointer
-// names the report and the two things it can hold, and it is the same sentence whether or not the catalog
-// ever registered the routing model — which is what keeps the promise off the row.
-test("the save row's pointer promises the report and not a procedure", () => {
-	const selection: SessionSelection = { role: MODEL_ROLE_NORMAL, model: { provider: "compat-fake", id: "fake-model" } };
-	// The two catalogs, in the only spelling a row can tell them apart by: what `getAll()` holds.
-	const registered = panelOf({
-		routingOff: true,
-		currentModel: "compat-fake/fake-model",
-		saveSelection: selection,
-		lookup: registry([AUTO, FAKE_MODEL, FAKE_STRONG]),
-	});
-	const neverRegistered = panelOf({
-		routingOff: true,
-		currentModel: "compat-fake/fake-model",
-		saveSelection: selection,
-		lookup: registry([FAKE_MODEL, FAKE_STRONG]),
-	});
-
-	const pointer = rowOf(registered.panel, ROLE_SAVE_ROW).description;
-	// One sentence for both catalogs.
-	expect(rowOf(neverRegistered.panel, ROLE_SAVE_ROW).description).toBe(pointer);
-	expect(pointer).toContain("save declined");
-	expect(pointer).toContain(STATUS_POINTER);
-	// Neither the selector, nor its scope switch, nor the scope command, nor a key bound to either, nor the
-	// scope's own diagnosis.
-	for (const named of ["/model", "/scoped-models", "model scope", "Tab", "press", "enabledModels"]) {
-		expect(pointer).not.toContain(named);
-	}
-});
-
-// spec scenario "一覧は手順を名指さず status を示す": the report is where the two off states part. A scope that
-// leaves the routing model out gets an operation to run; a catalog that never registered it gets the reason
-// there is none. Both answers are read off the host the list ran on.
-test("status answers the pointer with the procedure or with the reason there is none", async () => {
-	// The routing model is registered, and the session's scope is what keeps it out of reach.
-	const registered = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: FAKE_MODEL, scoped: [FAKE_MODEL] },
-	);
-	const registeredReport = await statusLine(registered.pi, {
-		model: FAKE_MODEL,
-		scopedModels: [{ model: FAKE_MODEL }],
-		authedProviders: ["compat-fake"],
-	});
-	expect(registeredReport).toContain("/model");
-	expect(registeredReport).not.toContain("model catalog");
-
-	// The routing model is nowhere in the catalog, so no selector reaches it and no operation can be named.
-	const missing = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: PHYSICAL_AUTO, available: [PHYSICAL_AUTO, FAKE_MODEL, FAKE_STRONG] },
-	);
-	const missingReport = await statusLine(missing.pi, {
-		model: PHYSICAL_AUTO,
-		available: [PHYSICAL_AUTO, FAKE_MODEL, FAKE_STRONG],
-		authedProviders: ["compat-fake"],
-	});
-	expect(missingReport).toContain("is not in this session's model catalog");
-	expect(missingReport).not.toContain("to enable: select");
-});
-
-test("a declined save alone reloads nothing on close", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ model: FAKE_MODEL },
-	);
-
-	expect(run.text()).toContain("save declined");
-	expect(run.reloads).toBe(0);
-});
-
-// spec scenario "一覧の save 行で見送る": an ordinary edit still earns the one close-time
-// reload, and a decline beside it neither adds one nor takes one away.
-test("a declined save keeps the one close-time reload for earlier edits", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem("normal.thinking");
-			list.handleInput(ENTER);
-			list.handleInput(UP);
-			// The level list closes itself when it hands its choice back, so no Escape — which asks the whole
-			// screen to close — is needed to get back to the rows.
-			list.handleInput(ENTER);
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ model: FAKE_MODEL },
-	);
-
-	expect(run.text()).toContain("save declined");
-	expect(run.saveWrites()).toBe(0);
-	// The decline asked the screen to close nothing: the only close request is the one the earlier edit
-	// leaves behind, and here the earlier edit closes nothing either — it is the close-time reload that
-	// belongs to it.
-	expect(run.closes()).toBe(0);
-	expect(run.reloads).toBe(1);
-});
-
-// spec scenario "見送りの理由は予告を置き換える": the lead and the decline are two
-// sentences about one state, and the row says each once. Counted in plain text, because each half is styled
-// differently and a test of wording is a test of words.
-test("a declined save says routing is off once on the row", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: FAKE_MODEL },
-	);
-	const plain = run.text().replace(/\s*\n\s*/g, " ");
-
-	expect(plain.split("routing is off").length - 1).toBe(1);
-	expect(plain).toContain("compat-fake/fake-model is selected");
-	// The row holds no procedure and no scope diagnosis, which are the report's (spec
-	// 一覧は手順を名指さず status を示す).
-	expect(plain).not.toContain("/model");
-	expect(plain).not.toContain("/scoped-models");
-	expect(plain).not.toContain("model scope");
-});
-
-// spec scenario "global が読めないときも見送り理由が行に出る": the decline outranks the read failure, because the
-// file was never the thing that stopped the write.
-test("the save row declines even when the global settings cannot be read", async () => {
-	// The preview reads the global file, and that read is what fails here. The row still leads with the
-	// decline, because the file is not the reason nothing is written.
-	const preview = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: FAKE_MODEL, failSaveRead: true },
-	);
-	expect(preview.text()).toContain("save declined");
-	expect(preview.text()).not.toContain("nothing to preview");
-
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ model: FAKE_MODEL, failSaveRead: true },
-	);
-
-	expect(run.text()).toContain("save declined");
-	expect(run.text()).not.toContain("nothing to preview");
-	// The count that matters is the request, not the rewrite: a no-op rewrites nothing and a decline is never
-	// asked, and only the request separates them.
-	expect(run.saveAttempts()).toBe(0);
-	expect(run.saveWrites()).toBe(0);
-	expect(run.closes()).toBe(0);
-});
-
-// spec `物理モデルを選択中は save が global 設定を見送る` (振り分け用と認めるには識別子と仮想モデルの種別の両方が一致
-// しなければならない): a physical catalog entry that spells `spirits/auto` is a physical model, so the row
-// declines it exactly as it declines any other. An identifier-only test would write this session's selection
-// into the global defaults behind a routing that never ran.
-test("a physical model named spirits/auto is declined by the save row", async () => {
-	const wiring = { model: PHYSICAL_AUTO, available: [PHYSICAL_AUTO, FAKE_MODEL, FAKE_STRONG], file: { models: { role: MODEL_ROLE_STRONG } } };
-
-	const preview = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		wiring,
-	);
-	const shownPreview = preview.text().replace(/\s*\n\s*/g, " ");
-	expect(shownPreview).toContain("save declined");
-	expect(shownPreview).not.toContain("saves role");
-
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		wiring,
-	);
-	expect(run.text().replace(/\s*\n\s*/g, " ")).toContain("save declined");
-	expect(run.saveAttempts()).toBe(0);
-	expect(run.saveWrites()).toBe(0);
-	expect(run.file()).toEqual({ models: { role: MODEL_ROLE_STRONG } });
-	expect(run.closes()).toBe(0);
-	expect(run.reloads).toBe(0);
-});
-
-// spec scenario "見送りの理由は再描画の失敗で失われない": the decline the row carried into a refresh that could
-// not read the session is still on the row, with the ordinary rows marked stale beside it.
-test("a declined save keeps its reason when the redraw fails", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-			expect(screenText(list)).toContain("save declined");
-			list.selectItem("normal.model");
-			expect(screenText(list)).toContain("not redrawn:");
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ model: FAKE_MODEL, failRead: 3 },
-	);
-
-	const shown = run.text().replace(/\s*\n\s*/g, " ");
-	expect(shown).toContain("save declined");
-	expect(shown).toContain(STATUS_POINTER);
-	expect(run.closes()).toBe(0);
-	expect(run.notices).toEqual([]);
-	expect(run.reloads).toBe(0);
-});
-
-// spec scenario "区行は操作を受け付けない": Enter, Space, and a click are the three ways to activate a row,
-// and none of them opens a list of candidates or writes anything.
-test("the blank row takes no action", async () => {
-	for (const key of [ENTER, " "]) {
-		const run = await driveScreen((list) => {
-			list.selectItem(SEPARATOR_ROW);
-			list.handleInput(key);
-			// Still the settings list: no choice list, and no description replaced by one.
-			expect(screenText(list)).toContain("role lock");
-			expect(screenText(list)).not.toContain("back to unset");
-		});
-		expect(run.written).toEqual([]);
-		expect(run.saveWrites()).toBe(0);
-		expect(run.file()).toEqual({});
-		expect(run.reloads).toBe(0);
-	}
-
-	const clicked = await driveScreen((list) => {
-		list.selectItem(SEPARATOR_ROW);
-		activateByMouse(list);
-		expect(screenText(list)).not.toContain("back to unset");
-	});
-	expect(clicked.written).toEqual([]);
-	expect(clicked.saveWrites()).toBe(0);
-});
-
-// spec scenario "save は確認 Enter だけで作動する": the three activation gestures reach the host list as one
-// callback, and only the Enter this session confirms with writes.
-test("the save row acts on Enter only", async () => {
-	// Space and a click come to the same activation the save row answers to, and must not be taken for it.
-	const space = await driveScreen((list) => {
-		list.selectItem(ROLE_SAVE_ROW);
-		list.handleInput(" ");
-		// No candidate list opened: the row has one value and nothing to choose among.
-		expect(screenText(list)).not.toContain("back to unset");
-	});
-	expect(space.saveWrites()).toBe(0);
-	expect(space.file()).toEqual({});
-	expect(space.reloads).toBe(0);
-
-	const clicked = await driveScreen((list) => {
-		list.selectItem(ROLE_SAVE_ROW);
-		activateByMouse(list);
-	});
-	expect(clicked.saveWrites()).toBe(0);
-	expect(clicked.file()).toEqual({});
-	expect(clicked.reloads).toBe(0);
-
-	// Enter writes, and writes once.
-	const entered = await driveScreen((list) => {
-		list.selectItem(ROLE_SAVE_ROW);
+	// Enter on the first row opens the ordinary lock candidates, which is the only action that row has.
+	const lockCandidates = await driveScreen((list) => {
 		list.handleInput(ENTER);
 	});
-	expect(entered.saveWrites()).toBe(1);
-	expect(entered.file().models).toEqual({ role: "normal" });
-	// A save leaves this session alone, so even closing the screen costs no restart (spec
-	// `managed-commands` / save はディスク上の結果と実効状態を区別する).
-	expect(entered.reloads).toBe(0);
+	expect(lockCandidates.text()).toContain("normal");
+	expect(lockCandidates.text()).toContain("strong");
 });
 
-// spec scenario "save は確認 Enter だけで作動する" for a session that moved the confirm key: Enter is no
-// longer the list's confirm input, so neither key saves, and the command is the way round (documented in
-// the READMEs).
-test("a moved confirm key leaves the save row to the command", async () => {
-	const moved = useConfirmKey("ctrl+y");
-	try {
-		const run = await driveScreen((list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			// Enter no longer confirms, so the list does not activate the row at all.
-			list.handleInput(ENTER);
-			// The key this session confirms with activates it, and is still not Enter.
-			list.handleInput("\x19");
-		});
-		expect(run.saveWrites()).toBe(0);
-		expect(run.file()).toEqual({});
-	} finally {
-		moved.restore();
-	}
-});
-
-// spec scenario "save は確認 Enter だけで作動する" and the row's own contract: a key that was refused
-// leaves the row's right-hand column empty, because the row is an action and has no value to show.
-test("the save row stays blank after a refused key", async () => {
-	const refused = await driveScreen((list) => {
-		list.selectItem(ROLE_SAVE_ROW);
-		list.handleInput(" ");
-	});
-	// `SettingsList` writes the cycled value into the row before it calls back, so the value the row was
-	// given has to be the blank it started with.
-	expect(refused.saveWrites()).toBe(0);
-
-	// The save row owns no value, so the line it draws is its label with the cursor in front of it and
-	// nothing on the right, whatever the key did.
-	const saveLine = refused.text().split("\n").find((line) => line.includes(ROLE_SAVE_WORD));
-	expect(saveLine?.trimEnd()).toBe(`\u2192 ${ROLE_SAVE_WORD}`);
-});
-
-// spec scenario "見送りの理由は再描画の失敗で失われない": the decline is held by the panel, so a redraw
-// that cannot read the session keeps the result rather than falling back to the preview.
-test("the save row keeps its result when the redraw fails", async () => {
-	// Read 1 builds the screen, read 2 is the save's own read, read 3 is the redraw that follows it.
-	const unreadable = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			expect(() => list.handleInput(ENTER)).not.toThrow();
-		},
-		{ failRead: 3 },
-	);
-	const shown = unreadable.text().replace(/\s*\n\s*/g, " ");
-	// The file accepted the write, and the row says so rather than the preview it opened with.
-	expect(shown).toContain("saved");
-	expect(shown).not.toContain("to pi's global settings");
-	// The right-hand column is still the blank the row owns.
-	const saveLine = unreadable.text().split("\n").find((line) => line.includes(ROLE_SAVE_WORD));
-	expect(saveLine?.trimEnd()).toBe(`\u2192 ${ROLE_SAVE_WORD}`);
-	expect(unreadable.saveWrites()).toBe(1);
-	// A save alone earns no reload, redrawn or not.
-	expect(unreadable.reloads).toBe(0);
-});
-
-// design Decision 5: the injected `readGlobalSettings` is a test seam, and the production default is
-// pi's own global settings file. Pinned here by pointing the host's agent dir at a temp directory and
-// leaving the seam out, so the preview is read from the real path the product reads.
-test("the save row previews pi's real global settings file by default", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "spirits-global-default-"));
-	const previous = process.env[ENV_AGENT_DIR];
-	process.env[ENV_AGENT_DIR] = dir;
-	try {
-		writeFileSync(
-			join(dir, "settings.json"),
-			JSON.stringify({ models: { role: "strong" }, defaultProvider: "compat-fake", defaultModel: "fake-model" }, null, 2),
-			"utf-8",
-		);
-		const run = await driveScreen(() => {}, { defaultGlobalRead: true });
-		expect(run.text().replace(/\s*\n\s*/g, " ")).toContain("saves role strong \u2192 normal");
-	} finally {
-		if (previous === undefined) delete process.env[ENV_AGENT_DIR];
-		else process.env[ENV_AGENT_DIR] = previous;
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-// spec scenario "save はディスク上の結果と実効状態を区別する" for the preview: the row names the file's value
-// and the value Enter would put there, and it says so once.
-test("the save row states what it would write and what it skips", async () => {
-	// The file holds `strong` and a physical default; the session locked normal and selected the routing
-	// model with nothing behind it.
-	const preview = await driveScreen(() => {}, {
-		file: { models: { role: "strong" }, defaultProvider: "compat-fake", defaultModel: "fake-model" },
-		model: AUTO,
-	});
-	const shown = preview.text().replace(/\s*\n\s*/g, " ");
-	expect(shown).toContain("saves role strong \u2192 normal");
-	// The global file has no `models.normal` a new session could resolve on its own, so the row says why the
-	// model keys stay out instead of previewing `spirits/auto` as a default no fresh session could answer on.
-	expect(shown).toContain("the routing model needs a global models.normal");
-	expect(shown).not.toContain("default model unset");
-
-	// No model at all: the row still previews the role, with the session-level reason beside it.
-	const none = await driveScreen(() => {}, { file: { models: { role: "strong" } }, noModel: true });
-	const noneShown = none.text().replace(/\s*\n\s*/g, " ");
-	expect(noneShown).toContain("saves role strong \u2192 normal");
-	expect(noneShown).toContain("no model is selected");
-
-	// The routing-off statement, when the session is on a physical model, is stated once on this row too.
-	const off = await driveScreen(() => {}, { model: FAKE_MODEL, file: { models: { role: "normal" } } });
-	expect(off.text().match(/routing is off/g)).toHaveLength(1);
-
-	// Nothing differs and nothing was skipped: the row says so and leaves the file alone. The routing model is
-	// selected here because a physical one declines before it ever compares the file (spec
-	// 物理モデルを選択中は `save` が global 設定を見送る).
-	const settled = await driveScreen(() => {}, {
-		file: { models: { role: "normal" }, defaultProvider: "compat-fake", defaultModel: "fake-model" },
-		model: AUTO,
-	});
-	expect(settled.text().replace(/\s*\n\s*/g, " ")).toContain("nothing to save");
-
-	// The file will not read: the row carries the reason, and the ordinary rows are still there to use.
-	const unreadable = await driveScreen(() => {}, { failSaveRead: true });
-	expect(unreadable.text().replace(/\s*\n\s*/g, " ")).toContain("the global settings file is unreadable");
-	expect(unreadable.text()).toContain("normal model");
-	expect(unreadable.text()).toContain("opsx-propose");
-	// A screen whose preview could not be built still edits settings.
-	const edited = await driveScreen((list) => {
+// spec "一覧での編集はコマンドと同じ書き込みを行う" の「書き込みの失敗後は表示が戻る」と「閉じるときに 1 回だけ
+// 再読み込む」を並べて読む: the earlier edit's write and its close-time reload survive a later edit the host
+// refused, and the failure stays on the row that was pressed.
+test("a failed edit keeps an earlier edit and its reload", async () => {
+	let refuse = false;
+	const run = await driveScreen((list) => {
 		list.selectItem("normal.thinking");
 		list.handleInput(ENTER);
 		list.handleInput(UP);
 		list.handleInput(UP);
 		list.handleInput(UP);
 		list.handleInput(ENTER);
-	}, { failSaveRead: true });
-	expect(edited.written).toEqual([{ path: ["models", "thinking", "normal"], value: "high" }]);
-});
-
-// spec "save はディスク上の結果と実効状態を区別する": once the row has been used it reports the file, and a
-// later redraw does not turn that back into a promise.
-test("the save row reports what reached the global file", async () => {
-	const run = await driveScreen((list) => {
-		list.selectItem(ROLE_SAVE_ROW);
+		// The first edit landed; from here the file refuses.
+		refuse = true;
+		list.selectItem("strong.thinking");
 		list.handleInput(ENTER);
-		// The row moved from a preview to a result, and the rows below it are untouched by it.
-		expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("saved");
-		// Pressing it again finds nothing left to write, and the row says the newer fact.
+		list.handleInput(UP);
+		list.handleInput(UP);
+		list.handleInput(UP);
 		list.handleInput(ENTER);
-	});
-	const shown = run.text().replace(/\s*\n\s*/g, " ");
-	expect(shown).toContain("nothing to save");
-	// A result never keeps previewing: the row no longer promises a write to the file.
-	expect(shown).not.toContain("to pi's global settings");
-	expect(run.saveWrites()).toBe(1);
-	expect(run.file()).toEqual({ models: { role: "normal" } });
-});
+		expect(screenText(list)).toContain("not saved:");
+	}, { fail: () => refuse });
 
-// spec scenario "保存の失敗はセッションの変更を取り消さない" and scenario "先行する編集の成功は save の失敗で
-// 取り消されない": a save that the file refused says so on its row, changes nothing, and does not take back
-// the reload an earlier edit earned.
-test("a failed save keeps the session and says why on the row", async () => {
-	const only = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			expect(() => list.handleInput(ENTER)).not.toThrow();
-		},
-		{ failSave: true },
-	);
-	expect(only.text()).toContain("read-only");
-	expect(only.saveWrites()).toBe(0);
-	expect(only.file()).toEqual({});
-	expect(only.phase.current()).toBe("normal");
-	expect(only.phase.step()).toBeUndefined();
-	// The screen stayed open under a refused key — the host calls `handleInput` without a try. The rendered
-	// text is not the evidence here: the fake host renders a component it has already been told to close, so
-	// "still readable" and "still open" are different claims and only `done()` tells them apart.
-	expect(only.closes()).toBe(0);
-	expect(only.text()).toContain("role lock");
-	// Nothing reached the file, so closing costs no runtime restart.
-	expect(only.reloads).toBe(0);
-
-	// The same refusal after an ordinary edit that did land still reloads once, for the edit's sake.
-	const afterEdit = await driveScreen(
-		(list) => {
-			list.selectItem("normal.thinking");
-			list.handleInput(ENTER);
-			list.handleInput(UP);
-			list.handleInput(UP);
-			list.handleInput(UP);
-			list.handleInput(ENTER);
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ failSave: true },
-	);
-	expect(afterEdit.written).toEqual([{ path: ["models", "thinking", "normal"], value: "high" }]);
-	expect(afterEdit.text()).toContain("read-only");
-	expect(afterEdit.reloads).toBe(1);
-});
-
-// spec "save はディスク上の結果と実効状態を区別する": a save writes the next session's defaults and
-// leaves this one alone, so a screen that only saved closes without a restart — failed, unchanged, or
-// landed alike.
-test("a save alone reloads nothing on close", async () => {
-	for (const options of [
-		{ file: { models: { role: "strong" } } },
-		{ file: { models: { role: "normal" }, defaultProvider: "compat-fake", defaultModel: "fake-model" }, model: FAKE_MODEL },
-		{ failSave: true },
-	]) {
-		const run = await driveScreen(
-			(list) => {
-				list.selectItem(ROLE_SAVE_ROW);
-				expect(() => list.handleInput(ENTER)).not.toThrow();
-			},
-			options,
-		);
-		expect(run.reloads).toBe(0);
-	}
-});
-
-// spec scenario "成立した保存は一覧を閉じて通知する" and "差分がない保存はエラーではない": a save that closes
-// leaves its result in a notice, and neither a write nor a no-op is reported as an error.
-test("a closing save reports its result as information", async () => {
-	const landed = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ file: { models: { normal: "compat-fake/fake-model" } } },
-	);
-	expect(landed.file()).toEqual({
-		defaultProvider: "spirits",
-		defaultModel: "auto",
-		models: { role: MODEL_ROLE_NORMAL, normal: "compat-fake/fake-model" },
-	});
-	expect(landed.notices).toHaveLength(1);
-	expect(landed.notices[0]).toContain("saved");
-	expect(landed.notifications[0]?.type).toBe("info");
-	// The positive control for the decline tests: a save that lands is the screen asking to close, once.
-	expect(landed.closes()).toBe(1);
-	// A save alone writes the next session's defaults and asks for no reload.
-	expect(landed.reloads).toBe(0);
-
-	const unchanged = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ file: { defaultProvider: "spirits", defaultModel: "auto", models: { role: MODEL_ROLE_NORMAL, normal: "compat-fake/fake-model" } } },
-	);
-	expect(unchanged.saveWrites()).toBe(0);
-	expect(unchanged.notices[0]).toContain("nothing to save");
-	expect(unchanged.notifications[0]?.type).toBe("info");
-	// A no-op closes too: there is nothing on the row a reader still needs.
-	expect(unchanged.closes()).toBe(1);
-});
-
-// spec scenario "成立した保存は一覧を閉じて通知する": a landed save closes with its result in a notice and
-// does not trigger a reload.
-test("a landed save closes and notifies without reloading", async () => {
-	const save = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ file: { models: { normal: "compat-fake/fake-model" } } },
-	);
-	expect(save.reloads).toBe(0);
-	expect(save.notices.at(-1)).toContain("saved");
-	expect(save.notifications.at(-1)?.type).toBe("info");
-});
-
-// spec scenario "失敗の理由は再描画の失敗でも失われない": the save row keeps the file's refusal, and an
-// ordinary row says its effective settings could not be redrawn. Neither fact makes a save-only screen reload.
-test("a failed save keeps its reason when the ordinary rows cannot redraw", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-			// The action row retains the save failure even after the host settings read fails.
-			expect(screenText(list)).toContain("not saved");
-			expect(screenText(list)).toContain("read-only");
-
-			// The same failed refresh marks ordinary rows, rather than making their old effective values look fresh.
-			list.selectItem("normal.model");
-			expect(screenText(list)).toContain("not redrawn:");
-			expect(screenText(list)).toContain("settings file went unreadable");
-			list.selectItem(ROLE_SAVE_ROW);
-		},
-		{ failSave: true, failRead: 3 },
-	);
-
-	const shown = run.text();
-	expect(shown).toContain("not saved");
-	expect(shown).toContain("read-only");
-	expect(run.saveWrites()).toBe(0);
-	expect(run.reloads).toBe(0);
-});
-
-// spec scenario "先行する編集の成功は save の失敗で取り消されない": the reload belongs to an ordinary edit,
-// and a save beside it neither adds one nor takes one away.
-test("a save plus a normal edit reloads once on close", async () => {
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem("normal.thinking");
-			list.handleInput(ENTER);
-			list.handleInput(UP);
-			list.handleInput(UP);
-			list.handleInput(UP);
-			list.handleInput(ENTER);
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-		},
-		{ file: { models: { role: "strong" } } },
-	);
+	// The earlier write stands, the refused row names the refusal, and the screen is still open.
 	expect(run.written).toEqual([{ path: ["models", "thinking", "normal"], value: "high" }]);
-	expect(run.saveWrites()).toBe(1);
-	// One reload for the edit, on close — not one per change and not one for the save.
+	expect(run.text()).toContain("read-only");
+	expect(run.text()).toContain("role lock");
+	expect(run.closes()).toBe(0);
+	// The one close-time reload belongs to the edit that landed, and the later failure neither adds one nor
+	// takes it away.
 	expect(run.reloads).toBe(1);
 });
 
-// spec scenario "global と project が異なる": the save writes the global file and the rest of the screen
-// keeps reporting what the session actually runs on, which is the project's answer.
-test("global saves leave effective project values alone", async () => {
-	// The global file says `strong`; the host's effective settings — the global file merged with the trusted
-	// project file — say `normal`, and that is what the session locked.
-	// The global file says `strong` and carries a `models.normal` the routing model can resolve on. The
-	// effective settings are the merged answer, and the ordinary rows report that, not the global file.
-	const screen = {
-		file: { models: { role: "strong", normal: "compat-fake/fake-strong" } },
-		settings: { models: { role: "normal", normal: "compat-fake/fake-model", strong: "compat-fake/fake-strong" } },
-	};
-	const before = await driveScreen(() => {}, screen);
-	const preview = before.text().replace(/\s*\n\s*/g, " ");
-	// The row names the global file's value and the change, because that is the file the write goes to —
-	// even though the effective settings already answer `normal`.
-	expect(preview).toContain("saves role strong \u2192 normal");
-	expect(preview).toContain("default model unset \u2192 spirits/auto");
-	// The ordinary rows read the effective settings, so the normal model row still reports the project's
-	// `models.normal` (`compat-fake/fake-model`), not the global file's (`compat-fake/fake-strong`).
-	expect(preview).toContain("normal model              compat-fake/fake-model");
-
-	const run = await driveScreen(
-		(list) => {
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-			// The rows under the save row are unchanged by it: they still read the host's settings, and the
-			// save's own keys are never folded onto them (design Decision 7).
-			expect(screenText(list)).toContain("normal model              compat-fake/fake-model");
-		},
-		screen,
-	);
-	// Only the global file changed, and only for the keys `save` owns.
-	expect(run.file()).toEqual({
-		models: { role: "normal", normal: "compat-fake/fake-strong" },
-		defaultProvider: "spirits",
-		defaultModel: "auto",
-	});
-	expect(run.written).toEqual([]);
-});
-
-// spec scenario "一覧を開いた後に global が変わる", driven against pi's real settings file through the list's own
-// save path. The decision is made again on the file's content under the file's lock, so a change that landed
-// between the preview and the Enter is a change this row does not rewrite — and a write that turns out to
-// change nothing costs the file neither its bytes nor its modification time.
-/**
- * Land an update from a separate process, the way another pi session's save does.
- *
- * The claim this case rests on is that the bytes on disk changed after the preview was built, and a write
- * from this process cannot stand in for that: the extension's own read under its lock runs in this process,
- * so an in-process write proves the decision reads the file and says nothing about a writer that is not us.
- */
-function writeFromAnotherProcess(path: string, contents: string): void {
-	const result = spawnSync("/bin/sh", ["-c", 'printf "%s" "$SPIRITS_OTHER_WRITER" > "$1"', "sh", path], {
-		env: { ...process.env, SPIRITS_OTHER_WRITER: contents },
-		stdio: "ignore",
-	});
-	if (result.status !== 0) throw new Error(`the other writer exited ${String(result.status)}`);
-}
-
-test("a save entered after another writer lands the same default writes nothing", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "spirits-save-race-"));
-	const settingsPath = join(dir, SETTINGS_FILE_NAME);
-	// The role already matches the lock and the file resolves normal on its own, so the one thing the preview
-	// can promise is the default model.
-	writeFileSync(settingsPath, JSON.stringify({ models: { role: "normal", normal: "compat-fake/fake-model" }, theme: "dark" }, null, 2), "utf-8");
-	// Another writer lands exactly that default, plus an unrelated key of its own.
-	const otherWriter = JSON.stringify(
-		{ models: { role: "normal", normal: "compat-fake/fake-model" }, defaultProvider: "spirits", defaultModel: "auto", theme: "light" },
-		null,
-		2,
-	);
-	let otherWriterMtime = 0;
-	try {
-		const run = await driveScreen((list) => {
-			// The screen opened on the file's old default and promised the routing model in its place.
-			expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("default model unset \u2192 spirits/auto");
-			writeFromAnotherProcess(settingsPath, otherWriter);
-			otherWriterMtime = statSync(settingsPath).mtimeMs;
-
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-			// The row re-decided on the file rather than repeating the preview it opened with, against bytes a
-			// separate process put there.
-			expect(screenText(list).replace(/\s*\n\s*/g, " ")).toContain("nothing to save");
-		}, { model: AUTO, realGlobalDir: dir });
-
-		// Neither the default model's two keys nor the key this operation does not own were rewritten, and a
-		// write that found nothing to change left the modification time alone.
-		expect(readFileSync(settingsPath, "utf-8")).toBe(otherWriter);
-		expect(statSync(settingsPath).mtimeMs).toBe(otherWriterMtime);
-		expect(run.reloads).toBe(0);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-// spec scenario "信頼済み project が global を上書きする": the list's save writes pi's global file, and the ordinary
-// rows and the report go on answering with the project's settings — before the write, after the close-time
-// notice, and after a reload that re-reads both files.
+// spec scenario "project が同じキーを設定している一覧で編集する": the ordinary rows and the report answer with the
+// project's settings, before an edit and after a reload that re-reads both files.
 //
 // What is observed here and what is built by hand are different things, and this is where they part: the
 // fake host keeps whatever settings it was handed, so the merge of the global file and the trusted project
 // file is composed by the test with the same primitive the settings writer uses, not read out of a running
-// host. The save, the close-time notice, the rows, and the report all run for real against a temp global
-// file and the injected merge; only the host's own merge step is stood in for.
-test("a trusted project still answers after the save and the reload", async () => {
+// host. The rows and the report run for real against the injected merge; only the host's own merge step is
+// stood in for.
+test("a trusted project still answers before and after the reload", async () => {
 	// The global file says `strong` and resolves normal on `compat-fake/fake-strong`. The trusted project
 	// overrides the defaults with `normal` on `compat-fake/fake-model`, and that is what the session runs on.
 	const globalFile = { models: { role: MODEL_ROLE_STRONG, normal: "compat-fake/fake-strong" } };
 	const project = { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { role: MODEL_ROLE_NORMAL, normal: "compat-fake/fake-model" } };
+	const settings = mergeSettingsPatch(globalFile, project);
 	const normalRow = (text: string) => text.split("\n").find((line) => line.includes("normal model")) ?? "";
 
-	const saved = await driveScreen(
-		(list) => {
-			// Before the write, the row reports the project's target.
-			expect(normalRow(screenText(list))).toContain("compat-fake/fake-model");
-			list.selectItem(ROLE_SAVE_ROW);
-			list.handleInput(ENTER);
-			expect(normalRow(screenText(list))).toContain("compat-fake/fake-model");
-		},
-		{ file: { ...globalFile }, settings: mergeSettingsPatch(globalFile, project) },
-	);
-	// The save closed the screen and told the user once, as information, and asked for no reload.
-	expect(saved.closes()).toBe(1);
-	expect(saved.notices).toHaveLength(1);
-	expect(saved.notices[0]).toContain("saved");
-	expect(saved.notifications[0]?.type).toBe("info");
-	expect(saved.reloads).toBe(0);
+	const before = await driveScreen(() => {}, { file: { ...globalFile }, settings });
+	// A browse that changes nothing reports the project's target and costs no reload.
+	expect(normalRow(before.text())).toContain("compat-fake/fake-model");
+	expect(before.written).toEqual([]);
+	expect(before.reloads).toBe(0);
 
-	// The global file holds the session's selection now, and only the keys `save` owns.
-	expect(saved.file()).toEqual({
-		models: { role: MODEL_ROLE_NORMAL, normal: "compat-fake/fake-strong" },
-		defaultProvider: "spirits",
-		defaultModel: "auto",
-	});
-
-	// The report on the wiring that just saved still answers with the project's target: the save wrote the
-	// file, and nothing reloaded the merged settings the host holds.
-	const reportBeforeReload = await statusLine(saved.pi, { model: AUTO, authedProviders: ["compat-fake"] });
+	// The report on the same wiring answers with the project's target, not the global file's.
+	const reportBeforeReload = await statusLine(before.pi, { model: AUTO, authedProviders: ["compat-fake"] });
 	expect(reportBeforeReload).toMatch(/normal: compat-fake\/fake-model/);
 	expect(reportBeforeReload).not.toContain("compat-fake/fake-strong");
 
-	// A reload re-reads pi's settings from the two files, and the project still wins. The ordinary rows report
-	// that merge, and a normal edit is what earns the one reload — the save alone earns none.
-	const afterReload = mergeSettingsPatch(saved.file(), project);
-	const reloaded = await driveScreen(
+	// An ordinary edit writes the file it is pointed at and earns the one reload, which re-reads pi's settings
+	// from the two files — and the project still wins on both surfaces.
+	const edit = await driveScreen(
 		(list) => {
 			list.selectItem("normal.thinking");
 			list.handleInput(ENTER);
 			list.handleInput(UP);
 			list.handleInput(ENTER);
-			list.handleInput(ESCAPE);
 		},
-		{ file: saved.file(), settings: afterReload },
+		{ file: { ...globalFile }, settings },
 	);
-	expect(reloaded.reloads).toBe(1);
+	expect(edit.written).toHaveLength(1);
+	expect(edit.reloads).toBe(1);
+
+	const afterReload = writePathValue(settings, edit.written[0]!.path, edit.written[0]!.value);
+	const reloaded = await driveScreen(() => {}, { file: { ...globalFile }, settings: afterReload });
 	expect(normalRow(reloaded.text())).toContain("compat-fake/fake-model");
 
 	// The report reads the same merge and names the same target, so the two surfaces still agree on the
-	// project's answer after the defaults the save wrote are on disk. `afterReload` is the merge the test
-	// composes (see the header above): what is observed is that both surfaces follow whatever merge the host
-	// hands them, not that a real host produces this one.
-	saved.pi.getSettings = () => afterReload;
-	const report = await statusLine(saved.pi, { model: AUTO, authedProviders: ["compat-fake"] });
+	// project's answer. `afterReload` is the merge the test composes (see the header above): what is observed
+	// is that both surfaces follow whatever merge the host hands them, not that a real host produces this one.
+	before.pi.getSettings = () => afterReload;
+	const report = await statusLine(before.pi, { model: AUTO, authedProviders: ["compat-fake"] });
 	expect(report).toMatch(/normal: compat-fake\/fake-model/);
 });
 
@@ -1631,8 +915,8 @@ function activateByMouse(list: ScreenList, line = 0): void {
 /**
  * Point the list's confirm key somewhere else for one test.
  *
- * The rule under test is that `save` answers the Enter the session confirms with, and that is only visible
- * by moving the binding: with the default the two agree, and only the disagreement shows the rule. This
+ * The rule under test is that a candidate answers the Enter the session confirms with, and that is only
+ * visible by moving the binding: with the default the two agree, and only the disagreement shows the rule. This
  * goes through pi-tui's own configuration rather than a stand-in, so the list under the keys is the one the
  * host would build.
  */
@@ -1689,11 +973,9 @@ test("every row leads with the routing being off and answers in the conditional"
 		settings: { ...SETTINGS, steps: { "opsx-propose": { role: "strong", thinking: "high" } } },
 	});
 
-	// The action rows and the separator are the rows the resolution rules do not reach: the separator
-	// has no description, the action rows describe the lock and the settings file rather than a request.
-	// They still state the routing being off once when it is off, which is the next case's business.
+	// Every row on the screen is a setting now, so every row carries the resolution rules' answer and states
+	// the routing being off once when it is off, which is the next case's business.
 	for (const row of panel.rows()) {
-		if (row.id === ROLE_SAVE_ROW || row.id === SEPARATOR_ROW) continue;
 		expect(row.description.startsWith("routing is off while compat-fake/fake-model is selected;")).toBe(true);
 	}
 
@@ -1722,6 +1004,28 @@ test("a row on a physical model states the routing being off once", () => {
 	// The rows that set or run on strong carry the other half, which is the part the lead says nothing about.
 	expect(rowOf(panel, "lock").description).toContain("strong has no usable model");
 	expect(rowOf(panel, "strong.model").description).toContain("strong has no usable model");
+});
+
+// spec scenario "振り分けが無効なときは仮定法で述べる": that other half is a sentence of the screen too, so the
+// two rows that carry it below the lead say the fallback as the assumption it is. The assertive sentence
+// promised requests the session will never send, on a `strong` row whose saved value nothing can read and on
+// a step set to strong alike (d-verify2 C-1). Neither row names the substitute model: both already name what
+// answers in their own sentences.
+test("the strong warning on the strong row and a strong step row stays conditional while the routing is off", () => {
+	const raw = { models: { strong: 42, normal: "compat-fake/fake-model" } };
+	const { panel } = panelOf({
+		settings: { ...readRoutingSettings(raw), steps: { "opsx-propose": { role: "strong" } } },
+		lookup: registry([FAKE_MODEL]),
+		ignored: readIgnoredSettings(raw),
+		routingOff: true,
+		currentModel: "compat-fake/fake-model",
+	});
+
+	for (const id of ["strong.model", "step:opsx-propose"]) {
+		const description = rowOf(panel, id).description;
+		expect(description).toContain("strong has no usable model, so these requests would run normal.");
+		expect(description).not.toContain("these requests run normal");
+	}
 });
 
 // spec scenario "スコープが設定されていなければ従来どおりの全候補": a session that limits nothing opens the row
@@ -2156,18 +1460,6 @@ test("a candidate list says nothing about the scope or the gesture that picks a 
 });
 
 /**
- * The value column of one row of the settings list, read off a rendered screen.
- *
- * A row is drawn as its label, padded, and then its value, with the theme's escape codes around both. A test
- * that wants the value rather than any text near it takes the word after the label.
- */
-function rowValueOn(text: string, label: string): string {
-	const line = text.split("\n").find((candidate) => candidate.includes(label));
-	if (!line) throw new Error(`the screen shows no ${label} row`);
-	return line.slice(line.indexOf(label) + label.length).replace(/\u001b\[[0-9;]*m/g, "").trim();
-}
-
-/**
  * The open candidate list as a set of labels, sorted so a test can compare it for equality.
  *
  * Checking that one candidate appears would let a second, wrong one slip by, and the rule is about which
@@ -2199,7 +1491,6 @@ test("a row states the routing being off once and says nothing about the scope",
 	});
 
 	for (const row of panel.rows()) {
-		if (row.id === SEPARATOR_ROW) continue;
 		expect(row.description.match(/routing is off/g)).toHaveLength(1);
 		expect(row.description).not.toContain("scope");
 		expect(row.description).not.toContain("enabledModels");
@@ -2348,222 +1639,6 @@ test("the two stages from strong low to unset high", async () => {
 	expect(shown).toContain("It asks for high");
 });
 
-/** Keys a terminal sends, matched through pi's own keybindings rather than compared as literals. */
-const ENTER = "\r";
-const ESCAPE = "\x1b";
-const UP = "\x1b[A";
-const DOWN = "\x1b[B";
-
-/**
- * The list screen as the terminal sees it: the component `ctx.ui.custom()` was built with.
- *
- * The members a test drives, widened out of the host's own `Component`. The screen's contract itself is the
- * host's (design D2 of `upgrade-pi-host-1-6-0`), which {@link driveScreen} records as a `Component`.
- */
-interface ScreenList extends Component {
-	selectItem(id: string): void;
-	handleInput(data: string): void;
-}
-
-/** What a screen run left behind: the host, the writes, the badge, the reload count, and the screen. */
-interface ScreenRun {
-	/** The host the screen ran on, so a test can ask the same command something else afterwards. */
-	readonly pi: FakePi;
-	written: Array<{ path: SettingsPath; value: unknown }>;
-	notices: string[];
-	/** The notices with the type each was sent as, which is what the close-time information reads. */
-	notifications: Array<{ message: string; type: "info" | "warning" | "error" | undefined }>;
-	statuses: Map<string, string | undefined>;
-	reloads: number;
-	/** What the global settings file holds after the run, which is what `save` is for. */
-	file: () => Record<string, unknown>;
-	/** How many times the conditional write rewrote the file. */
-	saveWrites: () => number;
-	/**
-	 * How many times the screen asked for the conditional write at all.
-	 *
-	 * A decline and a no-op both leave {@link saveWrites} at zero, so "the file was never asked" is a claim
-	 * this counts and not that one.
-	 */
-	saveAttempts: () => number;
-	/** How many times the screen asked the host to close it. */
-	closes: () => number;
-	text: () => string;
-}
-
-/** Settings with a strong target, for a screen whose lock is expected to show on the badge. */
-const LOCKABLE = { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { strong: "compat-fake/fake-strong" } };
-
-/**
- * Open the list the way the command does — `/spirits-role` with no arguments on a terminal — and drive
- * the screen with keys.
- *
- * Everything the test needs to observe is what the user can observe: the screen, the notices, the badge,
- * and whether a reload followed. `fail` names the settings path a write refuses, the way a read-only
- * file does.
- */
-async function driveScreen(
-	keystrokes: (list: ScreenList) => void,
-	options: {
-		settings?: Record<string, unknown>;
-		available?: readonly PiModel[];
-		/**
-		 * Everything the catalog holds, as `getAll()` reports it, for a model that is registered but cannot
-		 * answer — a provider the session has no credentials for. Defaults to {@link available}.
-		 */
-		registered?: readonly PiModel[];
-		authed?: readonly string[];
-		fail?: (path: readonly string[]) => boolean;
-		failLock?: boolean;
-		/**
-		 * pi's global settings file, which is what the `save` row previews and what its Enter writes. Absent
-		 * means an empty file: the session's lock and model are then both differences waiting to be written.
-		 */
-		file?: Record<string, unknown>;
-		/** Refuse the conditional write the way a read-only file does. */
-		failSave?: boolean;
-		/** Leave the preview's read of the global file at its production default, which is the real file. */
-		defaultGlobalRead?: boolean;
-		/**
-		 * Run the whole `save` path against a real pi agent dir, which holds the real `settings.json`.
-		 *
-		 * The seam is left out for both halves — the preview's read and the conditional write — so a test sees
-		 * the file's bytes and modification time instead of an in-memory stand-in.
-		 */
-		realGlobalDir?: string;
-		/** Raise from the preview's read of the global file, which costs the preview and not the screen. */
-		failSaveRead?: boolean;
-		/** Refuse the session record write, the one outside the settings file's own guard. */
-		failAppend?: boolean;
-		/**
-		 * Raise from this `pi.getSettings()` call on, which is how a settings file that goes unreadable
-		 * mid-screen behaves. The rows are read once to build the screen and again after every edit, so 2 is
-		 * the redraw that follows the first change (d-verify5 W-1).
-		 */
-		failRead?: number;
-		mode?: ExtensionMode;
-		model?: PiModel;
-		/** Run the screen with no model selected, rather than the routing model by default. */
-		noModel?: boolean;
-		/** Limit the session to these models, the way the host's own model scope does. */
-		scoped?: readonly PiModel[];
-	} = {},
-): Promise<ScreenRun & { phase: ReturnType<typeof createRoutingPhase> }> {
-	const pi = new FakePi();
-	pi.settings = options.settings ?? { defaultProvider: "compat-fake", defaultModel: "fake-model" };
-	if (options.failRead !== undefined) {
-		const settings = pi.getSettings.bind(pi);
-		let reads = 0;
-		pi.getSettings = () => {
-			reads += 1;
-			if (reads >= options.failRead!) throw new Error("the settings file went unreadable");
-			return settings();
-		};
-	}
-	if (options.failAppend) {
-		const record = pi.appendEntry.bind(pi);
-		pi.appendEntry = (type: string, data?: unknown) => {
-			if (type === ROLE_ENTRY_TYPE) throw new Error("the session file is on a read-only volume");
-			record(type, data);
-		};
-	}
-	const written: Array<{ path: SettingsPath; value: unknown }> = [];
-	// The `save` row's file. A plain object here, because what the screen and the reload have to agree about
-	// is the decision and its result; `managed-commands.test.ts` drives the same conditional write against a
-	// real file, where the lock and the merge are what is under test.
-	let file: Record<string, unknown> = options.file ?? {};
-	/** How many times the conditional write actually rewrote the file, as opposed to being asked. */
-	let saveWrites = 0;
-	/** How many times the conditional write was asked, whether or not it rewrote anything. */
-	let saveAttempts = 0;
-	const phase = createRoutingPhase();
-	registerManagedCommands(asExtensionApi(pi), {
-		phase,
-		patchSettings: (patch) => {
-			if (options.failLock) throw new Error("EACCES: the settings file is read-only");
-			// The lock row writes `models.role` through here, before the save stage, so the file has to carry
-			// that half for the failure cases to read it.
-			file = mergeSettingsPatch(file, patch);
-		},
-		patchSettingsPath: (path, value) => {
-			if (options.fail?.(path)) throw new Error("EACCES: the settings file is read-only");
-			written.push({ path, value });
-			// The same object answers the unset's question about what the file holds, so a write that landed has
-			// to be visible in it — and one the file refused is not.
-			file = writePathValue(file, path, value);
-		},
-		// A real agent dir stands for both halves of the `save` path; anything else keeps the seams.
-		...(options.realGlobalDir
-			? {}
-			: {
-					...(options.defaultGlobalRead
-						? {}
-						: {
-								readGlobalSettings: () => {
-									if (options.failSaveRead) throw new Error("the global settings file is unreadable");
-									return file;
-								},
-								// The unset's question about what the file holds goes to the same stand-in, so a case says
-								// "saved" by putting the key in `file` and says "the project holds it" by leaving it out.
-								settingsPathExists: (path) => holdsSettingsPath(file, path),
-								// The delete re-asks the same stand-in and only writes when the key is there, which is the
-								// pair the real store closes inside one lock.
-								deleteSettingsPathIfPresent: (path) => {
-									if (!holdsSettingsPath(file, path)) return false;
-									if (options.fail?.(path)) throw new Error("EACCES: the settings file is read-only");
-									written.push({ path, value: undefined });
-									file = writePathValue(file, path, undefined);
-									return true;
-								},
-						  }),
-					saveSettings: (decide) => {
-						saveAttempts += 1;
-						if (options.failSave) throw new Error("EACCES: the settings file is read-only");
-						const patch = decide(file);
-						if (patch === undefined) return undefined;
-						saveWrites += 1;
-						file = mergeSettingsPatch(file, patch);
-						return file;
-					},
-				}),
-	});
-	const context = fakeCommandContext({
-		available: options.available ?? [AUTO, FAKE_MODEL, FAKE_STRONG],
-		...(options.registered ? { registered: options.registered } : {}),
-		authedProviders: options.authed ?? ["compat-fake"],
-		model: options.noModel ? undefined : (options.model ?? AUTO),
-		mode: options.mode ?? "tui",
-		...(options.scoped ? { scopedModels: options.scoped.map((model) => ({ model })) } : {}),
-		onCustom: (component) => keystrokes(component as ScreenList),
-	});
-
-	// The production global path is the agent dir's `settings.json`, so pointing the env var at a temp dir
-	// is what makes the run read and write a real file.
-	const previousAgentDir = process.env[ENV_AGENT_DIR];
-	if (options.realGlobalDir !== undefined) process.env[ENV_AGENT_DIR] = options.realGlobalDir;
-	try {
-		await pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("", context.ctx);
-	} finally {
-		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
-		else process.env[ENV_AGENT_DIR] = previousAgentDir;
-	}
-
-	return {
-		pi,
-		phase,
-		written,
-		notices: context.notices,
-		notifications: context.notifications,
-		statuses: context.statuses,
-		reloads: context.reloads(),
-		file: () => file,
-		saveWrites: () => saveWrites,
-		saveAttempts: () => saveAttempts,
-		closes: () => context.custom.closes.length,
-		text: () => (context.custom.components[0] as ScreenList).render(100).join("\n"),
-	};
-}
-
 /**
  * design D2 of `upgrade-pi-host-1-6-0`: the component the command hands `ctx.ui.custom()` is the host's own
  * `Component`, and the host owns the lines it renders. Assignability alone would hold on 1.5.0 as well, so
@@ -2583,18 +1658,6 @@ test("the list screen is a host component and the host owns its lines", async ()
 	component.render(100).push("in-place");
 	expect(component.render(100)).not.toContain("in-place");
 });
-
-/**
- * Run one `/spirits-role` argument line on a host the list already ran on.
- *
- * The list and the report are two surfaces of one command, and the point of comparing them is that they read
- * one resolution, so they have to be read off one wiring.
- */
-async function statusLine(pi: FakePi, options: Parameters<typeof fakeCommandContext>[0] = {}): Promise<string> {
-	const context = fakeCommandContext({ available: [AUTO, FAKE_MODEL, FAKE_STRONG], authedProviders: ["compat-fake"], model: AUTO, ...options });
-	await pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("status", context.ctx);
-	return context.notices.join("\n");
-}
 
 // spec scenario "候補の一覧を Esc で閉じる": the main list hands every key it receives while a submenu is
 // open to that submenu, so a submenu with no cancel is a screen the user cannot leave. This drives the
@@ -2770,7 +1833,6 @@ test("an unset whose key went away before the delete asks for nothing", () => {
 		lockRole: () => {},
 		patchSettings: () => {},
 		patchSettingsPath: (path, value) => locked.push({ path, value }),
-		saveSettings: () => ({}),
 		settingsPathExists: () => true,
 		deleteSettingsPathIfPresent: () => false,
 	});
@@ -2841,16 +1903,6 @@ test("an unset that wrote nothing keeps its row when the redraw fails", async ()
 	// The project file's model is still what the row answers with: nothing here moved it.
 	expect(rowValueOn(run.text(), "normal model")).toBe("compat-fake/fake-strong");
 });
-
-/**
- * The screen text while the keys are still being sent.
- *
- * The component is the only thing a keystroke callback holds, so the text has to be read off it rather
- * than off the run the callback is building.
- */
-function screenText(list: ScreenList): string {
-	return list.render(100).join("\n");
-}
 
 // spec scenario "ステップの 2 段選択": one row, the role list, then the level list on the same row.
 test("a step row edits role then thinking", async () => {
@@ -3123,6 +2175,34 @@ test("reloads once on close", async () => {
 	expect(reloaded).toBe(true);
 	// The screen pi-tui was handed is the list itself, not a wrapper the caller has to dispose.
 	expect(context.custom.components).toHaveLength(1);
+});
+
+// spec "managed-commands / `/spirits-role` は選んだ値を既定として保存する": a host that refuses the close-time
+// reload does not take the edit back, and the refusal is one warning rather than a second story about the
+// write. The screen-level path is the one worth driving here, because the refusal happens after the list is
+// gone and the notice is all the user gets.
+test("a refused close-time reload leaves the write and says so once", async () => {
+	const run = await driveScreen(
+		(list) => {
+			list.selectItem("normal.thinking");
+			list.handleInput(ENTER);
+			list.handleInput(UP);
+			list.handleInput(UP);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			// Back on the list, Escape closes the screen, which is where the reload is asked for.
+			list.handleInput(ESCAPE);
+		},
+		{ reloadError: "the session is answering" },
+	);
+
+	// The edit is in the file and the reload was asked for once.
+	expect(run.written).toEqual([{ path: ["models", "thinking", "normal"], value: "high" }]);
+	expect(run.reloads).toBe(1);
+	// One warning, and it separates the write that landed from the reload that did not.
+	const warnings = run.notifications.filter((note) => note.type === "warning");
+	expect(warnings).toHaveLength(1);
+	expect(warnings[0]?.message).toContain("saved, but the reload did not finish: the session is answering");
 });
 
 // A browse that changes nothing must not cost a runtime restart.

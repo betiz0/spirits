@@ -141,21 +141,6 @@ test("stays quiet on a change that asks for nothing", async () => {
 	expect(notices).toEqual(["set opsx-verify thinking low"]);
 });
 
-// spec scenario "物理モデル選択中の save はこの警告ではない": the setting-change warning explains that a change
-// went through while nothing was routing. A `save` under the same selection explains something else — that
-// nothing was written at all — so it earns its own sentence and the warning's two halves stay out of it.
-test("a declined save is not the setting-change warning", async () => {
-	const { pi } = wire({ defaultProvider: "compat-fake", defaultModel: "fake-model" });
-
-	const { notices, notifications } = await run(pi, "save", { model: FAKE_MODEL });
-
-	expect(notices).toHaveLength(1);
-	expect(notices[0]).toContain("save declined");
-	// Not the setting change's phrasing, which would report a change this command did not make.
-	expect(notices[0]).not.toContain("routing is off while a physical model is selected");
-	expect(notifications[0]?.type).toBe("warning");
-});
-
 // The wording function is pure, which is what lets both halves be said at once without either one
 // swallowing the other.
 test("says both halves when both are true", () => {
@@ -213,6 +198,11 @@ test("names a procedure the session can run", () => {
 // every row, so the warning the rows carry holds only the strong half (spec `managed-commands` /
 // 設定時の警告は書き込んだ値で判定し、一覧では行の説明で伝える).
 test("says the strong half on its own for a row that leads with the routing being off", () => {
+	// The sentence in full: naming the model that answers instead is the list's `role lock` row alone, and
+	// every other reader of this function — the setting-change notice included — keeps these words.
+	expect(strongSettingWarning(true, true)).toBe(
+		"strong has no usable model, so these requests run normal. set one with /spirits-role strong model <provider/id>.",
+	);
 	expect(strongSettingWarning(true, true)).toContain("strong has no usable model");
 	expect(strongSettingWarning(true, false)).toBeUndefined();
 	expect(strongSettingWarning(false, true)).toBeUndefined();

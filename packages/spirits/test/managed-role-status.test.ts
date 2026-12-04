@@ -18,13 +18,13 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
 import { COMMAND_SPIRITS_ROLE, MODEL_ROLE_NORMAL, PI_VIRTUAL_MODEL_API, ROLE_ENTRY_TYPE, STEP_ENTRY_TYPE } from "../src/constants.ts";
 import { readRoutingSettings } from "../src/config.ts";
-import { patchSettingsFileIfChanged, readSettingsFile } from "../src/commands/settings-store.ts";
-import type { SettingsPatchDecider } from "../src/commands/settings-store.ts";
+import { patchSettingsFile, patchSettingsPath, readSettingsFile } from "../src/commands/settings-store.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import { formatRoleStatus, routingModelAvailable } from "../src/commands/role.ts";
 import type { RoleStatusReport } from "../src/commands/role.ts";
 import { createRoutingPhase } from "../src/routing/phase.ts";
 import { fakeCommandContext, FakePi, makeCustomEntry } from "./routing/fake-pi.ts";
+import { DOWN, ENTER, driveScreen, rowValueOn, screenText, UP } from "./role-screen.ts";
 
 const FAKE_MODEL: PiModel = fakeModel("compat-fake", "fake-model", { api: "openai" });
 const FAKE_STRONG: PiModel = fakeModel("compat-fake", "fake-strong", { api: "openai" });
@@ -32,7 +32,7 @@ const CATALOG = [FAKE_MODEL, FAKE_STRONG];
 /** The routing entry, which is what a session has to select for routing to be in force. */
 const AUTO: PiModel = fakeModel("spirits", "auto", { api: "pi-virtual" });
 
-function wire(settings: Record<string, unknown>, options: { lastRequest?: boolean; savePath?: string } = {}) {
+function wire(settings: Record<string, unknown>, options: { lastRequest?: boolean; writePath?: string } = {}) {
 	const pi = new FakePi();
 	pi.settings = settings;
 	// The badge reads settings the way the product does, through the host, and the stub host answers with an
@@ -54,20 +54,21 @@ function wire(settings: Record<string, unknown>, options: { lastRequest?: boolea
 	// asks for that instead.
 	registerManagedCommands(asExtensionApi(pi), {
 		phase,
-		patchSettings: () => {},
-		patchSettingsPath: () => {},
+		// The writers go to a real file when the case asks for one, so it can read back what the global file
+		// holds rather than trusting what the command said. Absent, they answer and change nothing.
+		...(options.writePath
+			? {
+						patchSettings: (patch) => {
+							patchSettingsFile({ settingsPath: options.writePath!, fields: patch });
+						},
+						patchSettingsPath: (path, value) => {
+							patchSettingsPath({ settingsPath: options.writePath!, path, value });
+						},
+					}
+				: { patchSettings: () => {}, patchSettingsPath: () => {} }),
 		...(options.lastRequest === false
 			? {}
 			: { lastRequest: () => ({ role: "strong", model: "compat-fake/fake-strong", thinkingLevel: "high" }) }),
-		// The save's two halves against a real file, so a test can read back what the global file holds after
-		// the command wrote it rather than trusting what the command said.
-		...(options.savePath
-			? {
-					readGlobalSettings: () => readSettingsFile(options.savePath!),
-					saveSettings: (decide: SettingsPatchDecider) =>
-						patchSettingsFileIfChanged({ settingsPath: options.savePath!, decide }),
-				}
-				: {}),
 	});
 	return { pi, phase };
 }
@@ -313,25 +314,17 @@ test("a pinned physical spirits/auto collision is unavailable across status and 
 	expect(report).not.toContain("to enable:");
 	expect(report).not.toContain("/model");
 
-	const savePi = new FakePi();
-	let saveCalls = 0;
+	// The same catalog in front of a write: the setting change still lands, and its warning names the reason
+	// there is no procedure to offer rather than naming one.
+	const writePi = new FakePi();
 	let settingWrites = 0;
-	registerManagedCommands(asExtensionApi(savePi), {
+	registerManagedCommands(asExtensionApi(writePi), {
 		phase: createRoutingPhase(),
 		patchSettings: () => {},
 		patchSettingsPath: () => { settingWrites++; },
-		saveSettings: () => { saveCalls++; return undefined; },
 	});
-	const saveContext = fakeCommandContext({ available: catalog, registered: models, model: collision, scopedModels: [{ model: collision }] });
-	await savePi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("save", saveContext.ctx);
-	expect(saveContext.notifications[0]?.type).toBe("warning");
-	expect(saveContext.notices[0]).toContain("spirits/auto is not in this session's model catalog");
-	expect(saveContext.notices[0]).not.toContain("/model");
-	expect(saveCalls).toBe(0);
-	expect(saveContext.reloads()).toBe(0);
-
 	const settingContext = fakeCommandContext({ available: catalog, registered: models, model: collision, scopedModels: [{ model: collision }] });
-	await savePi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("normal thinking high", settingContext.ctx);
+	await writePi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("normal thinking high", settingContext.ctx);
 	expect(settingWrites).toBe(1);
 	expect(settingContext.notifications.at(-1)?.type).toBe("warning");
 	expect(settingContext.notices.at(-1)).toContain("spirits/auto is not in this session's model catalog");
@@ -475,6 +468,33 @@ test("reports an unreadable models.strong apart from unset", async () => {
 	expect(report).not.toContain("models.strong is not set");
 });
 
+// The same requirement read with `dual-model-routing`'s fallback: an unreadable `models.strong` is still a
+// diagnosis, and the strong line has to name the model that answers a strong request. The spelling is the
+// one an unusable strong target already uses, `runs <model> (<where it came from>)` (spec
+// `managed-commands` / 一覧の説明は実際の解決結果を示す: 読めない設定値の診断).
+test("an unreadable models.strong still names the model that answers", async () => {
+	const deep: PiModel = fakeModel("deep-fake", "a", { api: "openai" });
+	const { pi } = wire({ models: { strong: 42, normal: "deep-fake/a" } });
+
+	const report = await status(pi, { available: [deep], authedProviders: ["deep-fake"] });
+
+	expect(report).toContain("strong: unreadable (models.strong not a provider/id or model id; runs deep-fake/a (models.normal))");
+	// The line still reports the ignored value as the reason, and normal answers from the setting it can read.
+	expect(report).toContain("ignored settings:");
+	expect(report).toContain("normal: deep-fake/a (models.normal)");
+});
+
+// Nothing to fall back on: the line says there is no answering model rather than hiding the fact behind
+// the diagnosis alone.
+test("an unreadable models.strong with no normal to fall back on says nothing runs", async () => {
+	const { pi } = wire({ models: { strong: 42, normal: 42 } });
+
+	const report = await status(pi, { authedProviders: [] });
+
+	expect(report).toContain("strong: unreadable (models.strong not a provider/id or model id; runs nothing)");
+	expect(report).toContain("normal: unresolved (models.normal not a provider/id or model id)");
+});
+
 // spec scenario "綴りの違うステップ名": the step reader keys on the exact spelling, so a key that only
 // differs by case is a step that is not on the list — it is not read, and the report has to say so.
 test("reports a mixed-case step key as ignored", async () => {
@@ -515,13 +535,13 @@ test("says no request has run since the last reload", async () => {
 	expect(report).toContain("last request: none since the last reload");
 });
 
-// spec "managed-commands / save はディスク上の結果と実効状態を区別する": the report is where that distinction
-// has to survive. A save rewrites the global file, the trusted project file keeps overwriting the keys it
-// names, and a reload hands the extension that merged answer back. The report therefore reports the merge,
-// and it says nothing about the save that produced the file — the file is the record, and a save history in
-// `status` would be a second, unreliably updated one.
-test("status reports effective settings after save and reload", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "spirits-status-save-"));
+// spec `managed-commands` / 一覧の行と status は実効状態を示し、保存履歴を持たない: the report is where that
+// distinction has to survive. An ordinary role edit rewrites the global file, the trusted project file keeps
+// overwriting the keys it names, and a reload hands the extension that merged answer back. The report
+// therefore reports the merge, and it says nothing about the write that produced the file — the file is the
+// record, and a write history in `status` would be a second, unreliably updated one.
+test("status reports effective settings after a role edit and a reload", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "spirits-status-edit-"));
 	const globalPath = join(dir, "settings.json");
 	writeFileSync(
 		globalPath,
@@ -531,23 +551,21 @@ test("status reports effective settings after save and reload", async () => {
 	// The project file pi merges over the global one. Its `models.normal` is what the session actually runs on.
 	const project = { models: { normal: "compat-fake/fake-model" } };
 
-	// The session as it stands before the save: the lock was moved to `normal`, and the routing model is selected.
-	const before = wire(effectiveSettings(readSettingsFile(globalPath), project), { lastRequest: false, savePath: globalPath });
-	before.phase.setRole("normal");
-	const saved = fakeCommandContext({ available: CATALOG, model: AUTO, authedProviders: ["compat-fake"] });
-	await before.pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("save", saved.ctx);
+	// The session as it stands before the edit: the lock is the file's `strong`, and the routing model is selected.
+	const before = wire(effectiveSettings(readSettingsFile(globalPath), project), { lastRequest: false, writePath: globalPath });
+	expect(before.phase.current()).toBe("strong");
+	const edited = fakeCommandContext({ available: CATALOG, model: AUTO, authedProviders: ["compat-fake"] });
+	await before.pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("normal thinking high", edited.ctx);
 
 	// The write went to the global file, and to no other file: the project's `models.normal` is untouched, and
 	// the global one still names the model the project overrides.
 	const onDisk = JSON.parse(readFileSync(globalPath, "utf-8")) as Record<string, unknown>;
 	expect(onDisk).toEqual({
-		models: { role: "normal", normal: "compat-fake/fake-strong", strong: "compat-fake/fake-strong" },
-		defaultProvider: "spirits",
-		defaultModel: "auto",
+		models: { role: "strong", normal: "compat-fake/fake-strong", strong: "compat-fake/fake-strong", thinking: { normal: "high" } },
 	});
-	expect(saved.notices.join("\n")).toContain("saved");
+	expect(edited.notices.join("\n")).toContain("set normal thinking high");
 
-	// The reload: a fresh extension reading the effective settings pi composes from the file the save just
+	// The reload: a fresh extension reading the effective settings pi composes from the file the edit just
 	// wrote and the project file it still trusts. The lock comes back from those settings, the way a start
 	// puts them on the phase.
 	const reloaded = wire(effectiveSettings(onDisk, project), { lastRequest: false });
@@ -555,11 +573,146 @@ test("status reports effective settings after save and reload", async () => {
 
 	// The report follows the effective settings, not the file: `normal` answers with the project's model, and
 	// the global file's `compat-fake/fake-strong` appears nowhere in the line for it.
-	expect(report).toContain("lock: normal");
-	expect(report).toContain("normal: compat-fake/fake-model (models.normal)");
+	expect(report).toContain("lock: strong");
+	// The level the edit wrote is on disk and in the report, because the project file says nothing about it,
+	// while the model behind `normal` stays the project's answer.
+	expect(report).toContain("normal: compat-fake/fake-model (models.normal, thinking high)");
 	expect(report).not.toContain("normal: compat-fake/fake-strong");
-	// `status` holds no record of the save that produced this file.
+	// `status` holds no record of the write that produced this file.
 	expect(report).not.toContain("sav");
+});
+
+// spec `managed-commands` / 一覧の行と status は実効状態を示し、保存履歴を持たない: the list is the surface that
+// read like a save, so the contract is read on it. An edit through the screen shows the value it wrote while
+// the list is open, the close-time reload is what makes it effective, and the report that follows still says
+// nothing about the write — in force and off alike, because the prohibition does not follow the mode.
+test("a closed list edit leaves its write in the settings and out of the report", async () => {
+	const settings = { defaultProvider: "compat-fake", defaultModel: "fake-model", models: { normal: "compat-fake/fake-model" } };
+	// The read after the reload: the global file the edit wrote, with nothing to merge over it.
+	const reloaded = { ...settings, models: { normal: "compat-fake/fake-model", thinking: { normal: "high" } } };
+
+	for (const model of [AUTO, FAKE_MODEL]) {
+		const run = await driveScreen(
+			(list) => {
+				list.selectItem("normal.thinking");
+				list.handleInput(ENTER);
+				// Three steps up the level list from `unset` is `high`.
+				list.handleInput(UP);
+				list.handleInput(UP);
+				list.handleInput(UP);
+				list.handleInput(ENTER);
+				expect(rowValueOn(screenText(list), "normal thinking")).toBe("high");
+			},
+			{ settings, file: { models: { normal: "compat-fake/fake-model" } }, model },
+		);
+
+		expect(run.written).toEqual([{ path: ["models", "thinking", "normal"], value: "high" }]);
+		// The write is what earns the one reload that makes it effective.
+		expect(run.reloads).toBe(1);
+
+		// The report on the reloaded host states the level as effective state and keeps the write to itself.
+		run.pi.getSettings = () => reloaded;
+		const report = await status(run.pi, { model, authedProviders: ["compat-fake"] });
+		expect(report).toContain("normal: compat-fake/fake-model (models.normal, thinking high)");
+		// No write result, no timestamp, no count, in either mode.
+		expect(report).not.toContain("sav");
+		expect(report).not.toContain("history");
+	}
+});
+
+// spec scenario "project が同じキーを設定している一覧で編集する": the row keeps what the list wrote until it
+// closes, and the reload hands the project's priority back on both surfaces. The pre-close row is the half
+// the panel builds itself (it overlays the writes on the host's settings), so it is read off the screen while
+// the keys are still being sent.
+test("a list edit over a key the project holds shows the write, then the project's answer", async () => {
+	const modelA = fakeModel("compat-fake", "fake-a", { api: "openai" });
+	const modelB = fakeModel("compat-fake", "fake-b", { api: "openai" });
+	const modelC = fakeModel("compat-fake", "fake-c", { api: "openai" });
+	const catalog = [AUTO, modelA, modelB, modelC];
+
+	const edit = await driveScreen(
+		(list) => {
+			// The session answers with the project's model, which is what the row shows before anything is edited.
+			expect(rowValueOn(screenText(list), "normal model")).toBe("compat-fake/fake-b");
+			list.selectItem("normal.model");
+			list.handleInput(ENTER);
+			// The candidate list preselects the value the row holds, and the model this edit picks sits one step
+			// below it.
+			list.handleInput(DOWN);
+			list.handleInput(ENTER);
+			// Before the list closes, the row is the global value the edit wrote — the project's priority is not
+			// reflected until the reload.
+			expect(rowValueOn(screenText(list), "normal model")).toBe("compat-fake/fake-c");
+		},
+		{
+			file: { models: { normal: "compat-fake/fake-a" } },
+			settings: { models: { normal: "compat-fake/fake-b" } },
+			available: catalog,
+			authed: ["compat-fake"],
+		},
+	);
+
+	expect(edit.written).toEqual([{ path: ["models", "normal"], value: "compat-fake/fake-c" }]);
+	expect(edit.reloads).toBe(1);
+
+	// The reload reads the merged answer again: the global file now holds `compat-fake/fake-c`, and the
+	// trusted project still answers for the key.
+	const reloaded = { models: { normal: "compat-fake/fake-b" } };
+	edit.pi.getSettings = () => reloaded;
+	const report = await status(edit.pi, { available: [modelA, modelB, modelC], authedProviders: ["compat-fake"] });
+	expect(report).toContain("normal: compat-fake/fake-b (models.normal)");
+	expect(report).not.toContain("compat-fake/fake-c");
+	expect(report).not.toContain("compat-fake/fake-a");
+
+	// The list reopened after that reload answers with the same value the report does.
+	const reopened = await driveScreen(() => {}, {
+		file: { models: { normal: "compat-fake/fake-c" } },
+		settings: reloaded,
+		available: catalog,
+		authed: ["compat-fake"],
+	});
+	expect(rowValueOn(reopened.text(), "normal model")).toBe("compat-fake/fake-b");
+});
+
+// spec scenario "一覧からロックしたロールは再読み込みのあとに残る": a lock is the session's own state, not a
+// settings value, so the project's priority that governs every setting row does not govern it. The reloaded
+// runtime starts on the settings — where a trusted project still answers `normal` — and the branch's own
+// record is what puts `strong` back on both surfaces.
+test("a lock taken from the list outlives the reload over a project's default role", async () => {
+	const project = { models: { role: MODEL_ROLE_NORMAL } };
+	const globalFile = { models: { role: MODEL_ROLE_NORMAL } };
+	const locked = await driveScreen(
+		(list) => {
+			list.selectItem("lock");
+			list.handleInput(ENTER);
+			// The candidate list preselects the lock the row holds, and `strong` is one step below it.
+			list.handleInput(DOWN);
+			list.handleInput(ENTER);
+			expect(rowValueOn(screenText(list), "role lock")).toBe("strong");
+		},
+		{ file: { ...globalFile }, settings: effectiveSettings(globalFile, project) },
+	);
+
+	// The lock earned the one close-time reload, and it is the session's record that carries it across.
+	expect(locked.reloads).toBe(1);
+	const records = locked.pi.entries.filter((entry) => entry.customType === ROLE_ENTRY_TYPE);
+	expect(records).toEqual([{ customType: ROLE_ENTRY_TYPE, data: { role: "strong" } }]);
+	const branch = records.map((entry) => makeCustomEntry(entry.customType, entry.data));
+
+	// The reload: the global file holds the lock the list wrote, and the project still holds `normal` over it.
+	// A runtime that read nothing but those settings would be locked to normal.
+	const reloaded = effectiveSettings({ models: { role: "strong" } }, project);
+	const fresh = wire(reloaded, { lastRequest: false });
+	expect(fresh.phase.current()).toBe(MODEL_ROLE_NORMAL);
+	const started = fakeCommandContext({ available: CATALOG, model: AUTO, branch, authedProviders: ["compat-fake"] });
+	await fresh.pi.fire("session_start", { type: "session_start", reason: "reload" }, started.ctx);
+
+	expect(fresh.phase.current()).toBe("strong");
+	expect(await status(fresh.pi, { authedProviders: ["compat-fake"] })).toContain("lock: strong");
+
+	// The list reopened on the same branch and the same settings answers with the same lock the report does.
+	const reopened = await driveScreen(() => {}, { settings: reloaded, branch });
+	expect(rowValueOn(reopened.text(), "role lock")).toBe("strong");
 });
 
 // The report is a pure function of its input, which is what lets the wording be checked without a host.

@@ -43,7 +43,6 @@ import {
 	SETTINGS_KEY_THINKING,
 	STEP_DEFINITIONS,
 	THINKING_LEVELS,
-	ROLE_SAVE_WORD,
 	isRoutingModel,
 } from "../constants.ts";
 import type { ThinkingLevelName } from "../constants.ts";
@@ -92,8 +91,6 @@ export type RoleCommand =
 	/** No arguments: the settings list on a terminal, the running report anywhere else. */
 	| { kind: "panel" }
 	| { kind: "status" }
-	/** Write the session's own selection into pi's global settings. It takes no item and no value. */
-	| { kind: "save" }
 	| { kind: "lock"; role: string }
 	/** Change one setting. `value` is `undefined` for `unset`, which deletes the key. */
 	| { kind: "set"; setting: SettingItem; value: string | undefined }
@@ -128,16 +125,6 @@ export function parseRoleCommand(args: string): RoleCommand {
 		if (tokens.length > 1) return { kind: "usage", reason: `status takes no arguments: ${tokens.slice(1).join(" ")}` };
 		return { kind: "status" };
 	}
-	// `save` is the one target that names an action rather than something to change, so it owns no item
-	// and no value — and a line that continues it names nothing (spec `managed-commands` /
-	// save に項目や値を続けない).
-	if (head === ROLE_SAVE_WORD) {
-		if (tokens.length > 1) {
-			return { kind: "usage", reason: `${ROLE_SAVE_WORD} takes no item or value: ${tokens.slice(1).join(" ")}` };
-		}
-		return { kind: "save" };
-	}
-
 	const role = asRoleName(head);
 	if (role) {
 		if (tokens.length === 1) return { kind: "lock", role };
@@ -190,7 +177,7 @@ export function parseRoleCommand(args: string): RoleCommand {
 		return { kind: "set", setting: { target: "step", name: step, item }, value: level };
 	}
 
-	return { kind: "usage", reason: `${tokens[0]} is not a role, a step, status, or ${ROLE_SAVE_WORD}` };
+	return { kind: "usage", reason: `${tokens[0]} is not a role, a step, or status` };
 }
 
 /** The settings path one setting occupies in pi's settings file, as a `models.…` key path. */
@@ -378,7 +365,7 @@ export function formatRoleStatus(report: RoleStatusReport): string {
 	// one surface long enough to hold the procedure, and the list sends the reader here (spec
 	// `managed-commands` / 振り分けを有効にする手順は対話端末で実行できるものを名指す: スコープが設定されていなくても手順が出る).
 	// The report's own job here is to say whether routing is on. What may be named alongside it is the shared
-	// decision of {@link routingEnablementLines}, the same one the `save` decline and the setting warning read.
+	// decision of {@link routingEnablementLines}, the same one the setting warning reads.
 	if (!report.routingEnabled) {
 		lines.push(...routingEnablementLines(enablementFacts(report)));
 	}
@@ -411,8 +398,8 @@ const MODEL_SCOPE_FACT = routingModelGuide({ scoped: true, interactive: false })
  * The way out of an off session, in the one sentence a notice has room for.
  *
  * Registration, scope, and mode are the only inputs, and every surface that offers a way out reads them
- * through here: the `save` decline, the setting-change warning, and `status`. Two of them have one line and
- * take this string; `status` has room for the facts apart and takes {@link routingEnablementLines}. The
+ * through here: the setting-change warning and `status`. One of them has a single line and takes this
+ * string; `status` has room for the facts apart and takes {@link routingEnablementLines}. The
  * point of one place is that a session cannot be told to run an operation another surface knows it cannot
  * run (spec `managed-commands` / 振り分けを有効にする手順は対話端末で実行できるものを名指す).
  */
@@ -471,8 +458,8 @@ export const ROUTING_MODEL_UNAVAILABLE = `${ROUTING_MODEL_REFERENCE} is not in t
 /**
  * Whether this session can be told to select the routing model at all.
  *
- * The check every notice that names a procedure runs first, so `status` and a `save` decline cannot name an
- * operation that reaches for a model the session does not have (spec `managed-commands` /
+ * The check every notice that names a procedure runs first, so `status` and the setting warning cannot name
+ * an operation that reaches for a model the session does not have (spec `managed-commands` /
  * 振り分け用モデルが未登録なら手順を名指さない). It reads the registry's whole list rather than the session's
  * available list on purpose: the question is whether anything registered `spirits/auto` at all, and a scope
  * that leaves it out is a different fact with its own procedure — the available list answers both questions
@@ -482,10 +469,27 @@ export function routingModelAvailable(models: readonly PiModel[]): boolean {
 	return models.some((model) => isRoutingModel(model));
 }
 
-/** The one thing worth saying about a strong that nothing resolves to, or undefined when strong is usable. */
-export function strongSettingWarning(setStrong: boolean, strongUnresolved: boolean): string | undefined {
+/**
+ * The one thing worth saying about a strong that nothing resolves to, or undefined when strong is usable.
+ *
+ * The notice a setting change sends names the role that answers and nothing more, which is all a one-line
+ * notice has room for. The list's `role lock` row has room for the model behind that role too, and takes it
+ * through `instead`; a row that describes a resolution the session is not running on takes the conditional
+ * verb through `run` (spec `managed-commands` / 一覧の説明は実際の解決結果を示す: 振り分けが無効なときは仮定法で述べる).
+ */
+export function strongSettingWarning(
+	setStrong: boolean,
+	strongUnresolved: boolean,
+	options: {
+		/** The model that answers in place of strong, in `provider/id` spelling, where the surface names it. */
+		instead?: string;
+		/** The verb those requests use, `run` while the routing is in force and `would run` while it is not. */
+		run?: string;
+	} = {},
+): string | undefined {
 	if (!setStrong || !strongUnresolved) return undefined;
-	return `strong has no usable model, so these requests run ${MODEL_ROLE_NORMAL}. set one with /spirits-role ${MODEL_ROLE_STRONG} model <provider/id>.`;
+	const on = options.instead ? ` on ${options.instead}` : "";
+	return `strong has no usable model, so these requests ${options.run ?? "run"} ${MODEL_ROLE_NORMAL}${on}. set one with /spirits-role ${MODEL_ROLE_STRONG} model <provider/id>.`;
 }
 
 /**
@@ -580,7 +584,20 @@ function normalLanding(source: "spec" | "default" | "previous"): string {
 export function roleResolutionLines(
 	settings: RoutingSettings,
 	lookup: ExtensionModelRegistry,
-	options: { previous?: PiModel; ignored?: readonly IgnoredSetting[] } = {},
+	options: {
+		previous?: PiModel;
+		ignored?: readonly IgnoredSetting[];
+		/**
+		 * The verb for the model that answers in place of a role with nothing to run on, `runs` unless the
+		 * reader says otherwise.
+		 *
+		 * `status` states the resolution as it stands and takes the default. The settings list of a session a
+		 * physical model holds describes a resolution the session is not running on, so it hands over the
+		 * conditional word instead — the row's own lead states the assumption it stands on (spec
+		 * `managed-commands` / 一覧の説明は実際の解決結果を示す: 振り分けが無効なときは仮定法で述べる).
+		 */
+		runWord?: string;
+	} = {},
 ): { normal: RoleResolutionLine; strong: RoleResolutionLine } {
 	const { previous } = options;
 	// A key the file holds but the readers drop is neither unset nor unusable-at-runtime: it is a value
@@ -607,6 +624,10 @@ export function roleResolutionLines(
 	// Where the model that answers instead came from, because "it runs X" without a source leaves the user
 	// looking for a setting that does not hold it.
 	const answersSource = normal ? ` (${normalLanding(normal.source)})` : "";
+	// What a strong request carries when strong has nothing to run on, spelled the same way whether strong is
+	// unusable or holds a value the readers dropped: a diagnosis never replaces the answer, because a request
+	// is on its way (spec `managed-commands` / 一覧の説明は実際の解決結果を示す: 読めない設定値の診断).
+	const runsInstead = `; ${options.runWord ?? "runs"} ${answers ?? "nothing"}${answers ? answersSource : ""}${carriedByFallback}`;
 
 	const normalUnreadable = !settings.normal ? unreadable(`${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL}`) : undefined;
 	// An unreadable `models.normal` is a diagnosis, not a replacement for the answer: the row still has
@@ -626,7 +647,7 @@ export function roleResolutionLines(
 		return {
 			normal: normalLine,
 			strong: strongUnreadable
-				? { role: MODEL_ROLE_STRONG, target: "unreadable", source: `${strongKey} ${strongUnreadable}` }
+				? { role: MODEL_ROLE_STRONG, target: "unreadable", source: `${strongKey} ${strongUnreadable}${runsInstead}` }
 				: { role: MODEL_ROLE_STRONG, target: "unset", source: `${strongKey} is not set${carriedByFallback}` },
 		};
 	}
@@ -642,9 +663,7 @@ export function roleResolutionLines(
 		strong: {
 			role: MODEL_ROLE_STRONG,
 			target: "unusable",
-			source:
-				`${strongKey} ${unusableTargetReason(lookup, settings.strong, settings.defaultProvider)}` +
-				`; runs ${answers ?? "nothing"}${answers ? answersSource : ""}${carriedByFallback}`,
+			source: `${strongKey} ${unusableTargetReason(lookup, settings.strong, settings.defaultProvider)}${runsInstead}`,
 		},
 	};
 }

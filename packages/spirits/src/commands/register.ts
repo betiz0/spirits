@@ -18,12 +18,7 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "../types/host.ts";
 import { readIgnoredSettings, readRoutingSettings } from "../config.ts";
-import {
-	deleteGlobalSettingsPathIfPresent,
-	globalSettingsPath,
-	globalSettingsPathExists,
-	readSettingsFile,
-} from "./settings-store.ts";
+import { deleteGlobalSettingsPathIfPresent, globalSettingsPathExists } from "./settings-store.ts";
 import type { RoutingSettings } from "../config.ts";
 import {
 	CLEAR_ENTRY_TYPE,
@@ -32,7 +27,6 @@ import {
 	MODEL_ROLES,
 	MODEL_ROLE_STRONG,
 	ROLE_ENTRY_TYPE,
-	ROLE_SAVE_WORD,
 	EXTENSION_MODE_PRINT,
 	EXTENSION_MODE_TUI,
 	INPUT_SOURCE_INTERACTIVE,
@@ -56,7 +50,6 @@ import {
 	formatModelKey,
 	formatRoleStatus,
 	type RoutingEnablementFacts,
-	routingEnablement,
 	routingModelAvailable,
 	routingModelGuide,
 	roleBadgeLines,
@@ -75,20 +68,13 @@ import {
 import { RolePanel, missingStartersFor, modelChoices, openRolePanel } from "./role-panel.ts";
 import {
 	applyRoleLock,
-	applyRoleSave,
 	applyRoleSetting,
 	strongIsUsable,
 	type RoleWriteDeps,
-	type SessionSelection,
 	type SettingChange,
 } from "./role-write.ts";
-import {
-	patchGlobalSettings,
-	patchGlobalSettingsIfChanged,
-	patchGlobalSettingsPath,
-	writePathValue,
-} from "./settings-store.ts";
-import type { SettingsPatch, SettingsPatchDecider, SettingsPath } from "./settings-store.ts";
+import { patchGlobalSettings, patchGlobalSettingsPath, writePathValue } from "./settings-store.ts";
+import type { SettingsPatch, SettingsPath } from "./settings-store.ts";
 
 /** What the command surface needs from the host. */
 export interface ManagedCommandsDeps {
@@ -124,12 +110,6 @@ export interface ManagedCommandsDeps {
 	patchSettings?: (patch: SettingsPatch) => void;
 	patchSettingsPath?: (path: SettingsPath, value: unknown) => void;
 	/**
-	 * The conditional write `save` performs: compare the global file against the session under the file's
-	 * own lock and write the difference once. A test replaces it to watch what the save decided without
-	 * touching a file.
-	 */
-	saveSettings?: (decide: SettingsPatchDecider) => Record<string, unknown> | undefined;
-	/**
 	 * Whether pi's global settings file holds one key, which is what an unset in the list asks before it deletes.
 	 *
 	 * A test seam beside the writers, for the same reason: the list's unset asks the file rather than the
@@ -146,15 +126,6 @@ export interface ManagedCommandsDeps {
 	 */
 	deleteSettingsPathIfPresent?: (path: SettingsPath) => boolean;
 	/**
-	 * The read of pi's global settings file behind the `save` row's preview.
-	 *
-	 * A test seam, not a production switch: the default is `globalSettingsPath()`'s real file, injected for
-	 * the same reason the two writers are — a test drives the preview without pointing the extension at a
-	 * real agent directory. Withdraw it once a test can isolate the agent dir for a whole file (design
-	 * Decision 5).
-	 */
-	readGlobalSettings?: () => Record<string, unknown>;
-	/**
 	 * The clocks of the step-start confirmation, in milliseconds.
 	 *
 	 * The defaults are the wait the product promises; a test hands a pair of its own so the boundary between
@@ -168,7 +139,7 @@ export interface ManagedCommandsDeps {
 // and its model after the run, so a user who wonders why the answers stayed strong has to be told the
 // way out at the moment the command refuses their line.
 const USAGE =
-	"use /spirits-role <normal|strong> to lock, /spirits-role <role> model <provider/id>, /spirits-role <role|step> thinking <level>, /spirits-role <step> role <role>, /spirits-role save (it takes no item or value), unset to clear, or status. a step ends on a role lock, on /spirits-clear, or when another step starts.";
+	"use /spirits-role <normal|strong> to lock, /spirits-role <role> model <provider/id>, /spirits-role <role|step> thinking <level>, /spirits-role <step> role <role>, unset to clear, or status. a step ends on a role lock, on /spirits-clear, or when another step starts.";
 
 /** Register the managed commands and the context handlers. */
 export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsDeps): void {
@@ -186,7 +157,6 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 		},
 		patchSettings: deps.patchSettings ?? patchGlobalSettings,
 		patchSettingsPath: deps.patchSettingsPath ?? patchGlobalSettingsPath,
-		saveSettings: deps.saveSettings ?? patchGlobalSettingsIfChanged,
 		settingsPathExists: deps.settingsPathExists ?? globalSettingsPathExists,
 		deleteSettingsPathIfPresent: deps.deleteSettingsPathIfPresent ?? deleteGlobalSettingsPathIfPresent,
 	};
@@ -206,29 +176,6 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			}
 			case "status": {
 				ctx.ui.notify(formatRoleStatus(statusReport(ctx)), "info");
-				return;
-			}
-			case "save": {
-				// A save writes a file and nothing else: no lock, no model change, no thinking change, no
-				// session record, and no reload. A reload would re-read the project defaults over the lock and
-				// the step this session holds, and the host refuses one while a response is running, so the
-				// command reports and stops (spec `managed-commands` / save はディスク上の結果と実効状態を区別する).
-				const write = applyRoleSave(writes, selectionOf(ctx), ctx.modelRegistry);
-				// A decline is its own outcome: the file was never asked, so it is neither the error a refusal
-				// earns nor the information a write and a no-op carry. It is told with the way out, and with no
-				// reload (spec `managed-commands` / `save` の見送りは一覧の行と通知に出す).
-				if (write.declined !== undefined) {
-					// The reason is the write's own; the way out is the shared decision about what this session can
-					// run, so a terminal is told the operation and an RPC session is not.
-					if (ctx.mode !== EXTENSION_MODE_PRINT) ctx.ui.notify(`${write.declined}; ${enablementFor(ctx)}`, "warning");
-					return;
-				}
-				// The notice's kind follows the outcome: a write that landed and a file that already agreed are
-				// both information, and only a refusal is an error. print keeps the command's output silent.
-				if (ctx.mode !== EXTENSION_MODE_PRINT) ctx.ui.notify(write.message, write.failure ? "error" : "info");
-				// A save is not one of the changes the routing-off warning speaks of: while a physical model is
-				// selected it writes nothing at all, and a save that landed was made on the routing model, so the
-				// warning has nothing left to say (spec `managed-commands` / 物理モデル選択中の save はこの警告ではない).
 				return;
 			}
 			case "panel": {
@@ -290,45 +237,12 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 	 * the values from before the write until the reload, so `/spirits-role strong model <ref>` would
 	 * otherwise be told that the target it just wrote does not exist (design Decision 4).
 	 */
-	/**
-	 * pi's global settings file for the `save` row's preview, or the reason it could not be read.
-	 *
-	 * Read on every draw, the same way the rest of the snapshot is: another process can save between two
-	 * redraws, and the preview has to be the one the file supports. A failure is carried as a reason rather
-	 * than raised, because the ordinary rows read through the host and must stay usable.
-	 */
-	function globalPreview(): { globalSettings: Record<string, unknown> } | { globalSettingsError: string } {
-		try {
-			return { globalSettings: (deps.readGlobalSettings ?? (() => readSettingsFile(globalSettingsPath())))() };
-		} catch (error) {
-			return { globalSettingsError: error instanceof Error ? error.message : String(error) };
-		}
-	}
-
-	/**
-	 * What this session selects, in the two facts `save` writes.
-	 *
-	 * The lock is the phase's, not the running step's role: a step's role is temporary and making it a
-	 * default would be making a side effect permanent (design Decision 4). The model is the host's
-	 * selection, which may be the routing model or nothing at all.
-	 */
-	function selectionOf(ctx: ExtensionCommandContext): SessionSelection {
-		const model = ctx.model;
-		return {
-			role: deps.phase.lock(),
-			...(model?.provider !== undefined && model.id !== undefined
-				? { model: { provider: model.provider, id: model.id, ...(model.api !== undefined ? { api: model.api } : {}) } }
-				: {}),
-		};
-	}
-
 	function warnAfterChange(
 		change: { askingForStrong: boolean; wrote: readonly SettingChange[] },
 		ctx: ExtensionCommandContext,
 	): void {
-		// A change now lands on more than one key — `save` writes the role and the model pair together — so
-		// the fold is over a list. An empty list is a write that changed nothing, which reads the settings as
-		// they stand.
+		// One change lands on one key today, and an unset that cleared nothing lands on none, so the fold is
+		// over a list. An empty list reads the settings as they stand.
 		const settings =
 			change.wrote.length > 0
 				? readRoutingSettings(
@@ -344,26 +258,12 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			setStrong: change.askingForStrong,
 			strongUnresolved: change.askingForStrong && !strongIsUsable(settings, ctx.modelRegistry),
 			physicalModelSelected,
-			// Scope matters only for the instruction attached to a physical selection. A save on the routing
-			// model must leave the host's scope entirely outside the operation (spec `managed-commands` /
-			// save はモデルスコープを変更しない).
+			// Scope matters only for the instruction attached to a physical selection.
 			scoped: physicalModelSelected && facts.scoped,
 			interactive: facts.interactive,
 			routingModelAvailable: facts.available,
 		});
 		if (warning) ctx.ui.notify(warning, "warning");
-	}
-
-	/**
-	 * The way out of a `save` decline, read from this session's facts by the shared decision.
-	 *
-	 * Registration, scope, and mode are gathered here because they are host reads; how they turn into an
-	 * operation, or into the reason there is none, is {@link routingEnablement}'s single answer, so the
-	 * decline, the setting warning, and `status` cannot name different procedures for one session (spec
-	 * `managed-commands` / 振り分け用モデルが未登録なら手順を名指さない).
-	 */
-	function enablementFor(ctx: ExtensionCommandContext): string {
-		return routingEnablement(routingFacts(ctx));
 	}
 
 	/** The three facts every notice that offers a way out reads off the host. */
@@ -490,11 +390,6 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 					// scope: the routing and the command line never limit a target by it.
 					modelChoices: modelChoices(ctx.modelRegistry.getAvailable(), modelScopeOf(ctx)),
 					missingStarters: missingStartersFor(pi.getCommands()),
-					// The `save` row previews the file, not the effective settings, and the host's read is the
-					// wrong one for it: `pi.getSettings()` merges the trusted project file the save never writes
-					// to. A file that will not read costs the preview and not the screen.
-					...globalPreview(),
-					saveSelection: selectionOf(ctx),
 				};
 			},
 			writes,
@@ -718,7 +613,7 @@ function stepConfirmWait(clock?: { timeoutMs: number; slackMs: number }): { time
 export function isPhysicalSelection(ctx: Pick<ExtensionContext, "model">): boolean {
 	// A session that selected nothing is not a physical selection: it is the absence of one, and the
 	// routing-off notice is about a model the user chose (spec `managed-commands` /
-	// save はディスク上の結果と実効状態を区別する: モデル未選択のセッションを物理モデルの選択として扱わない).
+	// 物理モデルを選択している間の設定変更は振り分けが働いていないことを伝える: モデル未選択では警告しない).
 	return ctx.model !== undefined && !isRoutingModel(ctx.model);
 }
 
@@ -775,8 +670,6 @@ export function roleCompletions(argumentPrefix: string): AutocompleteItem[] | nu
 	if (level === 0) {
 		return show([
 			item("status", "how the routing is running"),
-			// `save` is a word of the first level and has no second one, so it appears here and nowhere below.
-			item(ROLE_SAVE_WORD, "write this session's selection to pi's global settings"),
 			...MODEL_ROLES.map((role) => item(role, "lock the session role")),
 			...STEP_DEFINITIONS.map((step) => item(step.name, "step settings")),
 		]);

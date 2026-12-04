@@ -423,26 +423,6 @@ export const ROUTING_STATE_ENTRY_TYPE = "pi.virtual-model-state";
 export const COMMAND_SPIRITS_ROLE = "spirits-role";
 
 /**
- * Word the list's first row and the command's first argument share: write the session's own selection
- * (its lock and its model) into pi's global settings.
- *
- * One constant because the row, the grammar, the usage line, and the completion all name the same
- * operation, and a copy in each place is how the completion came to offer a word the grammar refused.
- * The blank row that separates `save` from the settings rows is a layout detail of the list alone and
- * stays there.
- */
-export const ROLE_SAVE_WORD = "save";
-
-/**
- * Row id of the `save` row, kept apart from the word so a step or a role named `save` could not be
- * mistaken for it. The id is what the list adapter matches to decide that a key press saves.
- */
-export const ROLE_SAVE_ROW = "save:selection";
-
-/** Model references the `save` row lists when it explains how to make a global `models.normal` resolvable. Unit: references. */
-export const ROLE_SAVE_SUGGESTION_MAX = 3;
-
-/**
  * spirits-owned session entry carrying the role the session is locked to on the managed route. The
  * fork route records the role in pi's routing-state entry instead; this entry exists so the managed
  * route never writes an entry the official core owns. Data: `{ role }`.

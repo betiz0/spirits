@@ -10,7 +10,6 @@ import {
 	ROLE_MODEL_DISPLAY_MAX_LENGTH,
 	ROLE_MODEL_ELLIPSIS_AFTER,
 	ROLE_MODEL_STATUS_KEY,
-	ROLE_SAVE_WORD,
 	ROLE_STATUS_KEY,
 	ROUTING_MODEL_ID,
 	ROUTING_MODEL_REFERENCE,
@@ -60,20 +59,6 @@ test("shares no name with the role vocabulary", () => {
 	for (const step of STEP_DEFINITIONS) {
 		expect(MODEL_ROLES.includes(step.name)).toBe(false);
 	}
-});
-
-// spec "managed-commands / `save` は振り分け用のモデルを選択しているセッションの選択状況を global 既定に保存する": `save` is a word of
-// the command's first position, the same position the role lock words and the step names occupy. A
-// collision would make `/spirits-role save` mean something else depending on which table the command
-// consults first, so the three vocabularies have to stay disjoint.
-test("save does not collide with role or step words", () => {
-	expect(MODEL_ROLES.includes(ROLE_SAVE_WORD)).toBe(false);
-	expect(STEP_DEFINITIONS.some((step) => step.name === ROLE_SAVE_WORD)).toBe(false);
-	// `status` is the other wordless first-position command, and the two are distinct.
-	expect(ROLE_SAVE_WORD).not.toBe("status");
-	// The word is what the command's own usage line and the list row both print, so one constant is the whole
-	// vocabulary entry.
-	expect(ROLE_SAVE_WORD).toBe("save");
 });
 
 test("names every step and starter once", () => {

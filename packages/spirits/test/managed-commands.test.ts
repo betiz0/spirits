@@ -11,8 +11,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { asExtensionApi, customEntry, entryWithoutId, fakeModel, messageEntry, systemMessage, userMessage } from "./host/fake-pi.ts";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { lockSync } from "proper-lockfile";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
@@ -21,9 +20,8 @@ import { CLEAR_ENTRY_TYPE, COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, PI_VIRTU
 import { alreadyCleared, boundaryCompactionResult, clearBoundaryIndex, clearedMessageCount } from "../src/commands/clear.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import { inheritedRole, roleBadgeLines, roleModelDisplay } from "../src/commands/role.ts";
-import { patchSettingsFile, patchSettingsFileIfChanged, patchSettingsPath } from "../src/commands/settings-store.ts";
+import { patchSettingsFile, patchSettingsPath } from "../src/commands/settings-store.ts";
 import type { SettingsPatch } from "../src/commands/settings-store.ts";
-import { decideSave } from "../src/commands/role-write.ts";
 import { readRoutingSettings } from "../src/config.ts";
 import spiritsExtension from "../src/index.ts";
 import { createRoutingPhase } from "../src/routing/phase.ts";
@@ -73,6 +71,39 @@ function wire(branch: readonly SessionEntry[] = [], settings: Record<string, unk
 /** A context on the routing model, with the catalog that resolves both roles. */
 function routed(options: Parameters<typeof fakeCommandContext>[0] = {}) {
 	return fakeCommandContext({ available: CATALOG, authedProviders: ["compat-fake"], model: AUTO, ...options });
+}
+
+/**
+ * Wait for a spawned process to reach a state.
+ *
+ * A child that takes a lock does not take it at a predictable moment, and a test that slept for a guessed
+ * duration would measure the guess. The states themselves — the lock directory present, the child gone —
+ * are what the test waits on.
+ */
+async function waitFor(check: () => boolean, what: string, limitMs = 5_000): Promise<void> {
+	const start = Date.now();
+	while (!check()) {
+		if (Date.now() - start > limitMs) throw new Error(`timed out waiting for ${what}`);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+}
+
+/**
+ * The command surface writing pi's settings file at `path` with the production writer.
+ *
+ * Both halves of the writer go to the same file: the item writes take the path form, and the lock write takes
+ * the field form, so a case that locks a role lands `models.role` in this file rather than in the real agent
+ * directory.
+ */
+function writesTo(path: string): { pi: FakePi; phase: ReturnType<typeof createRoutingPhase> } {
+	const pi = new FakePi();
+	const phase = createRoutingPhase();
+	registerManagedCommands(asExtensionApi(pi), {
+		phase,
+		patchSettings: (fields) => patchSettingsFile({ settingsPath: path, fields }),
+		patchSettingsPath: (settingsPath, value) => patchSettingsPath({ settingsPath: path, path: settingsPath, value }),
+	});
+	return { pi, phase };
 }
 
 // --------------------------------------------------------------- role record and badge
@@ -317,173 +348,64 @@ test("a settings write keeps the keys it was not told about, including pi's own"
 });
 
 /**
- * The conditional write `save` goes through, against a real file.
+ * The settings writes a role edit performs, against a real file and real processes.
  *
- * The row and the command decide together (`decideSave`), and what this file owns is the other half: that
- * the decision is taken on the bytes under the lock, that a decision of "nothing to write" is free, and
- * that a patch merges instead of replacing. The row's own cases are in `managed-role-panel.test.ts`.
+ * The command and the list share the writer (`role-write.ts`), and what this file owns is the other half:
+ * that the lock is taken before the file is read, that a write which cannot get it leaves no file behind,
+ * and that a merge keeps what it was not told about. The list's own cases are in
+ * `managed-role-panel.test.ts`. One coexistence case drives Pi's own writer in a second process, so the
+ * other side of that merge is the host's code rather than a copy of what it would do.
  */
 
-// spec "managed-commands / `save` は振り分け用のモデルを選択しているセッションの選択状況を global 既定に保存する": scenario "保存する乖離が無い".
-// "Nothing changed" has to be observable as a file nobody touched, not as a file rewritten to its own
-// content — a reader that watches the modification time should not see a save that wrote nothing.
-test("a conditional save leaves an unchanged file untouched", () => {
-	const path = join(tempDir("save-unchanged"), "settings.json");
-	const before = JSON.stringify({ models: { role: "normal" }, defaultProvider: "compat-fake", defaultModel: "fake-model" }, null, 2);
-	writeFileSync(path, before, "utf-8");
-	const stat = statSync(path);
+// spec "managed-commands / 設定ファイルの作成はロック下で行う" の scenario 「ロックがない状態から初回保存する」,
+// driven as an ordinary role edit: `/spirits-role normal thinking high` into a settings file that does not
+// exist yet, while another process holds its lock.
+test("a first edit that loses the lock creates no file, and the same command again keeps the other key", async () => {
+	const dir = tempDir("settings-first-write-contended");
+	const path = join(dir, "settings.json");
+	const proceed = join(dir, "failure-observed");
+	const child = join(import.meta.dir, "fixtures", "settings-writer-child.ts");
 
-	const written = patchSettingsFileIfChanged({
-		settingsPath: path,
-		decide: (current) => (current.models as Record<string, unknown>).role === "normal" ? undefined : { models: { role: "normal" } },
-	});
+	// (1) Another process takes the lock and keeps it until this test says it saw the failed write. Nothing
+	// here guesses how long the retry budget takes: the budget is spent because the lock was held.
+	const holder = Bun.spawn([process.execPath, child, path, "other", "hold", proceed], { stdout: "ignore", stderr: "pipe" });
+	await waitFor(() => existsSync(`${path}.lock`), "the other process to hold the settings lock");
 
-	// The decider declined, so there is no resulting settings object to report.
-	expect(written).toBeUndefined();
-	expect(readFileSync(path, "utf-8")).toBe(before);
-	// Same bytes, same modification time: the file was opened for reading and nothing else.
-	expect(statSync(path).mtimeMs).toBe(stat.mtimeMs);
-});
+	const { pi } = writesTo(path);
+	const command = pi.commands.get(COMMAND_SPIRITS_ROLE)!;
 
-// spec scenario "一覧を開いた後に global が変わる": the preview a user read is advisory. What the write
-// compares against is the content the lock let it open with, which is the other process's version here.
-test("a conditional save uses the latest global settings", () => {
-	const path = join(tempDir("save-latest"), "settings.json");
-	const previewed = { theme: "dark", models: { role: "normal" } };
-	writeFileSync(path, JSON.stringify(previewed, null, 2), "utf-8");
+	// (2) The edit is told as a failure, no reload follows, and the file the writer could not lock is not
+	// created — not even an empty one a later first write could mistake for the settings.
+	const failed = fakeCommandContext({ available: CATALOG, authedProviders: ["compat-fake"], model: AUTO });
+	await command.handler("normal thinking high", failed.ctx);
+	expect(failed.notices.at(-1)).toContain("the setting was not saved");
+	expect(failed.notifications.at(-1)?.type).toBe("error");
+	expect(failed.reloads()).toBe(0);
+	expect(existsSync(path)).toBe(false);
 
-	// What the preview answered from that content: the file says `normal`, the session locked `strong`.
-	const promise = patchSettingsFileIfChanged({ settingsPath: path, decide: () => ({ models: { role: "strong" } }) });
-	expect(promise).toBeDefined();
+	// (3) The holder lands its own key under the lock it still holds, and only then releases it.
+	writeFileSync(proceed, "seen", "utf8");
+	expect(await holder.exited).toBe(0);
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ other: "done" });
 
-	// Between that preview and the write that follows it, another writer moved an unrelated key and landed
-	// the same role. The save's decider now reads a file with nothing left to write.
-	writeFileSync(path, JSON.stringify({ theme: "light", models: { role: "strong" } }, null, 2), "utf-8");
-	const stat = statSync(path);
-	const seen: Record<string, unknown>[] = [];
-	const written = patchSettingsFileIfChanged({
-		settingsPath: path,
-		decide: (current) => {
-			seen.push(current);
-			return current.models && (current.models as Record<string, unknown>).role === "strong" ? undefined : { models: { role: "strong" } };
-		},
-	});
+	// (4) The same command, run again, writes its own key and leaves that one alone.
+	const again = fakeCommandContext({ available: CATALOG, authedProviders: ["compat-fake"], model: AUTO });
+	await command.handler("normal thinking high", again.ctx);
+	expect(again.notices.at(-1)).toContain("set normal thinking high");
+	expect(again.reloads()).toBe(1);
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ other: "done", models: { thinking: { normal: "high" } } });
+}, 30_000);
 
-	// The decision saw the file as the other writer left it, not the content the preview read.
-	expect(seen).toHaveLength(1);
-	expect(seen[0]).toEqual({ theme: "light", models: { role: "strong" } });
-	expect(written).toBeUndefined();
-	// The other writer's key stands untouched, and the file was not rewritten to agree with itself.
-	expect(readFileSync(path, "utf-8")).toBe(JSON.stringify({ theme: "light", models: { role: "strong" } }, null, 2));
-	expect(statSync(path).mtimeMs).toBe(stat.mtimeMs);
-});
-
-// spec scenario "振り分け用モデルへ替えた後に保存する" and the declination the same requirement lets stand:
-// the pair is one write, and a patch that names two of the three `models` keys replaces none of the others.
-test("a save patch lands the role and model pair together", () => {
-	const path = join(tempDir("save-pair"), "settings.json");
-	writeFileSync(
-		path,
-		JSON.stringify(
-			{
-				lastChangelogVersion: "1.4.0",
-				enabledModels: ["compat-fake/fake-model", "spirits/auto"],
-				defaultProvider: "compat-fake",
-				defaultModel: "fake-model",
-				models: { role: "strong", normal: "compat-fake/fake-model", strong: "compat-fake/fake-strong", steps: { "opsx-apply": { role: "strong" } } },
-			},
-			null,
-			2,
-		),
-	);
-
-	patchSettingsFileIfChanged({
-		settingsPath: path,
-		decide: () => ({ defaultProvider: "spirits", defaultModel: "auto", models: { role: "normal" } }),
-	});
-
-	// One file, one rewrite: pi's own version key, the scope, and every `models` sibling the patch did not
-	// name are still there, and the role and model pair landed together.
-	expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
-		lastChangelogVersion: "1.4.0",
-		enabledModels: ["compat-fake/fake-model", "spirits/auto"],
-		defaultProvider: "spirits",
-		defaultModel: "auto",
-		models: { role: "normal", normal: "compat-fake/fake-model", strong: "compat-fake/fake-strong", steps: { "opsx-apply": { role: "strong" } } },
-	});
-
-	// The skipped-model case: the role key goes in and the two default keys are left exactly as they were,
-	// because a patch that does not name them cannot change them.
-	writeFileSync(path, JSON.stringify({ defaultProvider: "compat-fake", defaultModel: "fake-model", models: { role: "strong" } }, null, 2), "utf-8");
-	patchSettingsFileIfChanged({ settingsPath: path, decide: () => ({ models: { role: "normal" } }) });
-	expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
-		defaultProvider: "compat-fake",
-		defaultModel: "fake-model",
-		models: { role: "normal" },
-	});
-});
-
-// spec scenario "ディスクの既定値に前後の空白がある": the file's padded `defaultProvider` is not the
-// value the session selected, so the conditional write rewrites it — against a real file, where the
-// comparison is the one the row's preview and the command share.
-test("a padded default provider is rewritten to the selected value", () => {
-	const path = join(tempDir("save-padded"), "settings.json");
-	// The routing model is selected, because a physical one declines before the comparison is reached (spec
-	// `managed-commands` / 物理モデルを選択中は `save` が global 設定を見送る).
-	// The file carries a `models.normal` a new session can resolve on its own, which is what lets a routing
-	// default be written at all; the padding is the difference under test.
-	writeFileSync(
-		path,
-		JSON.stringify({ defaultProvider: " spirits ", defaultModel: "auto", models: { role: "normal", normal: "compat-fake/fake-strong" } }, null, 2),
-		"utf-8",
-	);
-	// A provider the host does not list as extension-registered is one the global file can vouch for, which is
-	// what lets the routing default be rewritten at all.
-	const lookup = {
-		getAvailable: () => [COMPAT_STRONG],
-		hasConfiguredAuth: () => true,
-		getRegisteredProviderIds: () => [],
-	};
-
-	patchSettingsFileIfChanged({
-		settingsPath: path,
-		decide: (current) => decideSave({ role: "normal", model: { provider: "spirits", id: "auto", api: PI_VIRTUAL_MODEL_API } }, current, lookup).patch,
-	});
-
-	expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
-		defaultProvider: "spirits",
-		defaultModel: "auto",
-		models: { role: "normal", normal: "compat-fake/fake-strong" },
-	});
-});
-
-// spec "managed-commands / 設定ファイルの作成はロック下で行う": the lock is taken before the file is read,
-// so a writer that cannot get it leaves no file behind — not even an empty one that a later first save
-// could mistake for the settings.
-test("a save with no settings file does not create one when the lock is held", () => {
-	const path = join(tempDir("save-locked"), "settings.json");
-	const release = lockSync(path, { realpath: false });
-	try {
-		expect(() => patchSettingsFileIfChanged({ settingsPath: path, decide: () => ({ models: { role: "strong" } }) })).toThrow();
-		expect(existsSync(path)).toBe(false);
-	} finally {
-		release();
-	}
-
-	// The lock free, the same write creates the file and nothing else.
-	patchSettingsFileIfChanged({ settingsPath: path, decide: () => ({ models: { role: "strong" } }) });
-	expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({ models: { role: "strong" } });
-});
-
-// spec scenario "同時の初回保存で両方のキーが残る": two processes saving into a missing file both land,
-// because neither creates an empty file on its way to the lock.
-test("two concurrent first saves keep both keys", async () => {
-	const dir = tempDir("save-first-concurrent");
+// spec "managed-commands / 設定ファイルの作成はロック下で行う" の scenario 「同時の初回保存で両方のキーが残る」:
+// two spirits writers into a missing file both land, because neither creates an empty file on its way to the
+// lock. Pi as the other first writer is a known limitation, not a guarantee (design Decision 6).
+test("two concurrent first writes keep both keys", async () => {
+	const dir = tempDir("settings-first-concurrent");
 	const path = join(dir, "settings.json");
 	const child = join(import.meta.dir, "fixtures", "settings-writer-child.ts");
 
 	const writers = ["first", "second"].map((key) =>
-		Bun.spawn([process.execPath, child, path, key, "1"], { stdout: "pipe", stderr: "pipe" }),
+		Bun.spawn([process.execPath, child, path, key, "write", "1"], { stdout: "pipe", stderr: "pipe" }),
 	);
 	const results = await Promise.all(writers.map((writer) => writer.exited));
 	expect(results).toEqual([0, 0]);
@@ -492,7 +414,7 @@ test("two concurrent first saves keep both keys", async () => {
 	expect(existsSync(`${path}.lock`)).toBe(false);
 }, 30_000);
 
-// spec "managed-commands / 設定の書き込みは Pi と同じロック手順で行う": 「ステップ 1 件の変更でほかのステップが残る」
+// spec "managed-commands / 設定の書き込みは Pi と同じロック手順で行う" の scenario 「ステップ 1 件の変更でほかのステップが残る」
 test("a step write keeps the sibling steps", () => {
 	const path = join(tempDir("settings-step-path"), "settings.json");
 	writeFileSync(
@@ -527,12 +449,7 @@ test("a step write keeps the sibling steps", () => {
 // under `models.normal`, and the settings read a reload performs returns that value.
 test("a saved role target is one string a reloaded read returns", async () => {
 	const path = join(tempDir("settings-normal-round-trip"), "settings.json");
-	const pi = new FakePi();
-	const phase = createRoutingPhase();
-	registerManagedCommands(asExtensionApi(pi), {
-		phase,
-		patchSettingsPath: (settingsPath, value) => patchSettingsPath({ settingsPath: path, path: settingsPath, value }),
-	});
+	const { pi } = writesTo(path);
 
 	const context = fakeCommandContext({ available: [MODEL_A] });
 	await pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("normal model anthropic/claude-sonnet-4-5", context.ctx);
@@ -615,7 +532,7 @@ test("two processes that write different fields both land, and the file stays re
 	const child = join(import.meta.dir, "fixtures", "settings-writer-child.ts");
 
 	const writers = ["first", "second"].map((key) =>
-		Bun.spawn([process.execPath, child, path, key, "25"], { stdout: "pipe", stderr: "pipe" }),
+		Bun.spawn([process.execPath, child, path, key, "write", "25"], { stdout: "pipe", stderr: "pipe" }),
 	);
 	const results = await Promise.all(writers.map((child) => child.exited));
 	expect(results).toEqual([0, 0]);
@@ -623,6 +540,127 @@ test("two processes that write different fields both land, and the file stays re
 	const written = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 	expect(written).toEqual({ base: true, first: "done", second: "done" });
 }, 30_000);
+
+/**
+ * Pi's own writer in a process of its own, through the published API (`SettingsManager.create`, a Pi setter,
+ * `flush`) rather than a stand-in for it.
+ *
+ * The child drains `SettingsManager.drainErrors()` after `flush()` and exits 1 with the drained messages when
+ * Pi itself reported a problem, so the parent reads that exit as Pi's own verdict. `wait` makes the child park
+ * on a flag before it writes, which is how the coexistence race is started without a duration.
+ */
+function spawnPiWriter(dir: string, key: string, wait?: { ready: string; go: string }) {
+	return Bun.spawn(
+		[
+			process.execPath,
+			join(import.meta.dir, "fixtures", "pi-settings-writer-child.ts"),
+			dir,
+			dir,
+			key,
+			...(wait ? ["--wait", wait.ready, wait.go] : []),
+		],
+		{ stdout: "ignore", stderr: "pipe" },
+	);
+}
+
+/** A Pi writer's exit, with Pi's own words carried into the failure when it reports anything. */
+async function cleanPiWrite(child: ReturnType<typeof spawnPiWriter>, what: string): Promise<void> {
+	const code = await child.exited;
+	if (code === 0) return;
+	throw new Error(`${what} exited ${code}: ${await new Response(child.stderr).text()}`);
+}
+
+// spec "managed-commands / 設定の書き込みは Pi と同じロック手順で行う" の scenario 「Pi の書き込みと交互に書く」,
+// driven in the order the scenario states rather than as a race, so the result is the same every run: Pi saves
+// its default thinking level and flushes, spirits writes the default role between that and a second Pi save of
+// another key, and every key stands at the end. The file already exists, because Pi 1.6.0 builds its write out
+// of an empty content before it takes the lock when the file is missing — the first-creation race with Pi is a
+// known limitation (design Decision 6), not this guarantee.
+test("Pi's writer and an ordinary edit alternate and keep every key", async () => {
+	const dir = tempDir("settings-pi-alternating");
+	const path = join(dir, "settings.json");
+	writeFileSync(path, JSON.stringify({ base: true, enabledModels: ["fake/model-a"], models: { role: "normal" } }, null, 2));
+
+	// (1) Pi saves the default thinking level and flushes, and (2) its own error list stands empty.
+	await cleanPiWrite(spawnPiWriter(dir, "thinking"), "Pi's first write");
+
+	// (3) spirits writes the default role — a key Pi never touches — into the file Pi just rewrote.
+	const { pi } = writesTo(path);
+	const locked = fakeCommandContext({ available: CATALOG, authedProviders: ["compat-fake"], model: AUTO });
+	await pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("strong", locked.ctx);
+	// The write notice, and the separate warning that strong has nothing to run on in this catalog.
+	expect(locked.notices.join("\n")).toContain("role locked to strong");
+
+	// (4) Pi saves another key, again with nothing of its own to report.
+	await cleanPiWrite(spawnPiWriter(dir, "theme"), "Pi's second write");
+
+	// (5) Both Pi keys, the role spirits wrote, and the keys neither writer owns.
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+		base: true,
+		enabledModels: ["fake/model-a"],
+		defaultThinkingLevel: "high",
+		theme: "pi-coexistence",
+		models: { role: "strong" },
+	});
+	expect(existsSync(`${path}.lock`)).toBe(false);
+}, 60_000);
+
+// spec "managed-commands / 設定の書き込みは Pi と同じロック手順で行う" の scenario 「別プロセスとの同時書き込み」:
+// the two writers are started by one shared signal, never by a duration. Each round the Pi child loads the
+// settings, raises a ready flag and parks on a go flag; the parent waits for that ready flag, raises the go
+// flag and writes its own key immediately, so both reach the lock from the same moment. The rounds each give
+// both sides a key of their own, so a write the lock lost cannot hide behind a key the other side holds.
+test("Pi's writer and spirits write at the same moment and keep every key", async () => {
+	const dir = tempDir("settings-pi-simultaneous");
+	const path = join(dir, "settings.json");
+	writeFileSync(path, JSON.stringify({ base: true, enabledModels: ["fake/model-a"] }, null, 2));
+
+	const { pi } = writesTo(path);
+	const command = pi.commands.get(COMMAND_SPIRITS_ROLE)!;
+	// One Pi key and one spirits setting per round, twelve keys in all.
+	const rounds: Array<{ piKey: string; line: string }> = [
+		{ piKey: "thinking", line: "strong" },
+		{ piKey: "theme", line: "normal thinking high" },
+		{ piKey: "steering", line: "strong thinking max" },
+		{ piKey: "followUp", line: "normal model compat-fake/fake-model" },
+		{ piKey: "shellPath", line: "strong model compat-fake/fake-strong" },
+		{ piKey: "hideThinking", line: "opsx-propose role strong" },
+	];
+
+	for (const [round, step] of rounds.entries()) {
+		const ready = join(dir, `pi-ready-${round}`);
+		const go = join(dir, `go-${round}`);
+		const child = spawnPiWriter(dir, step.piKey, { ready, go });
+		await waitFor(() => existsSync(ready), `the Pi writer to park for round ${round}`, 20_000);
+		// Raising the flag and writing on the next statement is the whole ordering this case states.
+		writeFileSync(go, "go", "utf8");
+		const context = fakeCommandContext({ available: CATALOG, authedProviders: ["compat-fake"], model: AUTO });
+		const raced = command.handler(step.line, context.ctx);
+		await cleanPiWrite(child, `the Pi write of round ${round}`);
+		await raced;
+		expect(context.notices.at(-1)).not.toContain("not saved");
+	}
+
+	// Every key of both writers, and the keys neither of them owns, in a file that still parses.
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+		base: true,
+		enabledModels: ["fake/model-a"],
+		defaultThinkingLevel: "high",
+		theme: "pi-coexistence",
+		steeringMode: "one-at-a-time",
+		followUpMode: "one-at-a-time",
+		shellPath: "/bin/sh",
+		hideThinkingBlock: true,
+		models: {
+			role: "strong",
+			normal: "compat-fake/fake-model",
+			strong: "compat-fake/fake-strong",
+			thinking: { normal: "high", strong: "max" },
+			steps: { "opsx-propose": { role: "strong" } },
+		},
+	});
+	expect(existsSync(`${path}.lock`)).toBe(false);
+}, 120_000);
 
 // --------------------------------------------------------------- conversation boundary
 

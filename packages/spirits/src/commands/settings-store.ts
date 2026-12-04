@@ -58,15 +58,6 @@ export interface SettingsPathReadOptions {
 	path: SettingsPath;
 }
 
-/**
- * Decide a patch from the settings object currently on disk.
- *
- * The decision is handed the file's own content rather than the host's effective settings, because the
- * question it answers — "is there anything left to write?" — is about that file. Returning `undefined`
- * leaves the file untouched.
- */
-export type SettingsPatchDecider = (current: Record<string, unknown>) => SettingsPatch | undefined;
-
 /** Remove the byte-order mark the way pi does before parsing the settings file. */
 function stripBom(text: string): string {
 	return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -147,7 +138,7 @@ export function readSettingsFile(settingsPath: string): Record<string, unknown> 
  * The lock is taken *before* the file is read, and a file that does not exist is not created until
  * there is something to write into it. Both halves matter for the same reason: proper-lockfile locks
  * `${path}.lock`, which it makes itself, so the settings file need not exist to be locked — and a
- * writer that created `{}` on its way to the lock could land an empty settings file over a first save
+ * writer that created `{}` on its way to the lock could land an empty settings file over a first write
  * another process had just finished, or leave a file behind when it won the lock and found nothing to
  * write. Reading under the lock is what makes the existence check and the read one atomic fact.
  *
@@ -178,8 +169,8 @@ function mutateUnderLock(
 
 /** Read the settings file, transform it under the lock, and write the result back. */
 function writeUnderLock(settingsPath: string, transform: (current: Record<string, unknown>) => Record<string, unknown>): Record<string, unknown> {
-	// The transforms behind this call always answer with an object; the `undefined` case belongs to
-	// `patchSettingsFileIfChanged`, which is the only writer allowed to leave the file alone.
+	// The transforms behind this call always answer with an object; the `undefined` case belongs to the
+	// conditional `unset` below, which is the only writer allowed to leave the file alone.
 	return mutateUnderLock(settingsPath, transform) as Record<string, unknown>;
 }
 
@@ -267,26 +258,6 @@ export function settingsPathExists(options: SettingsPathReadOptions): boolean {
 	}
 }
 
-/**
- * Merge a patch decided from the file's own content, once, and leave the file alone when nothing changed.
- *
- * This is the entry a write that must not repeat what is already there goes through: comparing against
- * the host's effective settings would be comparing against a merge with the project file the writer does
- * not own, and comparing before taking the lock would let another process land the same change in
- * between and get overwritten. `decide` therefore runs inside the lock, and the single write it may ask
- * for is the only write this function performs.
- *
- * Returns the settings object the file holds afterwards, or `undefined` when `decide` declined to write.
- */
-export function patchSettingsFileIfChanged(
-	options: { settingsPath: string; decide: SettingsPatchDecider },
-): Record<string, unknown> | undefined {
-	return mutateUnderLock(options.settingsPath, (current) => {
-		const patch = options.decide(current);
-		return patch === undefined ? undefined : mergeFields(current, patch);
-	});
-}
-
 /** pi's global settings path, resolved through pi's own agent-dir lookup. */
 export function globalSettingsPath(): string {
 	return join(getAgentDir(), SETTINGS_FILE_NAME);
@@ -327,14 +298,4 @@ export function deleteGlobalSettingsPathIfPresent(path: SettingsPath): boolean {
 	return mutateUnderLock(globalSettingsPath(), (current) =>
 		holdsSettingsPath(current, path) ? writePathValue(current, path, undefined) : undefined,
 	) !== undefined;
-}
-
-/**
- * Merge a patch into pi's global settings file only if the file's own content still differs from it.
- *
- * See {@link patchSettingsFileIfChanged}: the decider sees the file as it is under the lock, and a
- * decision of "nothing to write" costs the file neither a rewrite nor a modification time.
- */
-export function patchGlobalSettingsIfChanged(decide: SettingsPatchDecider): Record<string, unknown> | undefined {
-	return patchSettingsFileIfChanged({ settingsPath: globalSettingsPath(), decide });
 }

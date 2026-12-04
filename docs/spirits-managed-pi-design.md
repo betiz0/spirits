@@ -12,6 +12,7 @@
 | `fix-managed-rlm-child-model` | archive 済み (`35595d326`) | §4 の方式どおり。子のモデルは親側で決め、`rlm_usage` に実際に渡したモデルを記録した |
 | `add-managed-spirits-commands` | archive 済み (`2b307337e`) | §2 の目的（開始時は 9、現 13）を拡張側で実装 (`5d1b0a09d`)。設定は Pi の `settings.json` へ key lock で書く (§3 案 A 相当)。`/spirits-clear` は compaction 乗っ取り単独では成立しない (Nothing to compact / Already compacted で hook が発火しない) ため、`spirits_clear` 境界 entry + `context` handler + `session_before_compact` の併用にした。代替扱いの目的は `unavailable` ではなく `alternative` / `difference` を持つ行として残した |
 | `harden-managed-commands` | archive 済み (`openspec/changes/archive/2026-11-10-harden-managed-commands`) | 代替手段で満たした行の記載、`limited` の意味、`/spirits-clear` の境界の後を追う観測項目を締めた |
+| `remove-spirits-role-save` | 実装 (`/spirits-role save` を削除) | §3 の `default-save` の spirits 側を廃止した。既定のモデルと既定の thinking レベルの保存は Pi 1.6.0 の `/model` / `/thinking` の Ctrl+S (`app.models.save` / `app.thinking.save`) が担う。`models.role` を設定する手段は残るが、現在のロックを操作し直さずに global へ写す旧経路はなくなった。一覧は `save` 行とその直後の区行を失って `role lock` が先頭になった。本文の §3 と `default-save` の説明は書き換え禁止のまま、この行だけが現状を示す |
 
 ---
 
