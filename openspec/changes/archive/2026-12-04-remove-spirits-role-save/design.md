@@ -1,0 +1,61 @@
+# Design
+
+## Context
+
+基点は `ccfad58`。`commands/register.ts` と `commands/role-panel.ts` は既存の `applyRoleLock` を共有する。ロックの変更はセッションへ適用・記録し、グローバルの `models.role` を書く。通常、その直後に同じロールを保存しても差分はない。差分が出るのは、信頼済みプロジェクト設定、再開した枝のロック記録、別プロセスの設定書き換えなどで、セッションのロックとグローバル値がずれている場合。特にプロジェクト既定から取ったロックは、従来の操作でグローバルへ転記され得る。
+
+固定ホスト `@earendil-works/pi-coding-agent@1.6.0` の配布コードを確認した。既定キーは `app.models.save` と `app.thinking.save` の両方 Ctrl+S で、thinking の既定はモデルの保存とは別のキーに書かれ、モデルを保存しても thinking の既定は変わらない（`~/.spirits/managed-pi/current/pi/docs/keybindings.md:155,157`）。`app.models.save` はこの model 保存の操作名。保存された既定を新規セッションがどう使うかは `buildSessionOptions`（固定ホストの `dist/main.js`）が決めるが、その分岐はここでは記述しない（Pi の起動時の挙動は Pi の範囲であり、spirits の文書では保証しない。深い検証 S-5）。利用者に「スコープにもモデルを入れておく」操作は要求しない。pi が既定モデルの保存時に `enabledModels` へ追記する挙動も、spirits の手順には含めない。`/model` の `ModelSelectorComponent` はこの操作で強調表示中のモデルを永続化付きで選択し、`setDefaultModelAndProvider` がグローバルの `defaultProvider` / `defaultModel` を保存する。選べる状態にある `spirits/auto` にも同じ経路が適用される。これは旧 spirits 操作と異なり、現在のモデルも選択する。spirits の事前検査は呼ばない。RPC の `set_model` はセッションの選択であり、この TUI 保存操作ではない。
+
+## Goals / Non-Goals
+
+- **Goals:** ロール設定の書き込みは既存の編集経路に、モデル既定の保存は Pi に任せる。削除する操作だけが使う継ぎ目を撤去し、残る動作の回帰テストを残す。
+- **Non-Goals:** ロックと既定ロールの分離、起動時警告、RPC 保存操作、ホストへの変更、無関係なリファクタリング。
+
+## Decisions
+
+1. **旧入力は既存の不正入力経路に落とす。** `role.ts` の専用解析と `register.ts` の処理・使用法・補完から分岐を除く。別名・警告専用分岐や、既定専用コマンドを追加する案は採らない。前者は削除した操作を覚え続ける経路になり、後者は Pi の既定保存を再度複製するため。
+   - 使い方は `commands/register.ts` の `case "usage"` が `ctx.ui.notify` で出す 1 経路だけで、TUI と RPC の通知面に出る。print は通知を持たないため、旧 `save` 入力も他の不正入力と同じく何も出力しない。専用の print 向け出力を足す案は採らない。
+   - 使い方の文言は現在の `USAGE` から `/spirits-role save (it takes no item or value)` の 1 節を除いたものを使い、「引数なしの説明」のような新しい文言は足さない。未知の対象に対する理由文も `… is not a role, a step, status, or save` から `save` を外して `… is not a role, a step, or status` とする。
+2. **設定行とそのサブメニューは残し、操作行の仕組みだけを除く。** `role-panel.ts` の `save` 行、`SEPARATOR_ROW`、`lastSave`、`runSave`、`RolePanel.save` / `activate` / `saveResult`、`routingOffFact`、`isActionRow` / `isConfirmEnter` とアクション専用の `RolePanelList` を削除し、既存のホスト公開 `SettingsList` を直接使う。先頭は `role lock`。`getKeybindings` はキャンセルにも使うので残す。空の専用サブクラスや無効なプレースホルダーを残す案は採らない。通常の候補選択、書き込み後の再描画、ロック失敗時の表示、閉じるときの再読み込みは既存の経路に任せる。
+   - 一覧を閉じるときの再読み込みをホストが拒否したときの警告（`saved, but the reload did not finish: …`）は書き込みの成立と反映の未完了を分けて伝える。これは通常の編集のために残し、削るのは `closingNotice`（save の結果）を前に付ける部分だけに限定する。`closingNotice` は save 結果専用なので削除し、警告文自体は残す。
+   - 既存テスト `managed-role-panel.test.ts` の「a failed save keeps the session and says why on the row」の後半は、save 行を使って先行編集と後続失敗の組み合わせを検証している。ここは通常行だけで同じ組み合わせ（先行する編集が成功し、後続の編集が失敗し、閉じるときに再読み込みが 1 回だけ起きる）を検証するテストに置き換える。後続の失敗は `driveScreen` の既存の `fail` オプション（ある時点以降の書き込みを断つ補助）で起こすため、新しい補助は追加しない。失敗を `models.thinking.strong` だけの対象パスに絞る強化はこの change の完了条件に含めず、「後続で扱うテストの強化」の W-4 に送る（深い検証 S-6）。
+   - ロックの行は、strong の代わりに応答するモデルの名前まで出す。`strongSettingWarning` の文はロール名だけで止まるが、この行は他の行と同じ解決結果をすでに読んでいるので、「these requests run normal」のうしろに `on <provider/id>` を続けられる。名前は解決結果をもう一度解かずに `targets.normal.target` から取る。コマンドの設定変更通知と、ロールのモデルの行とステップの行はこの関数の他の経路なので、応答するモデルの名前は足さない。動詞の活用だけは行の側が決めるので、一覧の 2 行は次の段落どおり仮定形を渡す。ロックの行が応答モデルを出さないのは基点からの不足で、MODIFIED「一覧の説明は実際の解決結果を示す」の「設定済みで使えない対象の行には、使えない旨とその理由、代わりに応答するモデルを出す」を引き継いだため、この change の範囲に入った（深い検証 C-2）。
+   - 振り分けが無効なセッションで、読み取れない `models.strong` の代わりに応答するモデルを示す文も仮定形にする。`role.ts` の `roleResolutionLines` が作る `; runs <model>` を一覧がそのまま描いており、物理モデルを選択した一覧が `if routing were in force, … runs <model>` になっていた。解決結果を作る側の動詞を呼び出し手が決められるようにし、一覧は `answerVerbs` の仮定形を渡す。同じ仮定形は `strong.model` 行とステップの行が描く `strongSettingWarning` の `run` にも渡す。どちらの行も自分の説明に応答モデルをすでに載せているので、`instead` は渡さない。`status` とコマンドの設定変更通知は既定の断定形のままにして、面の違いを残す（深い検証 C-1）。
+3. **専用の予告と書き込みだけを除く。** `role-write.ts` の `applyRoleSave` / `decideSave` / `describeSavePreview` / `saveDeclination`、`SessionSelection` と専用補助、`RoleWriteDeps.saveSettings`、`RoleWrite.declined` / `skipped`、`ROLE_SAVE_*` を削除する。`register.ts` の `selectionOf` / `globalPreview` と専用の注入点 `readGlobalSettings` / `saveSettings`、一覧スナップショットの保存予告用フィールドも外す。`patchGlobalSettingsIfChanged`、`patchSettingsFileIfChanged`、`SettingsPatchDecider` は、専用経路とそのテストにしか参照がない。`ModelLookup.getRegisteredProviderIds`（`routing/resolve.ts` の optional メンバー）と対応する fake の `registeredProviders` も旧検査（`role-write.ts` の save）だけの参照なので、spirits 側の型・fixture から外す。このホスト API 自体は変更しない。
+   - 専用定数は最後の参照を消すタスクで一緒に削除する。`ROLE_SAVE_WORD` は `role.ts`・`register.ts`・`role-panel.ts` の 3 か所から参照されるので、一覧の参照を消すタスクで削除する（コマンド面だけを掃除した時点では未使用にならない）。`ROLE_SAVE_ROW` も一覧が最後の参照元。`ROLE_SAVE_SUGGESTION_MAX` は `role-write.ts` だけの参照なので、その保存経路を消すタスクで削除する。参照が残る段階で定数を消すと型検査が通らない。
+   - 共用の `mutateUnderLock` は既存の書き込みと一覧の条件付き `unset` に必要。`readSettingsFile` / `globalSettingsPath` は TODO の設定読み取りにも使う。`defaultProvider` / `defaultModel` のキー定数、ルーティング解決、および `routingEnablementLines` を含む `status`・警告の共用経路は残す。汎用そうに見える旧保存ラッパーを残す案は、利用者がいないため採らない。
+4. **旧検査を Pi 側にも起動時にも移植しない。** 保存後のグローバル設定だけで normal が解決できるかを調べる現行の要件は、他の保存経路を保護しない。旧検査を共通化する案は範囲外。`routing/router.ts` が normal を解決できないリクエストで返す `has no normal model` は変更せず、文書で `spirits/auto` を既定にする前に使える `models.normal`（`provider/id`）を設定するよう案内する。
+5. **廃止する契約と既存の保証を分ける。** 仕様差分では save 専用操作の 4 要件に加え、専用の保存検査の要件も合わせて 5 要件を削除する。一方、初回書き込みのファイルロックは通常のロール編集に当て直し、先行編集と再読み込み、`status` が返す実効値、一覧の解決表示、既存の有効化案内は残す。実効状態と保存履歴の契約を新設要件へ移したことで、「`/spirits-role status` は稼働状況を出す」は差分で変える箇所がなくなり、MODIFIED の一覧から外した（本仕様のまま残り、`--strict` の長さ警告も招かない）。互換性マトリクスの `default-save` は Pi 自身の既定保存を観測する行で、spirits の `save` とは別物である。この change では `scripts/managed-pi-compat/matrix.ts` を変更せず、行 ID・RPC の `not-run`・`set_model` との区別もそのままにする。行ごと削除すると、廃止しないホスト機能の観測目的まで失う。
+   - `docs/spirits-managed-pi-design.md` は冒頭で本文の書き換えを禁じている。`default-save` と旧保存の設計説明は歴史記録として残し、「書かれた時点からの状態」表にこの change の行を 1 行足すだけにする。残存参照の grep でも、この文書の本文での一致は歴史記録として除外する。OpenSpec は `MODIFIED` のシナリオ名で意図しない欠落を検出するため、残す要件の既存シナリオ名は維持し、旧 `save` を含む名前でも本文は廃止後の期待に差し替える。
+   - 移行案内として 4 言語の README、`docs/spirits-managed-pi.md`、仕様、`tasks.md` に載るのは次の 3 点だけにする。既定のモデルは `/model` で候補を選んで Ctrl+S、既定の thinking は `/thinking` で選んで Ctrl+S。RPC・print は `settings.json` を直接編集するか `--model` を使う。`spirits/auto` を既定にする場合は、先に利用できる `models.normal` を `/spirits-role normal model <provider/id>` で設定しておく。スコープ（解決後の候補）による起動時の条件、`models.normal` が無いときの新規セッションの最初のリクエスト、`/model <ref>` がセッションに何を書くか、既定保存時に `enabledModels` へ追記される挙動は、文書と仕様から外す（深い検証 S-1、S-3）。Pi の起動時の挙動は Pi の範囲で、spirits の文書では保証しない。残す facts も、要件本文が `openspec validate --strict` の長さ警告の閾値（500 文字）を越えるため、要件文ではなく「専用コマンドの表面の違いを文書に残す」のシナリオに載せる（実測: 本文に文を足すと警告が出てシナリオに移すと消える）。
+   - 「一覧の通常の設定行と `status` は実効状態を示し、`status` に保存履歴を追加してはならない」は、削除する「save はディスク上の結果と実効状態を区別する」から、新設する独立要件「一覧の行と status は実効状態を示し、保存履歴を持たない」へ移す。`status` の要件へ本文として書き足すと `--strict` の長さ警告になるため、受け皿を分ける。削除した要件にあった「通常行は保存の前後で実効状態を報告する」は、時間軸で 2 つに割り直して引き継ぐ。すなわち「一覧を開いてから閉じるまでの設定値の行は書き込んだ global の値を示す」と「閉じるときの再読み込みのあとは実効値を示す」であり、前者は開いているあいだの行が pi の設定読み取り（＝マージ後の実効値）ではなく書き込み値の上書きで描かれること、後者は `ctx.reload()` のあとに読み直す実効値が project 優先で返ることに対応する。新設要件の本文も「通常の設定行」ではなく「設定値の行」と書く。
+   - project 優先で実効状態を数えるのは設定値の行までで、`role lock` は含めない。ロックは設定値ではなくセッションの状態であり、`register.ts` の `lockRole` が phase に載せてセッションへ `spirits_role` を記録し、再読み込み後の `session_start` が `inheritedRole` でそれを読み戻す。だから信頼済み project が `models.role: normal` を持っていても、一覧から strong にロックしたあとの一覧と `status` は strong を示す（実測どおり）。新設要件の設定値の行という限定と、`role lock` はセッションの記録が優先する旨の 1 文、それに対応するシナリオ 1 本がここに対応する（深い検証 S-2）。
+   - 閉じる前の行が信頼済み project の優先を反映しないのは、この change の導入ではなく基点からの挙動である。`register.ts` の `panel()` は書き込んだ値を `pi.getSettings()` の結果に重ねて一覧のスナップショットを作るため、同じキーを project が設定していても、開いている一覧のその行は書き込んだ global の値を出す。反映は閉じるときの再読み込み後で、そこからは project の値が実効値になる。この挙動は現行のままとし、コードは変えない。
+   - 要件「振り分けを有効にする手順は対話端末で実行できるものを名指す」のシナリオ「一覧は手順を名指さず status を示す」は名前を変えていない。`openspec validate --strict` は MODIFIED の要件が本仕様のシナリオを落とすことを拒否し、改名もシナリオを落とすことに含まれるためである。シナリオを落とすには要件そのものを REMOVED と ADDED に分ける必要があるが、この change では行わない。そのため名前はそのままにし、シナリオの THEN と AND で「一覧は、有効化の操作も `status` への案内も出さない。手順を示すのは `status` と設定変更の警告である」と定めた。名前にある「status を示す」は「手順は `status` が示す」という意味で読む。同じ要件の「対話端末でないセッションでは操作を名指さない」も、同じ理由で名前を残して本文だけを変えている。このシナリオは WHEN を `save` の実行から通常の設定変更に変え、THEN を見送りの理由から振り分けが無効であることの伝達に差し替えたが、名前は消す操作を名指さないので改名しなかった。
+6. **初回作成の保証を spirits 同士と Pi との共存に分ける。** 設定ファイルの初回作成の保証は spirits の書き手同士に及ぶ。既存ファイルに対する Pi との交互・同時の書き込みは、Pi の公開 API を呼ぶ別プロセスを実際の書き手として検査する（`SettingsManager.create(cwd, agentDir)` から `setDefaultThinkingLevel` などの書き込みと `flush()`）。Pi と競わせてファイルを初めて作る場合は保証しない。Pi 1.6.0 の `FileSettingsStorage.withLock` はファイルが無いとき、ロックを取る前に `current` を `undefined` から空の内容を作り、ロックを取った後も読み直さないため、その間に spirits が作ったキーは上書きで失える。ホストのソース差分はゼロを保つ方針なので、この change では直さず、既知の制約として仕様と design に書く。
+7. **一覧と `status` のテストは一つの画面ドライバーで駆動する。** 一覧のテストが持っていた `driveScreen` を `test/role-screen.ts` へ切り出した。一覧と `status` は同じ解決結果を二つの面に出すという保証を、別の配線で組んだテストでは確かめられない。task 2.3 の「一覧から編集して閉じる経路（`driveScreen`）と project 設定の優先関係を通じて確認する」が、この共有ドライバーを使うことで成立する。テスト専用で製品コードは参照せず、画面の駆動と host の組み立てだけを置いて、設定の読み書きの規則は製品側と同じ経路を通したままとする。
+   - 公開する範囲は次のとおり。画面を駆動する `driveScreen`（無引数の `/spirits-role` を対話端末で開き、キー送りで動かす。オプションは `settings` / `available` / `registered` / `authed` / `fail` / `failLock` / `file` / `failAppend` / `reloadError` / `failRead` / `mode` / `model` / `noModel` / `scoped` / `branch` の 15 個で、`branch` は再読み込み後の開始を真似てセッション記録からロックを読み戻すために今回足した）、同じ host に `status` を聞かせる `statusLine`、画面のテキストと値欄を読む `screenText` と `rowValueOn`、型として `ScreenList`（ホストの `Component` に `selectItem` と `handleInput` を足した画面）と `ScreenRun`（`pi` / `written` / `notices` / `notifications` / `statuses` / `reloads` / `closes()` / `text()`）、`driveScreen` の戻り値の `phase`（`createRoutingPhase` の結果）、キーの `ENTER` / `ESCAPE` / `UP` / `DOWN`、モデルと設定の `FAKE_MODEL` / `FAKE_STRONG` / `AUTO` / `LOCKABLE` までとする。`phase` を返すのは、ロックの記録の追記が失敗したときに、セッションが載っている内部の状態と一覧の行・バッジの表示を照らし合わせる検査が同じ run の両方を読むためである。書き込み先の組み替えなど画面の内部は返さない（深い検証 S-4）。
+
+## Risks / Trade-offs
+
+- [旧コマンドを使う自動化が書き込まなくなる] → 破壊的変更として記録し、設定の永続化と起動時の指定を文書で区別する。`--model` は永続化ではない。
+- [旧操作は実行中の選択を変えずに保存したが、Pi の Ctrl+S は選択も変える] → 同等の副作用だとは説明せず、現セッションを変えずに既定だけ変える必要があればグローバル `settings.json` を直接編集するよう案内する。
+- [通常のロック・表示のテストまで消える] → 専用テストを除く際に、初回書き込みのロック、プロジェクト優先の実効値、ロックと候補選択、通知、reload の検証を残る経路に付け替える。
+
+## 後続で扱うテストの強化
+
+深い検証が出した WARNING のうち、この change では直さないテスト面の指摘。挙動は現行どおりで、検査が保証より弱いという指摘にとどめる。ID は検証レポートのまま残す。
+
+- **W-1** `packages/spirits/test/managed-commands.test.ts` の `two concurrent first writes keep both keys`: 両方のキーが残ることだけを見ており、実測では 2 プロセスが順にロックを取って競合が起きていない。一方がロックを取ったあとにもう一方を進ませて競合を観測し、そこから解放する形にしたい。
+- **W-2** `managed-role-warning.test.ts` の `names a procedure the session can run` と `managed-role-panel.test.ts` の `a target saved outside the scope keeps its row, its answer, and no diagnosis`: スコープとモード別の通常編集の検査が整形関数に対して行われており、一覧を閉じたあとの行に `/spirits-role status` が出ないことの直接のアサーションがない。登録済みモデルを渡して実コマンドを駆動する形にしたい。
+- **W-3** `managed-role-status.test.ts` の `a closed list edit leaves its write in the settings and out of the report` と `a list edit over a key the project holds shows the write, then the project's answer`、`managed-role-command.test.ts` の `reloads last`: 再読み込み後の settings をテストが直接代入しており、`sav` / `history` の否定だけでは別のラベルで出る保存時刻や件数を検出できない。Pi の公開 `SettingsManager.reload()` の結果を渡し、status の項目全体を比較する形にしたい。
+- **W-4** `managed-role-command.test.ts` の `an omitted item or an empty value is a usage` と `the retired save input is told exactly like an unknown word in every mode`、`managed-role-panel.test.ts` の `a failed edit keeps an earlier edit and its reload`: 省略と空参照は parser の `kind` だけ、print は fake host の stdout だけを見ており、先行成功から後続失敗のケースは時点で全書き込みを拒否している。後続失敗は `models.thinking.strong` だけに絞りたい。
+- **W-6** `managed-commands.test.ts` の `writesTo` と `managed-role-status.test.ts` の `wire`: 実ファイルへ書く `patchSettings` / `patchSettingsPath` の配線が新たに二重になった。実ファイルを使う検証を `writesTo` 側に寄せ、status 側では読み取りと表示を見る形にしたい。
+
+## Migration Plan
+
+データ移行は行わない。既存の `models.role` / `defaultProvider` / `defaultModel` はそのまま読まれる。既定ロールは `role lock` 行か `/spirits-role normal|strong` の変更で保存する。Pi の TUI では `/model` の Ctrl+S（既定キー）でモデルを選択して既定にもする。非対話では、永続化には `settings.json`、起動時だけの選択には `--model` を使う。ロールバックは起動役と managed 一式を同じ旧リリースに戻す。実行ファイルだけを入れ替えても新版の `current` が使われ続け、削除した操作が復活しないためである。手順は `docs/spirits-host-upgrade.md` の「2. 実行ファイルと一式を同じリリースから戻す」に従う。設定データの変換は不要で、ロールバックの前後ともに `models.role` / `defaultProvider` / `defaultModel` はそのまま読まれる。
+
+## Open Questions
+
+- `docs/spirits-host-upgrade.md` の旧実測には当時の行順が記録されている。現行手順は新しい行順に更新する。旧実測の箇所は観測値を書き換えず、既存の版見出しだけで十分明確か、旧結果と明記する必要があるかを実装時に判断する。
