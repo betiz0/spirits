@@ -476,6 +476,48 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 	expect(body).toContain("disable-model-invocation: true");
 });
 
+// spec `sprt-opsx-verify-deep` / 判定と未検証にかかわらずレポートを保存する, 保存手段がある環境では検証を
+// 開いた行から変更名を取る, 基点からある不一致を判定に数えない, テストの実行と失敗の記録, 判定と archive 可否.
+test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
+	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
+	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
+	expect(content).toContain('version: "1.5"');
+	const body = skillBody("sprt-opsx-verify-deep");
+	// No stray Chinese wording.
+	expect(body).not.toContain("归档");
+	expect(body).not.toContain("新的");
+	// Every report with a verdict is saved; only a refusal skips it, and a refusal is not retried.
+	const save = section(body, "## レポートの保存", "\n## ");
+	expect(save).toContain("完了した検証のレポート");
+	expect(save).toContain("拒否した場合だけ");
+	expect(save).toContain("再試行しない");
+	expect(save).toContain("従来どおり本文の出力で終わる");
+	// The opening line must carry the change name first while the save tool is active.
+	const phaseA = section(body, "## Phase A", "\n## Phase B");
+	expect(phaseA).toContain("第 1 引数");
+	expect(phaseA).toContain("完全一致");
+	expect(phaseA).toContain("検証対象を決めない");
+	// Unrunnable checks are unverified; a log counts only with a matching fingerprint.
+	const testRun = section(body, "### B-1", "### B-2");
+	expect(testRun).toContain("未検証");
+	expect(testRun).toContain("suite-run.log");
+	expect(testRun).toContain("git rev-parse HEAD");
+	expect(testRun).toContain("過去の実行結果は使わない");
+	const verdict = section(body, "## 判定", "\n## 出力形式");
+	expect(verdict).toContain("**UNVERIFIED**");
+	expect(verdict).toContain("CRITICAL と SPEC と未検証がなく");
+	expect(verdict).toContain("未検証が残るあいだは、どちらにもしない");
+	const template = section(body, "## 出力形式", "\n## レポートの保存");
+	expect(template).toContain("\n### 未検証の項目\n");
+	expect(template).toContain("UNVERIFIED");
+	expect(template).toContain("既存の不一致");
+	// The existing mismatch is its own reason, and only a mechanical stop condition overrides it.
+	const severity = section(body, "## 重大度", "\n## 判定");
+	expect(severity).toContain("**既存の不一致**");
+	expect(severity).toContain("機械的な停止条件に当たる場合だけ CRITICAL として数える");
+	expect(severity).toContain("1 つでも確かめられない指摘");
+});
+
 test("sprt-opsx-verify-deep is hidden from the model-facing skill list", async () => {
 	const agentDir = await makeAgentDir();
 	await writeBundledSkills({ agentDir, version: "1.0.0", skills: createBundledSkills() });
