@@ -409,6 +409,75 @@ test("設定ファイルの変更は再読み込みまで反映されない", as
 	});
 });
 
+// spec `change-name-completion` / 補完の登録: a host that will not stack an autocomplete provider loses
+// the `%` list, not the session. The refusal lands inside the `session_start` handlers every optional
+// layer shares, so it has to cost its own layer alone and leave the next start untouched.
+//
+// This is the failure of the handler at start time. The failure of the subscription itself — the
+// `optional()` wrapper around `registerChangeNameCompletion` — is the test below, which refuses the
+// one `session_start` subscription the completion layer makes.
+class HostWithoutCompletionSubscription extends FakePi {
+	/**
+	 * The completion's `session_start` handler is the only one whose source mentions
+	 * `addAutocompleteProvider`, so this refuses that one subscription and lets every other
+	 * registration through, the way a host whose subscription list lost the layer would.
+	 */
+	override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
+		if (event === "session_start" && String(handler).includes("addAutocompleteProvider")) {
+			throw new Error("session_start is gone for the completion");
+		}
+		const record = hostEventRegistrar(this.handlers, this.unsubscribers) as unknown as (
+			e: string,
+			h: unknown,
+		) => () => void;
+		return record(event, handler);
+	}) as ExtensionAPI["on"];
+}
+
+test("a host that refuses the completion subscription loses only that layer", async () => {
+	const pi = new HostWithoutCompletionSubscription();
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	expectCoreRegistered(pi);
+	// The six other `session_start` subscriptions (header, degraded notice, routing, commands, TODO
+	// panel, verify save) landed; only the completion's was refused.
+	expect(pi.handlersFor("session_start")).toBe(6);
+
+	const first = fakeCatalog();
+	await pi.fire("session_start", { reason: "startup" }, first.ctx);
+	await pi.fire("session_start", { reason: "resume" }, first.ctx);
+
+	// The degraded notice names the completion alone, once, and no layer reported a handler error.
+	expect(first.notices.filter((notice) => notice.includes("change name completion"))).toHaveLength(1);
+	expect(pi.errors).toEqual([]);
+});
+
+test("a host that refuses an autocomplete provider loses the completion and keeps the session", async () => {
+	const pi = new FakePi();
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	expectCoreRegistered(pi);
+
+	const refusal = new Error("this host has no autocomplete surface");
+	const start = fakeCatalog();
+	const ctx = {
+		...start.ctx,
+		ui: {
+			...start.ctx.ui,
+			addAutocompleteProvider: () => {
+				throw refusal;
+			},
+		},
+	};
+	await pi.fire("session_start", { reason: "startup" }, ctx);
+
+	// The completion is the only handler that failed, and the start itself still ran to its last
+	// subscription: the degraded-feature notice handler is registered after every optional layer.
+	expect(pi.errors).toEqual([refusal]);
+
+	const next = fakeCatalog();
+	await pi.fire("session_start", { reason: "resume" }, next.ctx);
+	expect(pi.errors).toHaveLength(1);
+});
+
 test("a loaded bash action guard stops a shell loop", async () => {
 	process.env[ENV_ACTION_GUARD] = "enforce";
 	try {

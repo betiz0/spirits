@@ -24,6 +24,7 @@ import { readSettingsFile, globalSettingsPath } from "./commands/settings-store.
 import { readRoutingSettings, resolveTodoConfig } from "./config.ts";
 import { MODEL_ROLE_NORMAL } from "./constants.ts";
 import { createRoleBadge } from "./commands/role.ts";
+import { registerChangeNameCompletion } from "./commands/change-completion.ts";
 import { registerManagedCommands } from "./commands/register.ts";
 import { registerBashGuard } from "./guard/register.ts";
 import { registerVerifyReportSaving } from "./verify/register.ts";
@@ -207,6 +208,10 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// routing — the same ordering the fit gate writes down for its `input` handlers (the verify layer
 	// header names the dependency). Its failure costs the save tool and the nudge, nothing else.
 	optional("verification report saving", () => registerVerifyReportSaving(pi, { phase: routing.phase }), () => {});
+	// The `%` completion of change names is its own optional layer rather than part of the command
+	// surface, so a host that will not take an autocomplete provider costs the list and not `/spirits-role`
+	// (spec `change-name-completion` / 補完の登録).
+	optional("change name completion", () => registerChangeNameCompletion(pi), () => {});
 	// The bash guard is a sibling layer and the last registration. It runs on the way to every bash
 	// call, so a guard that cannot start is a degraded layer rather than a failed load, and a guard
 	// that cannot answer leaves the call alone (the handler swallows what it cannot decide).

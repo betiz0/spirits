@@ -413,6 +413,10 @@ export function fakeCatalog(options: {
 					notices.push(message);
 				},
 				setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
+				// The surface the `%` change-name completion stacks itself onto on every terminal session
+				// start. A test of that provider drives its own host and reads what it stacked; here the
+				// member only has to be the one pi has, so a session start is not reported as a failure.
+				addAutocompleteProvider: () => {},
 				...(selector ? { select: selector.select } : {}),
 				// pi's `custom()` builds the component through the factory and resolves with what `done()`
 				// carries. The fake runs the factory with a `done` that closes at once, so a test sees the

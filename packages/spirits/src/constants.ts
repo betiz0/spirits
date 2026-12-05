@@ -981,3 +981,66 @@ export const OPENSPEC_CLI_UNAVAILABLE_REASON =
 
 /** Why the openspec CLI did not answer in time. Unit: the same as {@link OPENSPEC_CLI_TIMEOUT_MS}. */
 export const OPENSPEC_CLI_TIMEOUT_REASON = "the openspec CLI did not answer before the timeout.";
+
+// ---------------------------------------------------------------------------
+// Change name completion (`%` in the input field)
+// ---------------------------------------------------------------------------
+
+/**
+ * The marker that opens the change-name list.
+ *
+ * Pi owns `/` for command names and `@` for file attachments, so the marker is a character the host
+ * leaves alone and hands to the provider through `triggerCharacters` (spec `change-name-completion` /
+ * `%` で補完の一覧を開く).
+ */
+export const CHANGE_COMPLETION_MARKER = "%";
+
+/**
+ * Full-width prose punctuation, as a regex source: the character that separates a sentence from a word.
+ *
+ * Written out from pi-tui's `cjkPunctuationRegex` (`pi-tui/dist/utils.js`), which builds it from
+ * `cjkBreakRegex`: a CJK-script character counts only when it is also punctuation, so a kanji like
+ * `更` stays part of the word.
+ */
+const CJK_PUNCTUATION_SOURCE = String.raw`(?:(?=\p{Punctuation})[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}\p{Script_Extensions=Bopomofo}]|[，．：；！？（）［］｛｝“”‘’…—])`;
+
+/**
+ * A word boundary in the input field: the start of the line, whitespace, or full-width punctuation.
+ *
+ * This is pi's `autocompleteBoundaryRegex` (`@earendil-works/pi-tui` `dist/utils.js`, which pi builds
+ * as `(?:^|(?:\s|<punctuation>))`) copied here, because pi-tui does not export that name from its root
+ * entry point and a deep import is forbidden (`docs/architecture/convention-registry.md`
+ * ARCH-PI-BOUNDARY). The four cases the specification fixes — `100%` and `変更%` are no marker, `変更 %`
+ * and `変更（%` are — are pinned by `test/change-completion.test.ts` against the result, not the
+ * expression, so a host that moves the boundary shows up as a failing scenario rather than as prose
+ * (spec `change-name-completion` / `%` を印と見なす位置).
+ */
+export const CHANGE_COMPLETION_WORD_BOUNDARY = new RegExp(`(?:^|(?:\\s|${CJK_PUNCTUATION_SOURCE}))`, "u");
+
+/**
+ * What a `%` word continues with, as a regex character class.
+ *
+ * The marker itself is not in the class: a `%` inside a word is prose, which is what keeps
+ * `@src/%notes` a file path instead of a change name.
+ */
+export const CHANGE_COMPLETION_WORD_CHARS = "[A-Za-z0-9._-]";
+
+/**
+ * A change name spirits is willing to put on screen: a lower-case alphanumeric head, then lower-case
+ * alphanumerics and `-`.
+ *
+ * `openspec new` validates names to this shape (`openspec/dist/utils/change-utils.js`
+ * `validateChangeName`), so anything else is a hand-made directory, and a name with control characters
+ * or spaces must reach neither the list, the inserted value, nor a notice
+ * (spec `change-name-completion` / 安全な change 名だけを画面に出す).
+ */
+export const CHANGE_COMPLETION_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+/**
+ * The one notice a change-name read that failed sends, once per registration.
+ *
+ * The CLI's own stderr is never appended: it carries paths and names this layer has not screened
+ * (design Decision 8 of the change-name-completion change).
+ */
+export const CHANGE_COMPLETION_FAILURE_NOTICE =
+	"spirits: % completion could not read the OpenSpec change list; type the change name. @ and / completion still work.";
