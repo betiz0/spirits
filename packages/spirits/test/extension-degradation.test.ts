@@ -15,13 +15,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
-import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
+import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
 import { TODO_ENTRY_TYPE } from "../src/todo/state.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
 import spiritsExtension, { fallbackRoutingPhase } from "../src/index.ts";
 import { createChildModelResolver } from "../src/routing/child.ts";
 import { registerDualModelRouting } from "../src/routing/register.ts";
-import { AUTO_SELECTION, fakeCatalog, FakePi, fakeToolContext, makeRequest } from "./routing/fake-pi.ts";
+import { AUTO_SELECTION, fakeCatalog, FakePi, fakeToolContext, makeCustomEntry, makeInputEvent, makeRequest } from "./routing/fake-pi.ts";
 import { makeToolContext } from "./support.ts";
 
 const SONNET: PiModel = fakeModel("anthropic", "claude-sonnet-4-5", { name: "Sonnet", api: "anthropic" });
@@ -283,6 +283,80 @@ test("a host that refuses agent_before_settle keeps the core and loses only veri
 
 	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(1);
 	expect(pi.errors).toEqual([]);
+});
+
+/**
+ * A host that refuses the active-tool set during the extension's load window, the way pi-1.6.0's
+ * `createExtensionRuntime` does: `getActiveTools` / `setActiveTools` stand as `notInitialized` stubs
+ * until every extension has loaded, and calling one throws. The host swaps the real implementations
+ * in once the window closes, which the test stands for by lowering `restricted`.
+ */
+class HostWithLoadRestrictedActiveTools extends FakePi {
+	/** True while the factory runs: both calls then throw, the way the host's stubs do. */
+	restricted = false;
+
+	override getActiveTools(): string[] {
+		if (this.restricted) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+		return super.getActiveTools();
+	}
+
+	override setActiveTools(names: string[]): void {
+		if (this.restricted) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+		super.setActiveTools(names);
+	}
+}
+
+// spec `verification-report-saving` / 保存手段の登録はロード窓中のホスト能力に依存しない: pi refuses the
+// active-tool set until every extension has loaded, and a registration that reads the set inside the
+// load window turns that refusal into a false "unavailable" report for a layer that is in fact alive
+// (design Decisions D1, D2). The registration must finish without touching the set, and after the
+// load the tool follows the verification step — opened and closed by input, the window intact.
+test("a host that refuses the active set during loading keeps the save tool and stays quiet", async () => {
+	const pi = new HostWithLoadRestrictedActiveTools();
+	// The starter has to be a command pi would really expand, the way the routing's step opening reads it.
+	pi.slashCommands = [slashCommandInfo("opsx-verify", "prompt")];
+	pi.restricted = true;
+	// (a) The factory finishes: the load window's refusal never reaches it.
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	// The host swaps its stubs in once every extension has loaded.
+	pi.restricted = false;
+	// (b) The tool is registered. Registration precedes the registration's last moment, so a refusal
+	// there costs the layer its report, not the registration — which is why (b) alone would not catch
+	// the regression (c) does.
+	expect(toolNames(pi)).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	// (c) No degraded report about the save layer, on either start: the notice handler finds nothing
+	// pending, because the load never failed.
+	const first = fakeCatalog();
+	await pi.fire("session_start", { reason: "startup" }, first.ctx);
+	await pi.fire("session_start", { reason: "resume" }, first.ctx);
+	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(0);
+	// (d) The handlers work after the load: one plain input runs through every layer without an error.
+	await pi.fire("input", makeInputEvent("hello"), first.ctx);
+	expect(pi.errors).toEqual([]);
+	// (e) The step's window opens. An extension-sourced starter opens the step without the pin's CLI
+	// reads — the verify handler returns on the source before it pins — and the tool joins the set.
+	await pi.fire("input", makeInputEvent("/opsx-verify", undefined, "extension"), first.ctx);
+	expect(pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	// (f) The step's end takes the tool back out: the plain input left the verifying workflow, so the
+	// window closes with it.
+	await pi.fire("input", makeInputEvent("hello"), first.ctx);
+	expect(pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+});
+
+// Design D1's restore path, on the same restricted host: the command surface restores the step from
+// the branch record before the verify layer's `session_start` handler runs, so a session reopened
+// inside a verification starts with the tool active — before the next input. This case passes before
+// the removal too; it guards the restore path the removal relies on.
+test("a reload inside a verification step starts with the save tool active", async () => {
+	const pi = new HostWithLoadRestrictedActiveTools();
+	pi.restricted = true;
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	pi.restricted = false;
+
+	const branch = [makeCustomEntry(STEP_ENTRY_TYPE, { step: "opsx-verify" })];
+	const { ctx } = fakeCatalog({ branch });
+	await pi.fire("session_start", { reason: "reload" }, ctx);
+	expect(pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 });
 
 // spec `opsx-intent` / 節を足さない条件: a host that refuses the layer's own subscription loses the

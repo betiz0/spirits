@@ -364,8 +364,10 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 
 	// Everything the layer owns is in place: from here the handlers may act.
 	wired = true;
-	// A session that loads inside an open step (none today outside a reload) starts synced.
-	syncActive();
+	// The initial active-set sync belongs to the `session_start` handler, not to this registration: the
+	// host refuses the set during the load window, and the command surface's handler restores a reload's
+	// step before this layer's start handler runs, so the first session start converges the set (design
+	// Decision D1).
 }
 
 /** Whether a person can answer this session: the terminal and the RPC client, not stdout modes. */
