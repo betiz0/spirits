@@ -109,7 +109,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(result.result.text).toContain("ENOENT");
 		// The wait ended because the failure was caught, not because the cell ran out of time.
 		expect(result.result.text).not.toContain("TimeoutError");
-		expect(result.metrics.captures).toEqual([{ kind: "uncaught", phase: "running", attributed: true }]);
+		expect(result.metrics.captures).toEqual([{ kind: "uncaught", phase: "running", attributed: true, count: 1 }]);
 		expect(result.metrics.stateLost).toBe(false);
 
 		// The child took the next cell, so the session kept its REPL.
@@ -126,7 +126,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(result.result.text).toContain("boom-0");
 		expect(result.result.text).not.toContain("9");
 		expect(result.metrics.underscoreSet).toBe(false);
-		expect(result.metrics.captures).toEqual([{ kind: "uncaught", phase: "assembling", attributed: true }]);
+		expect(result.metrics.captures).toEqual([{ kind: "uncaught", phase: "assembling", attributed: true, count: 1 }]);
 	});
 
 	test("捕捉で error になったセルは `_` を変えない", async () => {
@@ -154,12 +154,69 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(second.result.text).toContain("b");
 		expect(second.result.text).toContain("uncaughtException");
 		expect(second.result.text).not.toContain("boom-5");
-		expect(second.metrics.captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true }]);
+		expect(second.metrics.captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true, count: 1 }]);
 
 		// The notice is told once.
 		const third = await child.run("return 'c';");
 		expect(third.result.text).not.toContain("uncaughtException");
 		expect(third.metrics.captures).toEqual([]);
+	});
+
+	test("同じ種別の後着が複数でも 1 表記に集約される", async () => {
+		// A cell that keeps throwing is one fact repeated: the group is one item with a count, not one item per
+		// failure (design D1/D2, spec: 後着の注記の集約).
+		const child = createHarness();
+		const first = await child.run(
+			`for (let i = 0; i < 3; i += 1) setTimeout(() => { throw new Error("swarm-" + i); }, 5); return "a";`,
+			{ timeout: 5000 },
+		);
+		expect(first.result.isError).toBe(false);
+		expect(first.metrics.captures).toEqual([]);
+
+		// All three throws are observed as late arrivals before the next cell runs.
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		const second = await child.run("return 'b';", { timeout: 5000 });
+		expect(second.result.isError).toBe(false);
+		// One item for the group, count 3: the item count no longer tracks the failure count.
+		expect(second.metrics.captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true, count: 3 }]);
+		// The notice is one line carrying the count, and none of the failures' text travels into it.
+		expect(second.result.text).toContain("uncaughtException(発生元: 以前のセル) x3");
+		expect(second.result.text.split("[late]").length - 1).toBe(1);
+		expect(second.result.text).not.toContain("swarm-");
+
+		// The notice is told once: the next cell's entry does not carry it again.
+		const third = await child.run("return 'c';", { timeout: 5000 });
+		expect(third.result.text).not.toContain("[late]");
+		expect(third.metrics.captures).toEqual([]);
+	});
+
+	test("種の異なる後着は混ぜて集約しない", async () => {
+		// A throw and an unhandled rejection are different groups: each keeps its own item and its own notation.
+		const child = createHarness();
+		const first = await child.run(
+			`setTimeout(() => { throw new Error("mixed-throw"); }, 5);
+			 setTimeout(() => { Promise.reject(new Error("mixed-rejection")); }, 20);
+			 return "a";`,
+			{ timeout: 5000 },
+		);
+		expect(first.result.isError).toBe(false);
+		expect(first.metrics.captures).toEqual([]);
+
+		// Both are observed as late arrivals before the next cell runs.
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const second = await child.run("return 'b';", { timeout: 5000 });
+		// Two items, one per group, in first-arrival order: the throw landed first.
+		expect(second.metrics.captures).toEqual([
+			{ kind: "uncaught", phase: "late", attributed: true, count: 1 },
+			{ kind: "rejection", phase: "late", attributed: false, count: 1 },
+		]);
+		// The notice is still one line: the whole [late] line compares equal, so each group's notation appears
+		// exactly once, in first-arrival order, with nothing else on the line.
+		const lateLines = second.result.text.split("\n").filter((line) => line.startsWith("[late]"));
+		expect(lateLines).toEqual([
+			"[late] 未処理の失敗 (uncaughtException(発生元: 以前のセル), unhandledRejection(発生元不明)) を検出しました。この結果の値と出力には含みません。",
+		]);
+		expect(second.result.text).not.toContain("mixed-");
 	});
 
 	test("捕捉で error になった結果にも保留中の後着が 1 回だけ載る", async () => {
@@ -179,12 +236,17 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(failed.result.isError).toBe(true);
 		expect(failed.result.text).toContain("CapturedError");
 		expect(failed.result.text).toContain("own-failure");
-		expect(failed.result.text).toContain("uncaughtException");
+		// The cell's own capture text also names uncaughtException, so only the [late] line itself shows the
+		// held notice reached this result (d-verify3 C-2).
+		const lateLines = failed.result.text.split("\n").filter((line) => line.startsWith("[late]"));
+		expect(lateLines).toEqual([
+			"[late] 未処理の失敗 (uncaughtException(発生元: 以前のセル)) を検出しました。この結果の値と出力には含みません。",
+		]);
 		expect(failed.result.text).not.toContain("pending-left");
 		// The held notice keeps the phase it was observed at, and the cell's own capture is the one that ended it.
 		expect(failed.metrics.captures).toEqual([
-			{ kind: "uncaught", phase: "late", attributed: true },
-			{ kind: "uncaught", phase: "assembling", attributed: true },
+			{ kind: "uncaught", phase: "late", attributed: true, count: 1 },
+			{ kind: "uncaught", phase: "assembling", attributed: true, count: 1 },
 		]);
 
 		// The notice is told once.
@@ -204,7 +266,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(second.result.isError).toBe(false);
 		expect(second.result.text).toContain("b");
 		expect(second.result.text).toContain("uncaughtException");
-		expect(second.metrics.captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true }]);
+		expect(second.metrics.captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true, count: 1 }]);
 	});
 
 	test("`Promise.reject` + `return 3` は value `3` と注記", async () => {
@@ -214,7 +276,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(result.result.text).toContain("3");
 		expect(result.result.text).toContain("unhandledRejection");
 		expect(result.result.text).not.toContain("unhandled-1");
-		expect(result.metrics.captures).toEqual([{ kind: "rejection", phase: "assembling", attributed: false }]);
+		expect(result.metrics.captures).toEqual([{ kind: "rejection", phase: "assembling", attributed: false, count: 1 }]);
 	});
 
 	test("実行中に観測した未処理の拒否は `running` で記録され `globalThis` が保たれる", async () => {
@@ -228,7 +290,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		);
 		expect(result.result.isError).toBe(false);
 		expect(result.result.text).toContain("3");
-		expect(result.metrics.captures).toEqual([{ kind: "rejection", phase: "running", attributed: false }]);
+		expect(result.metrics.captures).toEqual([{ kind: "rejection", phase: "running", attributed: false, count: 1 }]);
 		// The notice says the fact and no source (d-verify3 C-3), and no text of the failure with it.
 		expect(result.result.text).toContain("unhandledRejection");
 		expect(result.result.text).not.toContain("前のセル");

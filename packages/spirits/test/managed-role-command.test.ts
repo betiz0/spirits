@@ -56,9 +56,10 @@ async function run(pi: FakePi, args: string, options: Parameters<typeof fakeComm
 // spec "managed-commands / 対象 項目 値の文法で設定する". One case per shape, because the shapes are
 // what the caller has to get right and each fails in its own way.
 test("grammar reads object, item, and value", () => {
-	// A bare role locks; a bare step is a usage, because a step names no action by itself.
-	expect(parseRoleCommand("strong")).toEqual({ kind: "lock", role: "strong" });
-	expect(parseRoleCommand("normal")).toEqual({ kind: "lock", role: "normal" });
+	// A bare role locks; a bare step is a usage, because a step names no action by itself. The default
+	// write target is the project (design Decision 1 of `add-project-role-settings`).
+	expect(parseRoleCommand("strong")).toEqual({ kind: "lock", role: "strong", scope: "project" });
+	expect(parseRoleCommand("normal")).toEqual({ kind: "lock", role: "normal", scope: "project" });
 	// No arguments is the settings list, and `status` is the report.
 	expect(parseRoleCommand("")).toEqual({ kind: "panel" });
 	expect(parseRoleCommand("   ")).toEqual({ kind: "panel" });
@@ -69,47 +70,95 @@ test("grammar reads object, item, and value", () => {
 		kind: "set",
 		setting: { target: "role", name: "strong", item: "model" },
 		value: "compat-fake/fake-strong",
+		scope: "project",
 	});
 	expect(parseRoleCommand("normal thinking high")).toEqual({
 		kind: "set",
 		setting: { target: "role", name: "normal", item: "thinking" },
 		value: "high",
+		scope: "project",
 	});
 	// A step's items, and the `unset` word, which the caller reads as "delete the key".
 	expect(parseRoleCommand("opsx-propose role strong")).toEqual({
 		kind: "set",
 		setting: { target: "step", name: "opsx-propose", item: "role" },
 		value: "strong",
+		scope: "project",
 	});
 	expect(parseRoleCommand("opsx-propose thinking high")).toEqual({
 		kind: "set",
 		setting: { target: "step", name: "opsx-propose", item: "thinking" },
 		value: "high",
+		scope: "project",
 	});
 	expect(parseRoleCommand("opsx-propose thinking unset")).toEqual({
 		kind: "set",
 		setting: { target: "step", name: "opsx-propose", item: "thinking" },
 		value: undefined,
+		scope: "project",
 	});
+});
+
+// spec scenario "global 語でユーザー設定に保存する": the leading word switches the write target and
+// nothing else — the rest of the line reads as it would without it.
+test("the global word switches the write target to the user", () => {
+	expect(parseRoleCommand("global strong model compat-fake/fake-strong")).toEqual({
+		kind: "set",
+		setting: { target: "role", name: "strong", item: "model" },
+		value: "compat-fake/fake-strong",
+		scope: "user",
+	});
+	expect(parseRoleCommand("global normal thinking high")).toEqual({
+		kind: "set",
+		setting: { target: "role", name: "normal", item: "thinking" },
+		value: "high",
+		scope: "user",
+	});
+	expect(parseRoleCommand("global opsx-propose role strong")).toEqual({
+		kind: "set",
+		setting: { target: "step", name: "opsx-propose", item: "role" },
+		value: "strong",
+		scope: "user",
+	});
+	// The lock carries the scope too: `global <role>` locks as always and writes the default role to
+	// the user file (design Decision 6).
+	expect(parseRoleCommand("global strong")).toEqual({ kind: "lock", role: "strong", scope: "user" });
+	// Case is ignored like every other word.
+	expect(parseRoleCommand("GLOBAL STRONG")).toEqual({ kind: "lock", role: "strong", scope: "user" });
+});
+
+// spec scenario "global 単独と status への global は誤り": neither names a setting to write.
+test("global alone and global status are bad lines", () => {
+	const alone = parseRoleCommand("global");
+	expect(alone.kind).toBe("usage");
+	const statusLine = parseRoleCommand("global status");
+	expect(statusLine.kind).toBe("usage");
+	// A second `global` names no object either.
+	expect(parseRoleCommand("global global strong").kind).toBe("usage");
+	// The report itself is unchanged by any of this.
+	expect(parseRoleCommand("status")).toEqual({ kind: "status" });
 });
 
 // spec scenario "大文字小文字を区別しない"
 test("every word matches without regard to case", () => {
-	expect(parseRoleCommand("STRONG")).toEqual({ kind: "lock", role: "strong" });
+	expect(parseRoleCommand("STRONG")).toEqual({ kind: "lock", role: "strong", scope: "project" });
 	expect(parseRoleCommand("OpsX-Propose Role STRONG")).toEqual({
 		kind: "set",
 		setting: { target: "step", name: "opsx-propose", item: "role" },
 		value: "strong",
+		scope: "project",
 	});
 	expect(parseRoleCommand("Normal Thinking OFF")).toEqual({
 		kind: "set",
 		setting: { target: "role", name: "normal", item: "thinking" },
 		value: "off",
+		scope: "project",
 	});
 	expect(parseRoleCommand("opsx-verify THINKING Unset")).toEqual({
 		kind: "set",
 		setting: { target: "step", name: "opsx-verify", item: "thinking" },
 		value: undefined,
+		scope: "project",
 	});
 });
 
@@ -120,6 +169,7 @@ test("a model reference keeps its spaces", () => {
 		kind: "set",
 		setting: { target: "role", name: "normal", item: "model" },
 		value: "Local/Qwen3.8 Flash Next",
+		scope: "project",
 	});
 	// A thinking level is one word, so a second word is not part of it.
 	expect(parseRoleCommand("normal thinking high strong").kind).toBe("usage");
@@ -182,6 +232,61 @@ test("the usage names how a step ends", async () => {
 	expect(usage).toMatch(/step ends|a step ends/);
 	// A lock ends a step too, which is the other half of the way out.
 	expect(usage).toContain("a role lock");
+});
+
+// spec scenario "引数誤りの使い方に save が載る" の新節: the usage says where a change lands by
+// default and the word that chooses the user file instead.
+test("the usage names the write target and the global word", async () => {
+	const { pi } = wire();
+
+	const { notices } = await run(pi, "gibberish");
+
+	const usage = notices.at(-1) ?? "";
+	expect(usage).toContain(".spirits/settings.json");
+	expect(usage).toContain("global");
+	expect(usage).toMatch(/user's settings/);
+});
+
+// spec scenario "global 語でユーザー設定に保存する" on the writers: the scope reaches the file the
+// change lands in — the project writers take the default line, the user writers the `global` line,
+// and the lock writes the default role the way it always has.
+test("the write scope follows the line", async () => {
+	const pi = new FakePi();
+	// One recorder per scope's writers: which recorder a line reaches is which file the change lands in.
+	const userSeen: unknown[] = [];
+	const projectSeen: unknown[] = [];
+	registerManagedCommands(asExtensionApi(pi), {
+		phase: createRoutingPhase(),
+		patchSettings: (patch) => userSeen.push(patch),
+		patchSettingsPath: (path, value) => userSeen.push({ path, value }),
+		patchProjectSettings: (patch) => projectSeen.push(patch),
+		patchProjectSettingsPath: (path, value) => projectSeen.push({ path, value }),
+	});
+
+	await run(pi, "strong model compat-fake/fake-strong");
+	await run(pi, "global strong model compat-fake/fake-strong");
+	await run(pi, "global normal");
+
+	// The default line wrote the project file; the `global` lines wrote the user file, the lock's
+	// default-role patch included.
+	expect(projectSeen).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-strong" }]);
+	expect(userSeen).toEqual([{ path: ["models", "strong"], value: "compat-fake/fake-strong" }, { models: { role: "normal" } }]);
+});
+
+// spec scenario "global 単独と status への global は誤り" at the command: nothing is written, locked,
+// or recorded, and the usage is what the user hears.
+test("global alone and global status change nothing", async () => {
+	const { pi, phase, flat, paths } = wire();
+
+	for (const args of ["global", "global status"]) {
+		const { notices, reloads } = await run(pi, args);
+		expect(phase.current()).toBe("normal");
+		expect(flat).toEqual([]);
+		expect(paths).toEqual([]);
+		expect(pi.entries).toEqual([]);
+		expect(reloads()).toBe(0);
+		expect(notices.at(-1)).toContain("use /spirits-role");
+	}
 });
 
 // spec scenario "引数誤りの使い方に save が載る": the usage line is where a user learns what the

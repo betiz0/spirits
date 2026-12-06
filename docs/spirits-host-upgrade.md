@@ -219,7 +219,7 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 | 起動 art と版 | ヘッダのアートと `spirits v<検証用版>`。同じ一式で `spirits -- --version` が対象の host 版を返すこと (別コマンドで実測) |
 | 会話境界 | `/spirits-clear` で `conversation cleared from the model context`。前後の応答で、clear 前の語が後続のリクエストに乗っていないことを provider 側のリクエスト本文でも確認する (画面だけの合判定にしない) |
 | tsrepl のセル実行 | 会話から `tsrepl` が呼ばれ、`[value]` とセルの値が画面に出る |
-| role 一覧と badge | `/spirits-role` の一覧の行順 (`role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step。操作行も空の区行も無いこと)、既定保存の操作が一覧に無いこと (`/model` の候補で Ctrl+S、`/thinking` の候補で Ctrl+S が Pi 1.6.0 の既定保存)、選択行の追従、role lock を変えたときに status line の badge (`[normal …]` ↔ `[strong …]`) が変わる。badge を見るのは routing が立っている状態で `/model` から `spirits/auto` を選んだあと |
+| role 一覧と badge | `/spirits-role` の一覧の行順 (`role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step / 末尾の `save to`。操作行も空の区行も無いこと)、既定保存の操作が一覧に無いこと (`/model` の候補で Ctrl+S、`/thinking` の候補で Ctrl+S が Pi 1.6.0 の既定保存。`save to` は role 設定の書き込み先の行で Pi の既定保存の操作ではない)、選択行の追従、role lock を変えたときに status line の badge (`[normal …]` ↔ `[strong …]`) が変わる。badge を見るのは routing が立っている状態で `/model` から `spirits/auto` を選んだあと |
 | TODO と折りたたみ | `manage_todos` で追加した TODO の展開行 (`○ #1 …`) と、`ctrl+alt+p` (既定の `todo.toggleKey`) での集約行 (`1 pending`) と、もう一度押しての展開 |
 | モデル選択の警告 | 下記 3 点 |
 

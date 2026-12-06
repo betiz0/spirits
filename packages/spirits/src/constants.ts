@@ -25,6 +25,14 @@ export const SPIRITS_AGENT_DIR_NAME = "agent";
 /** File name of pi's settings inside the agent directory. pi owns the file; the managed commands merge into it. */
 export const SETTINGS_FILE_NAME = "settings.json";
 
+/**
+ * File name of the project role settings approvals record inside the agent directory, beside pi's own
+ * `trust.json`: one entry per working directory, holding the sha256 of the project settings content the
+ * user approved (design Decision 3 of `add-project-role-settings`). The approvals never travel with a
+ * repository, which is what keeps an approval a decision of this machine's user.
+ */
+export const ROLE_APPROVALS_FILE_NAME = "role-approvals.json";
+
 // ---------------------------------------------------------------------------
 // Self update (`spirits update` and scripts/install.sh)
 // ---------------------------------------------------------------------------
@@ -314,6 +322,15 @@ export const SETTINGS_KEY_DEFAULT_PROVIDER = "defaultProvider";
 /** Settings key of pi's default model id, the normal target when it is set. */
 export const SETTINGS_KEY_DEFAULT_MODEL = "defaultModel";
 
+/**
+ * Which of the two settings files a role settings item was read from or written to: the session's
+ * project file (`.spirits/settings.json` under the working directory), or the user's global settings
+ * file. One vocabulary for the read provenance and the write target, so the overlay, the writers, and
+ * the reports cannot drift apart on what the two scopes are (design Decision 2 and Decision 6 of
+ * `add-project-role-settings`).
+ */
+export type SettingsScope = "project" | "user";
+
 /** Separates the provider from the model id in a model key. Shared with pi's model references. */
 export const MODEL_SPEC_SEPARATOR = "/";
 
@@ -352,6 +369,18 @@ export const EXTENSION_MODE_PRINT = "print";
  * the text as far as the host lets it (design Decision D7 of the fit-gate change).
  */
 export const EXTENSION_MODE_RPC = "rpc";
+
+/**
+ * Whether a person can answer this session: the terminal and the RPC client, not the stdout modes.
+ *
+ * One predicate for every surface that has to choose between a host-delivered notice and stderr, so
+ * the verify layer's three routes (auto-selected target, un-pinned close, unsaved / failed report)
+ * cannot disagree about which mode hears what. The parameter is a plain string because this file
+ * imports nothing, including the host's mode union.
+ */
+export function isInteractiveMode(mode: string): boolean {
+	return mode === EXTENSION_MODE_TUI || mode === EXTENSION_MODE_RPC;
+}
 
 /**
  * The host's own commands, spelled the way the host's help spells them.
@@ -974,6 +1003,156 @@ export const VERIFY_REPORT_UNPINNED_NOTICE =
 /** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
 export const VERIFY_REPORT_UNPINNED_STDERR_NOTICE =
 	"spirits: the verification ended with no change pinned; no report was saved (reopen it with the change named).";
+
+/**
+ * Why an omitted verification target could not be chosen: the change list held no change.
+ *
+ * The auto-select stops here — no pin, and no candidate is substituted for the missing one. The
+ * reason rides the pin's outcome for the record; the verification stays clarifying its target.
+ */
+export const VERIFY_REPORT_NO_ACTIVE_CHANGES_REASON = "the openspec CLI listed no active change to verify.";
+
+/**
+ * Terminal control characters made visible at a display boundary (d-verify2 C-6).
+ *
+ * Change names, candidate names, failure reasons, and CLI diagnostics are external output:
+ * `openspec list --json` has been observed to carry directory names with newlines and escapes as
+ * is, and raw control characters reaching a terminal can be interpreted as terminal operations
+ * instead of text. The boundary escapes C0 (U+0000–U+001F), DEL (U+007F), and C1 (U+0080–U+009F)
+ * into the visible `\xHH` form. `keepNewlines` keeps U+000A as line structure for a multi-line
+ * body (the save failure's stderr delivery) while neutralizing every other control character.
+ * The escape is idempotent: the `\xHH` text it writes contains no control character, so a second
+ * pass changes nothing.
+ */
+export function escapeTerminalControlChars(text: string, options: { keepNewlines?: boolean } = {}): string {
+	let escaped = "";
+	for (const char of text) {
+		const code = char.codePointAt(0) ?? 0;
+		const isControl = code <= 0x1f || code === 0x7f || (code >= 0x80 && code <= 0x9f);
+		const keepNewline = options.keepNewlines === true && code === 0x0a;
+		escaped += isControl && !keepNewline ? `\\x${code.toString(16).padStart(2, "0")}` : char;
+	}
+	return escaped;
+}
+
+/**
+ * The one-time display of a verification target spirits auto-selected (interactive modes).
+ *
+ * The opening line omitted the name and the change set held exactly one change, so the choice was
+ * made without asking; the verification and the save both run against it, and the display is what
+ * lets the user see the choice instead of confirm it (spec 自動選択した場合は対象名を表示する).
+ * The name is external output and rides the display escaped (d-verify2 C-6).
+ */
+export function verifyReportAutoSelectedNotice(name: string): string {
+	return `spirits: verifying "${escapeTerminalControlChars(name)}" (auto-selected: it is the only active change); the report will be saved under it.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportAutoSelectedStderrNotice(name: string): string {
+	return `spirits: verifying "${escapeTerminalControlChars(name)}" (auto-selected: it is the only active change).`;
+}
+
+/**
+ * The one-time display when the change set holds several changes and the name was omitted.
+ *
+ * Nothing is chosen for the user here (spec 複数候補ではどれを対象にするか問い合わせる): the
+ * candidates are shown, the verification starts on none of them, and the answer that names one is
+ * what pins the target. Shown before the run's body starts, because a target that is not fixed must
+ * not be followed by a verification of some other change.
+ */
+export function verifyReportCandidatesNotice(names: readonly string[]): string {
+	return `spirits: which change should this verification target? The active changes are ${names
+		.map((name) => `"${escapeTerminalControlChars(name)}"`)
+		.join(", ")}. Name one to verify it - nothing is verified or saved until then.`;
+}
+
+/** The same choice for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportCandidatesStderrNotice(names: readonly string[]): string {
+	return `spirits: no verification target; the active changes are ${names
+		.map((name) => `"${escapeTerminalControlChars(name)}"`)
+		.join(", ")}; name one to verify it.`;
+}
+
+/**
+ * The one-time display when the target could not be resolved at all: an unreadable list, an empty
+ * one, or a name the CLI does not list. No candidate is substituted (spec 解決できない対象は停止する).
+ */
+export function verifyReportUnresolvedNotice(reason: string): string {
+	return `spirits: the verification target could not be resolved (${escapeTerminalControlChars(reason)}). Nothing is verified or saved until the target is fixed; reopen the verification with the change named.`;
+}
+
+/** The same stop for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportUnresolvedStderrNotice(reason: string): string {
+	return `spirits: the verification target could not be resolved (${escapeTerminalControlChars(reason)}); nothing was verified or saved.`;
+}
+
+/**
+ * Why an explicit name did not resolve: the change list does not hold it (d-verify2 C-1). The
+ * candidate is external output — a name `openspec list --json` carries, or a line the user typed —
+ * and it rides the display escaped like every other name here (d-verify2 C-6).
+ */
+export function verifyReportNameNotListedReason(candidate: string): string {
+	return `the change list does not hold the name "${escapeTerminalControlChars(candidate)}".`;
+}
+
+/**
+ * Why a second save of a body that already failed is refused (design Decision 4 of the auto-select
+ * change). The refusal carries the reason only: the failed body is already on screen from the first
+ * attempt, so it is not printed again here.
+ */
+export const VERIFY_REPORT_FAILED_BODY_RETRY_REASON =
+	"this report body already failed to save in this verification step; nothing was written and it was not retried. Reopen the verification (/opsx-verify <change> or /skill:sprt-opsx-verify-deep <change>) to save it again, or save a different body.";
+
+/**
+ * The header of a failed save's display: the reason and the body the model prepared follow, and
+ * the text never claims the report is saved (spec 保存失敗時は本文と理由を表示して終える).
+ */
+export const VERIFY_REPORT_SAVE_FAILED_HEADER = "the verification report was not saved.";
+
+/** System prompt section carrying the verification target the opening line decided (design Decision 6). */
+export const VERIFY_TARGET_PROMPT_SECTION = "spirits_verify_target";
+
+/**
+ * What the verify layer knows about this run's target when the prompt is built.
+ *
+ * `unsettled` is a target that is neither fixed nor explained: an explicit name the list does not
+ * hold, an answer that matched nothing, or a step a reload restored. The stop rule still applies.
+ */
+export type VerifyTargetState =
+	| { kind: "pinned"; name: string }
+	| { kind: "candidates"; names: readonly string[] }
+	| { kind: "unresolved"; reason: string }
+	| { kind: "unsettled" };
+
+/** The rule the un-fixed states carry: the section is an instruction, not a hard stop. */
+const VERIFY_TARGET_STOP_RULE = "- 対象が確定するまで検証の本体を進めない。";
+
+/**
+ * The rule the fixed target carries (d-verify2 C-1): the generated verify prompt and the bundled
+ * SKILL.md both let the model read the change list again, and that re-read can name a change
+ * other than the pin. The section says the pin is the target and the re-read must not re-choose it.
+ */
+const VERIFY_TARGET_NO_RESELECT_RULE = "- 検証対象は固定済み。生成手順や取り直した一覧で対象を選び直さない。";
+
+/** The section body for one target state: the fixed target, or the candidates / reason and the stop. */
+export function verifyTargetSection(state: VerifyTargetState): string {
+	const heading = "## 検証対象（この run）";
+	if (state.kind === "pinned") {
+		return [
+			heading,
+			`- 検証対象: ${state.name}`,
+			"- この検証のレポートはその変更を対象とする。",
+			VERIFY_TARGET_NO_RESELECT_RULE,
+		].join("\n");
+	}
+	if (state.kind === "candidates") {
+		return [heading, `- 候補: ${state.names.join("、")}`, VERIFY_TARGET_STOP_RULE].join("\n");
+	}
+	if (state.kind === "unresolved") {
+		return [heading, `- 対象を解決できない: ${state.reason}`, VERIFY_TARGET_STOP_RULE].join("\n");
+	}
+	return [heading, VERIFY_TARGET_STOP_RULE].join("\n");
+}
 
 /** Why the openspec CLI could not be started at all. The tool name is named once here. */
 export const OPENSPEC_CLI_UNAVAILABLE_REASON =

@@ -30,12 +30,17 @@ export type CaptureKind = "uncaught" | "rejection";
  */
 export type CapturePhase = "running" | "assembling" | "late";
 
-/** One capture, as the `tsrepl_cell` entry records it. No message text, no value. */
+/** One capture item, as the `tsrepl_cell` entry records it. No message text, no value. */
 export interface CaptureRecord {
 	kind: CaptureKind;
 	phase: CapturePhase;
 	/** Whether the async context named the cell that started the failure. */
 	attributed: boolean;
+	/**
+	 * How many failures this item stands for, 1 or more: failures sharing kind, phase, and attribution share
+	 * one item (spec: 後着の注記の集約).
+	 */
+	count: number;
 }
 
 /** Result of one `tool()` call inside a cell. No arguments and no tool output are recorded. */
@@ -86,10 +91,12 @@ export interface CellMetrics {
 	underscoreSet: boolean;
 	toolCalls: ToolCallRecord[];
 	/**
-	 * Failures the child caught that were attributed to this cell, in arrival order.
+	 * Capture items recorded on this cell's result. The late notices the child was holding come first (one
+	 * item per kind/phase/attribution group, in first-arrival order, covering other cells' failures and
+	 * failures with no proved source too); the failure that ended this cell is its own separate item.
 	 *
-	 * Only kind, phase, and attribution: no message text, no value, no stack. A cell that ran in the Pi
-	 * process itself has none, because nothing was caught.
+	 * Each item stands for `count` failures and carries only kind, phase, attribution, and count: no message
+	 * text, no value, no stack. A cell that ran in the Pi process itself has none, because nothing was caught.
 	 */
 	captures: CaptureRecord[];
 	/** Whether the cell's REPL state was lost with the child process. */

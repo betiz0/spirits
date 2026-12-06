@@ -123,7 +123,7 @@ export const MODEL_PURPOSES: readonly PurposeDefinition[] = [
 		purpose: "Give one role its own model and save it",
 		currentMechanism: "Core /model parser and default save keys",
 		alternative:
-			"/spirits-role <role> model <ref>: a merge-write of models.<role> into pi's global settings.json, under pi's file lock, read back after the reload",
+			"/spirits-role <role> model <ref>: a merge-write of models.<role> into the write target settings file — the project's .spirits/settings.json by default, the user's global settings.json with the leading global — under pi's file lock, read back after the reload",
 		difference:
 			"The selection is the target of a role, not the session's model; pi's own selection stays where /model put it",
 	},

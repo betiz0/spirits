@@ -229,7 +229,7 @@ const UNPINNED_PROMPT = "compat unpinned role prompt answer ok";
 /** The turn a step's own role setting is judged on. */
 const STEP_PROMPT = "compat step setting prompt answer ok";
 const STRONG_PROMPT = "compat strong prompt answer ok";
-/** The thinking level one `/spirits-role normal thinking <level>` line is asked to install. */
+/** The thinking level one `/spirits-role global normal thinking <level>` line is asked to install. */
 const MODEL_PURPOSE_LEVEL = "high";
 /** The turn that shows whether the role's thinking level reached the provider. */
 const MODEL_PURPOSE_PROMPT = "compat thinking level prompt answer ok";
@@ -1806,9 +1806,10 @@ async function main(): Promise<number> {
 							},
 							// A step setting is narrower than the step list's default role and than the lock, so the
 							// review step — whose listed default is strong — is asked to answer on normal. Only the
-							// setting can bring that request back from the strong model.
+							// setting can bring that request back from the strong model. `global` for the same reason
+							// the model-purpose writes carry it: an unapproved project save is inert over RPC.
 							{
-								requests: [promptCommand("step-set", `/spirits-role ${STRONG_PHASE_SKILL} role normal`)],
+								requests: [promptCommand("step-set", `/spirits-role global ${STRONG_PHASE_SKILL} role normal`)],
 								waitFor: () => false,
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
@@ -1880,6 +1881,11 @@ async function main(): Promise<number> {
 				// body the fake provider received, not in a value read off an extension call. The saved target is
 				// read through the dedicated Pi after its reload, because a Node read of the file would judge the
 				// harness's own view of disk rather than what pi loads into a new session.
+				//
+				// The writes carry `global` on purpose: a project save needs an approval that only the interactive
+				// TUI can give, and an RPC session can neither grant nor observe it, so the purpose rows that must
+				// be confirmed over RPC save to the user settings and read the keys back through `pi.getSettings()`.
+				// The project save and its approval are observed in the TUI verification instead.
 				const modelPurposePath = join(runner.workRoot, "purpose-model.json");
 				const levelProvider = startFakeProvider(
 					{ name: "tsrepl", arguments: { code: "return 1" } },
@@ -1900,13 +1906,18 @@ async function main(): Promise<number> {
 							// of these lines reloads the extension on its own.
 							{
 								requests: [
-									promptCommand("mp-target", `/spirits-role normal model ${COMPAT_PROVIDER}/${FAKE_MODEL_ID}`),
+									promptCommand(
+										"mp-target",
+										`/spirits-role global normal model ${COMPAT_PROVIDER}/${FAKE_MODEL_ID}`,
+									),
 								],
 								waitFor: () => false,
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
-								requests: [promptCommand("mp-level", `/spirits-role normal thinking ${MODEL_PURPOSE_LEVEL}`)],
+								requests: [
+									promptCommand("mp-level", `/spirits-role global normal thinking ${MODEL_PURPOSE_LEVEL}`),
+								],
 								waitFor: () => false,
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},

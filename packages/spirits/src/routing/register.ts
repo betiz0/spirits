@@ -14,6 +14,7 @@
 
 import type { ExtensionAPI, ExtensionContext, InputEvent, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { ThinkingLevel } from "../types/host.ts";
+import type { RoutingSettings } from "../config.ts";
 import { readRoutingSettings } from "../config.ts";
 import {
 	EXTENSION_MODE_RPC,
@@ -85,6 +86,19 @@ export interface RoutedRequest {
 	model: string;
 	/** Thinking level the request asked for, before pi rounded it to the model. */
 	thinkingLevel?: string;
+}
+
+/**
+ * Where the routing reads its effective role settings from.
+ *
+ * The entry composes the two settings files and the approval record and hands the overlay in here
+ * (design Decision 2 of `add-project-role-settings`); the routing layer stays ignorant of both, which
+ * is what keeps `routing` from importing `commands`. Absent, the routing reads Pi's merged settings
+ * the way it always has — the shape every test without a project layer drives.
+ */
+export interface RoutingSettingsSource {
+	/** The effective role settings, read per resolution and never cached. */
+	readSettings?: () => RoutingSettings;
 }
 
 /** Observers a host attaches to the routing decisions. */
@@ -177,7 +191,15 @@ function aheadCompaction(ctx: ExtensionContext): Promise<{ kind: "complete" } | 
 }
 
 /** Register `spirits/auto` and wire the step phase and the default role to it. */
-export function registerDualModelRouting(pi: ExtensionAPI, hooks: RoutingHooks = {}): RoutingRegistrationResult {
+export function registerDualModelRouting(
+	pi: ExtensionAPI,
+	hooks: RoutingHooks = {},
+	source: RoutingSettingsSource = {},
+): RoutingRegistrationResult {
+	// One reader for every `models.*` read the routing makes: the route, the session start's default
+	// role, and the fit gate's plan. The entry injects the layered overlay; absent, the merged
+	// settings Pi hands out are the single source, which is the shape the tests wire.
+	const readRoleSettings = source.readSettings ?? (() => readRoutingSettings(pi.getSettings()));
 	const phase = createRoutingPhase({
 		listCommands: () => pi.getCommands(),
 		hooks: {
@@ -198,7 +220,7 @@ export function registerDualModelRouting(pi: ExtensionAPI, hooks: RoutingHooks =
 		route: createRoutingRoute({
 			phase,
 			// Read per request: a settings edit or `/reload` takes effect on the next request.
-			readSettings: () => readRoutingSettings(pi.getSettings()),
+			readSettings: readRoleSettings,
 			guard,
 			// The gate's summary rule: only while its ahead compaction is in flight, and only for the
 			// `direct` request that carries the conversation being compacted (design Decision D4).
@@ -212,7 +234,7 @@ export function registerDualModelRouting(pi: ExtensionAPI, hooks: RoutingHooks =
 	});
 
 	pi.on("session_start", (event) => {
-		const { defaultRole } = readRoutingSettings(pi.getSettings());
+		const { defaultRole } = readRoleSettings();
 		// A reload is the one start that keeps the step in memory; every other start opens a conversation
 		// that never had it. The lock then reads as the default role, and the command surface — which owns
 		// the session records and runs on this event after this handler — puts back the lock and the step the
@@ -262,7 +284,7 @@ export function registerDualModelRouting(pi: ExtensionAPI, hooks: RoutingHooks =
 		const previous = latestSuccessfulModel(ctx.sessionManager.getBranch(), lookup).model;
 		const plan = resolveRequestPlan({
 			...(step ? { step } : {}),
-			settings: readRoutingSettings(raw),
+			settings: readRoleSettings(),
 			phaseRole: phase.current(),
 			lookup,
 			...(previous ? { previous: { model: previous } } : {}),

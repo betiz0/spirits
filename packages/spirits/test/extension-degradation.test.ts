@@ -287,7 +287,8 @@ test("a host that refuses agent_before_settle keeps the core and loses only veri
 
 // spec `opsx-intent` / 節を足さない条件: a host that refuses the layer's own subscription loses the
 // section, not the run. The intent layer subscribes right after the routing, so it is the first
-// `before_agent_start` subscription and the harness's own one still lands.
+// `before_agent_start` subscription; the harness's own section and the verify layer's target section
+// (design Decision 6 of the auto-select change) are subscribed after it and still land.
 class HostWithoutIntentSubscription extends FakePi {
 	beforeAgentStarts = 0;
 	override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
@@ -307,8 +308,9 @@ test("a host that refuses the intent subscription loses only that layer", async 
 	const pi = new HostWithoutIntentSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The harness subscription came after the refused one and is alive.
-	expect(pi.handlersFor("before_agent_start")).toBe(1);
+	// The two subscriptions that came after the refused one are alive: the harness's section and the
+	// verify layer's target section.
+	expect(pi.handlersFor("before_agent_start")).toBe(2);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -438,9 +440,9 @@ test("a host that refuses the completion subscription loses only that layer", as
 	const pi = new HostWithoutCompletionSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The six other `session_start` subscriptions (header, degraded notice, routing, commands, TODO
-	// panel, verify save) landed; only the completion's was refused.
-	expect(pi.handlersFor("session_start")).toBe(6);
+	// The seven other `session_start` subscriptions (header, degraded notice, the session cwd capture,
+	// routing, commands, TODO panel, verify save) landed; only the completion's was refused.
+	expect(pi.handlersFor("session_start")).toBe(7);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);

@@ -1,11 +1,14 @@
 /**
  * The verification target pin (design Decision 12): only exact listed change names take, only from
  * offered (user) input, and only **while nothing is pinned** — once fixed, the target never moves
- * (d-verify1 C-1). The model has no route to the pin — the interface itself is the guarantee the
- * test reads.
+ * (d-verify1 C-1). An omitted name auto-selects inside the change set (design Decision 1 of the
+ * auto-select change): one name pins without a confirmation round, several leave the choice to the
+ * answer, and an unreadable list stops without a candidate. The model has no route to the pin —
+ * the interface itself is the guarantee the test reads.
  */
 
 import { expect, test } from "bun:test";
+import { VERIFY_REPORT_NO_ACTIVE_CHANGES_REASON } from "../src/constants.ts";
 import { createVerifyPin } from "../src/verify/pin.ts";
 
 function pinWith(names: string[] | ((storeId: string | undefined) => string[])) {
@@ -15,7 +18,7 @@ function pinWith(names: string[] | ((storeId: string | undefined) => string[])) 
 		listChangeNames: async (storeId) => {
 			listCalls += 1;
 			seen.push(storeId);
-			return typeof names === "function" ? names(storeId) : names;
+			return { kind: "ok", names: typeof names === "function" ? names(storeId) : names };
 		},
 	});
 	return { pin, listCalls: () => listCalls, seen };
@@ -24,15 +27,16 @@ function pinWith(names: string[] | ((storeId: string | undefined) => string[])) 
 test("an exact listed name pins while un-pinned; anything else leaves it un-pinned", async () => {
 	const { pin } = pinWith(["alpha", "beta-change"]);
 
-	await pin.offer("それ");
+	// d-verify2 C-1: the offer carries its failure to the caller, not only the pin state.
+	expect(await pin.offer("それ")).toEqual({ kind: "not-listed" });
 	expect(pin.pinned()).toBeUndefined();
 
 	// A partial name is not a name.
-	await pin.offer("alph");
+	expect(await pin.offer("alph")).toEqual({ kind: "not-listed" });
 	expect(pin.pinned()).toBeUndefined();
 
 	// Whitespace around the name is the editor's, not the name's.
-	await pin.offer("  alpha\n");
+	expect(await pin.offer("  alpha\n")).toEqual({ kind: "pinned", name: "alpha" });
 	expect(pin.pinned()).toBe("alpha");
 });
 
@@ -48,7 +52,7 @@ test("once pinned, no offered line moves the target (d-verify1 C-1)", async () =
 
 	// The failure this pins down: another listed change, offered exactly, must NOT re-pin. Under
 	// the pre-fix pin this moved the target, sending alpha's report into beta's directory.
-	await pin.offer("beta-change");
+	expect(await pin.offer("beta-change")).toEqual({ kind: "frozen" });
 	expect(pin.pinned()).toBe("alpha");
 
 	// A frozen pin is free: it does not even consult the CLI again.
@@ -57,7 +61,7 @@ test("once pinned, no offered line moves the target (d-verify1 C-1)", async () =
 
 test("a blank line does not even consult the CLI", async () => {
 	const { pin, listCalls } = pinWith(["alpha"]);
-	await pin.offer("   ");
+	expect(await pin.offer("   ")).toEqual({ kind: "ignored" });
 	expect(listCalls()).toBe(0);
 	expect(pin.pinned()).toBeUndefined();
 });
@@ -172,10 +176,82 @@ test("clear drops the pin (session start, step end, restored step)", async () =>
 	expect(pin.storeId()).toBeUndefined();
 });
 
+// The omitted-name boundaries (task 1.1 of the auto-select change): one name pins without a
+// confirmation round, several answer with the candidates, and a failed or empty list stops without
+// substituting a candidate.
+
+test("an omitted name auto-selects the single active change", async () => {
+	const { pin, seen } = pinWith(["alpha"]);
+	const outcome = await pin.autoSelect();
+	expect(outcome).toEqual({ kind: "selected", name: "alpha" });
+	expect(pin.pinned()).toBe("alpha");
+	// No store on the opening line: the pin resolves nearest, like an offered name would.
+	expect(pin.storeId()).toBeUndefined();
+	expect(seen).toEqual([undefined]);
+});
+
+test("an omitted name with several changes answers the candidates and pins nothing", async () => {
+	const { pin } = pinWith(["alpha", "beta-change"]);
+	const outcome = await pin.autoSelect();
+	expect(outcome).toEqual({ kind: "candidates", names: ["alpha", "beta-change"] });
+	expect(pin.pinned()).toBeUndefined();
+	// The clarification still works: an exact answer pins, the auto-select opened no save destination.
+	await pin.offer("beta-change");
+	expect(pin.pinned()).toBe("beta-change");
+});
+
+test("an unreadable list leaves an omitted name unresolved, without a candidate", async () => {
+	const pin = createVerifyPin({
+		listChangeNames: async () => ({ kind: "error", reason: "the openspec CLI failed (exit 1): nope" }),
+	});
+	const outcome = await pin.autoSelect();
+	expect(outcome).toEqual({ kind: "unresolved", reason: "the openspec CLI failed (exit 1): nope" });
+	expect(pin.pinned()).toBeUndefined();
+	expect(pin.storeId()).toBeUndefined();
+});
+
+test("an empty list leaves an omitted name unresolved", async () => {
+	const { pin } = pinWith([]);
+	const outcome = await pin.autoSelect();
+	expect(outcome).toEqual({ kind: "unresolved", reason: VERIFY_REPORT_NO_ACTIVE_CHANGES_REASON });
+	expect(pin.pinned()).toBeUndefined();
+});
+
+// `--store` only is a name omission: the choice happens inside the held store's change set, and
+// the pin carries that store to the save (design Decision 1 of the auto-select change).
+test("an omitted name chooses inside the held store", async () => {
+	const { pin, seen } = pinWith((storeId) => (storeId === "s1" ? ["in-store"] : ["local-only", "local-two"]));
+	pin.rememberStore("s1");
+	const outcome = await pin.autoSelect();
+	expect(outcome).toEqual({ kind: "selected", name: "in-store" });
+	expect(pin.pinned()).toBe("in-store");
+	expect(pin.storeId()).toBe("s1");
+	expect(seen).toEqual(["s1"]);
+});
+
+test("a frozen pin costs no CLI call and does not re-choose", async () => {
+	const { pin, listCalls } = pinWith(["alpha", "beta-change"]);
+	await pin.offer("alpha");
+	const callsBefore = listCalls();
+	const outcome = await pin.autoSelect();
+	expect(outcome).toEqual({ kind: "selected", name: "alpha" });
+	expect(listCalls()).toBe(callsBefore);
+	expect(pin.pinned()).toBe("alpha");
+});
+
+test("an unreadable list leaves an exact offer un-pinned", async () => {
+	// The stop the spec asks for: a failed list is not read as "no match among names" alone — the
+	// exact name stays un-pinned and no candidate is substituted.
+	const pin = createVerifyPin({ listChangeNames: async () => ({ kind: "error", reason: "the CLI is down" }) });
+	expect(await pin.offer("alpha")).toEqual({ kind: "error", reason: "the CLI is down" });
+	expect(pin.pinned()).toBeUndefined();
+});
+
 test("the pin exposes no writer the model could reach", () => {
-	// `pinned`, `storeId`, `rememberStore`, `offer`, `clear` and nothing else: the facts that can
-	// move come only from offered lines of user input and from the opening line's store, and a
-	// listed name matched exactly is still the only thing that can pin while un-pinned.
-	const pin = createVerifyPin({ listChangeNames: async () => [] });
-	expect(Object.keys(pin).sort()).toEqual(["clear", "offer", "pinned", "rememberStore", "storeId"]);
+	// `pinned`, `storeId`, `rememberStore`, `offer`, `autoSelect`, `clear` and nothing else: the
+	// facts that can move come only from offered lines of user input, from the opening line's store
+	// and its omitted name, and a listed name matched exactly is still the only thing that can pin
+	// while un-pinned.
+	const pin = createVerifyPin({ listChangeNames: async () => ({ kind: "ok", names: [] }) });
+	expect(Object.keys(pin).sort()).toEqual(["autoSelect", "clear", "offer", "pinned", "rememberStore", "storeId"]);
 });

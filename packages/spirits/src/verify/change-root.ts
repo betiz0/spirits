@@ -45,8 +45,17 @@ export type ChangeRootResult = { kind: "ok"; changeRoot: string } | ResolveFailu
 /** Resolves one change name to its directory; `storeId` is only for an explicitly named store. */
 export type ChangeRootResolver = (changeName: string, storeId?: string) => Promise<ChangeRootResult>;
 
-/** The change names of one resolution: the named store's, or the nearest root's when none is named. */
-export type ChangeNameLister = (storeId?: string) => Promise<string[]>;
+/** What one change-name read answered: the names, or why the list could not be read. */
+export type ChangeNameList = { kind: "ok"; names: string[] } | { kind: "error"; reason: string };
+
+/**
+ * The change names of one resolution: the named store's, or the nearest root's when none is named.
+ *
+ * A failed CLI run is an error reason, not an empty list: the auto-select of an omitted target has
+ * to stop on the failure instead of reading it as "no change to choose" (design Decision 1 of the
+ * auto-select change).
+ */
+export type ChangeNameLister = (storeId?: string) => Promise<ChangeNameList>;
 
 /**
  * Run one openspec command through `Bun.spawn`, killing it at the timeout.
@@ -150,7 +159,8 @@ export function parseChangeNames(stdout: string): string[] {
 }
 
 /**
- * The exact change-name list the verification target is pinned against (design Decision 12):
+ * The exact change-name list the verification target is pinned against (design Decision 12), and
+ * the change set an omitted name auto-selects from (design Decision 1 of the auto-select change):
  * only a name in this list, matched whole, can pin a verification. The list is read from the same
  * store the save resolves against, so a store-only change pins and a change the store does not have
  * does not (d-verify3 C-1).
@@ -164,7 +174,9 @@ export function createOpenspecChangeNameLister(
 		const args = ["list", "--json"];
 		if (storeId !== undefined) args.push("--store", storeId);
 		const result = await run(args, timeoutMs);
-		if (result.kind !== "output") return [];
-		return parseChangeNames(result.stdout);
+		if (result.kind !== "output") return { kind: "error", reason: unusable(result) ?? OPENSPEC_CLI_UNAVAILABLE_REASON };
+		// A CLI answer without parseable names reads as an empty list, not a failure: the auto-select
+		// stops on it the same way it stops on an error, and an exact-name offer finds no match.
+		return { kind: "ok", names: parseChangeNames(result.stdout) };
 	};
 }

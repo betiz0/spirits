@@ -130,7 +130,7 @@ export class ChildRuntime {
 	readonly #storage = new AsyncLocalStorage<CellRecord>();
 	/** Host calls the parent is still running, keyed so a settle message can find its promise. */
 	readonly #waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
-	/** Failures that changed no cell's outcome, in arrival order, waiting for the next result. */
+	/** Capture items that changed no cell's outcome, in first-arrival order, waiting for the next result. */
 	readonly #notices: CaptureRecord[] = [];
 	#repl: Repl | undefined;
 	/** The session directory the parent last told this child about. */
@@ -268,11 +268,15 @@ export class ChildRuntime {
 		// arrivals. Anything else takes the phase of the cell being decided, so a rejection a running cell raised
 		// itself is not recorded as an escape (d-verify3 W-2).
 		const host = this.#current;
-		this.#notices.push({
-			kind,
-			phase: attributed || host === undefined || host.phase === "done" ? "late" : host.phase,
-			attributed,
-		});
+		const phase = attributed || host === undefined || host.phase === "done" ? "late" : host.phase;
+		// Aggregation happens where the failure is observed (design D1): a cell that keeps throwing adds to the
+		// count of the group it falls in, so the number of items stays at the number of distinct groups no matter
+		// how long the failures keep coming. Order is the first real arrival of each group (design D2).
+		const group = this.#notices.find(
+			(notice) => notice.kind === kind && notice.phase === phase && notice.attributed === attributed,
+		);
+		if (group === undefined) this.#notices.push({ kind, phase, attributed, count: 1 });
+		else group.count += 1;
 	}
 
 	async #runCell(command: CellCommand): Promise<void> {
@@ -312,7 +316,7 @@ export class ChildRuntime {
 				cellReport(command.id, started, run, command.code, result, {
 					outcome: "error",
 					underscoreSet: false,
-					captures: [...notices, { kind: captured.kind, phase: captured.phase, attributed: true }],
+					captures: [...notices, { kind: captured.kind, phase: captured.phase, attributed: true, count: 1 }],
 				}),
 			);
 			return;

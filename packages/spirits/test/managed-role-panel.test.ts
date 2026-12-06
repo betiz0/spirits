@@ -29,8 +29,13 @@ import {
 	ROLE_STATUS_KEY,
 	STEP_DEFINITIONS,
 } from "../src/constants.ts";
-import type { RoutingSettings } from "../src/config.ts";
+import type { IgnoredSetting, RoutingSettings } from "../src/config.ts";
 import { readIgnoredSettings, readRoutingSettings } from "../src/config.ts";
+
+/** The diagnostics scan of one settings object, the way the single-file path reads it. */
+function ignoredOf(raw: unknown): readonly IgnoredSetting[] {
+	return readIgnoredSettings({ user: { state: "content", content: raw } });
+}
 import { registerManagedCommands } from "../src/commands/register.ts";
 import {
 	missingStartersFor,
@@ -154,11 +159,12 @@ test("rows carry every required field", () => {
 	const { panel } = panelOf();
 	const rows = panel.rows();
 
-	// The lock, the two roles' model and thinking, and one row for every listed step: a step is a pair of
-	// settings shown as one setting, not two rows (spec 一覧のステップの行は 2 段で選ぶ). There is no action row
-	// and no separator, so every row carries a label, a description, a value, and candidates
-	// (spec `managed-commands` / 一覧の開閉, 区行は操作を受け付けない).
-	expect(rows).toHaveLength(1 + 2 * 2 + STEP_DEFINITIONS.length);
+	// The lock, the two roles' model and thinking, one row for every listed step, and the save target
+	// that closes the list: a step is a pair of settings shown as one setting, not two rows (spec
+	// 一覧のステップの行は 2 段で選ぶ). There is no action row and no separator, so every row carries a
+	// label, a description, a value, and candidates (spec `managed-commands` / 一覧の開閉,
+	// 区行は操作を受け付けない).
+	expect(rows).toHaveLength(1 + 2 * 2 + STEP_DEFINITIONS.length + 1);
 	for (const row of rows) {
 		expect(row.id.length).toBeGreaterThan(0);
 		expect(row.label.length).toBeGreaterThan(0);
@@ -172,17 +178,22 @@ test("rows carry every required field", () => {
 			expect(row.values.at(-1)).toBe("unset");
 			expect(row.accepted?.at(-1)).toBe("unset");
 		}
-		// Every row but the lock names the setting it changes: a role's item by its own id, a step by the
-		// two halves its submenu writes.
+		// Every row but the lock and the save target names the setting it changes: a role's item by its own
+		// id, a step by the two halves its submenu writes. The save target chooses where the edits write
+		// and names no setting of its own (spec `managed-commands` / 一覧は保存先を切り替えられる).
 		if (row.step !== undefined) {
 			for (const item of ["role", "thinking"]) expect(rowSetting(`${row.id}.${item}`)).toBeDefined();
-		} else if (row.id !== "lock") {
+		} else if (row.id !== "lock" && row.id !== "save-target") {
 			expect(rowSetting(row.id)).toBeDefined();
 		}
 	}
-	// The lock leads, and it is the only row that names no setting of its own.
+	// The lock leads, and the save target closes the list on the project by default.
 	expect(rows[0]?.id).toBe("lock");
+	expect(rows.at(-1)?.id).toBe("save-target");
+	expect(rows.at(-1)?.currentValue).toBe("project");
+	expect(rows.at(-1)?.values).toEqual(["project", "user"]);
 	expect(rowSetting("lock")).toBeUndefined();
+	expect(rowSetting("save-target")).toBeUndefined();
 
 	// The rows the spec lists by name are all there.
 	const ids = rows.map((row) => row.id);
@@ -230,7 +241,7 @@ test("an unusable target row names the model that answers", () => {
 	// refused to read, and only the ignored list says so.
 	const unreadable = panelOf({
 		settings: { ...SETTINGS, strong: undefined },
-		ignored: [{ path: "models.strong", reason: "is not a model reference" }],
+		ignored: [{ path: "models.strong", reason: "is not a model reference", scope: "user" }],
 	});
 	expect(rowOf(unreadable.panel, "strong.model").description).toContain("cannot read");
 	expect(rowOf(unreadable.panel, "strong.model").description).toContain("is not a model reference");
@@ -242,7 +253,7 @@ test("an unusable target row names the model that answers", () => {
 test("an unreadable normal still names the answering model", () => {
 	const { panel } = panelOf({
 		lookup: registry([FAKE_MODEL, FAKE_STRONG]),
-		ignored: [{ path: "models.normal", reason: "not a model reference" }],
+		ignored: [{ path: "models.normal", reason: "not a model reference", scope: "user" }],
 	});
 
 	const description = rowOf(panel, "normal.model").description;
@@ -261,7 +272,7 @@ test("an unreadable strong row names the model a strong request runs on", () => 
 	const { panel } = panelOf({
 		settings: readRoutingSettings(raw),
 		lookup: registry([deep], ["deep-fake"]),
-		ignored: readIgnoredSettings(raw),
+		ignored: ignoredOf(raw),
 	});
 
 	const description = rowOf(panel, "strong.model").description;
@@ -277,7 +288,7 @@ test("an unreadable strong row with no normal still says nothing answers", () =>
 	const raw = { models: { strong: 42, normal: 42 } };
 	const { panel } = panelOf({
 		settings: readRoutingSettings(raw),
-		ignored: readIgnoredSettings(raw),
+		ignored: ignoredOf(raw),
 	});
 
 	const description = rowOf(panel, "strong.model").description;
@@ -295,7 +306,7 @@ test("an unreadable strong row names its substitute in the conditional while the
 	const { panel } = panelOf({
 		settings: readRoutingSettings(raw),
 		lookup: registry([deep], ["deep-fake"]),
-		ignored: readIgnoredSettings(raw),
+		ignored: ignoredOf(raw),
 		routingOff: true,
 		currentModel: "deep-fake/a",
 	});
@@ -973,9 +984,11 @@ test("every row leads with the routing being off and answers in the conditional"
 		settings: { ...SETTINGS, steps: { "opsx-propose": { role: "strong", thinking: "high" } } },
 	});
 
-	// Every row on the screen is a setting now, so every row carries the resolution rules' answer and states
-	// the routing being off once when it is off, which is the next case's business.
+	// Every settings row on the screen carries the resolution rules' answer and states the routing being
+	// off once when it is off, which is the next case's business. The save row names where edits write,
+	// not a resolution, so it carries no lead.
 	for (const row of panel.rows()) {
+		if (row.id === "save-target") continue;
 		expect(row.description.startsWith("routing is off while compat-fake/fake-model is selected;")).toBe(true);
 	}
 
@@ -1016,7 +1029,7 @@ test("the strong warning on the strong row and a strong step row stays condition
 	const { panel } = panelOf({
 		settings: { ...readRoutingSettings(raw), steps: { "opsx-propose": { role: "strong" } } },
 		lookup: registry([FAKE_MODEL]),
-		ignored: readIgnoredSettings(raw),
+		ignored: ignoredOf(raw),
 		routingOff: true,
 		currentModel: "compat-fake/fake-model",
 	});
@@ -1491,6 +1504,7 @@ test("a row states the routing being off once and says nothing about the scope",
 	});
 
 	for (const row of panel.rows()) {
+		if (row.id === "save-target") continue;
 		expect(row.description.match(/routing is off/g)).toHaveLength(1);
 		expect(row.description).not.toContain("scope");
 		expect(row.description).not.toContain("enabledModels");
@@ -2327,4 +2341,236 @@ test("a step submenu shows the level list after the role list", () => {
 	// The level list is showing on the same submenu, and closing it is the one close the row owns.
 	submenu.handleInput?.(ESCAPE);
 	expect(closed).toBe(1);
+});
+
+// ---------------------------------------------------------------------------
+// The save target row (design Decision 6 of `add-project-role-settings`)
+// ---------------------------------------------------------------------------
+
+// spec scenario "既定の書き込み先はプロジェクト" and "保存先をユーザーに切り替えて編集する": the row
+// routes the list's edits — the default writes the project file, the chosen user target routes the
+// next edit to the user's writers, and choosing the target itself writes no setting and moves no lock.
+test("the save row routes edits to the scope it chose", () => {
+	const locked: Array<{ path: readonly string[]; value: unknown; scope: string }> = [];
+	const locks: string[] = [];
+	const { panel } = panelOf(
+		{},
+		{
+			lockRole: (role) => locks.push(role),
+			patchSettingsPath: (path, value, scope) => locked.push({ path, value, scope }),
+		},
+	);
+
+	// The default edit writes the project file.
+	panel.edit("strong.model", "compat-fake/fake-model");
+	// Choosing the user target is not a settings write: nothing landed, no lock moved, and the row
+	// shows the choice.
+	const switched = panel.edit("save-target", "user");
+	expect(switched.saved).toBe(true);
+	expect(switched.wrote).toEqual([]);
+	expect(locks).toEqual([]);
+	expect(rowOf(panel, "save-target").currentValue).toBe("user");
+	// The next edit writes the user file.
+	panel.edit("strong.model", "compat-fake/fake-strong");
+
+	expect(locked).toEqual([
+		{ path: ["models", "strong"], value: "compat-fake/fake-model", scope: "project" },
+		{ path: ["models", "strong"], value: "compat-fake/fake-strong", scope: "user" },
+	]);
+});
+
+// spec scenario "開き直すとプロジェクトに戻る": the scope lives on the panel, so a list that opens
+// again starts on the project whatever the last opening chose.
+test("reopening the list starts on the project again", () => {
+	const { panel: first } = panelOf();
+	first.edit("save-target", "user");
+	expect(rowOf(first, "save-target").currentValue).toBe("user");
+
+	const { panel: second } = panelOf();
+	expect(rowOf(second, "save-target").currentValue).toBe("project");
+});
+
+// spec scenario "行は出どころと承認状態を示す": the settings rows name the file each effective value
+// came from and the approval state of the project settings, and a project with no file names neither.
+test("rows name where the effective values come from and the approval state", () => {
+	const project = { path: "/work/.spirits/settings.json", present: true };
+	const { panel } = panelOf({
+		settings: { ...SETTINGS, normal: { provider: "compat-fake", modelId: "fake-model" }, thinking: { strong: "high" } },
+		provenance: { normal: "project", strong: "user", thinking: { strong: "user" } },
+		project: { ...project, approval: { state: "approved" } },
+	});
+
+	// The model rows carry the resolution's source, which names the file, and the approval sentence.
+	expect(rowOf(panel, "normal.model").description).toContain("(project models.normal)");
+	expect(rowOf(panel, "strong.model").description).toContain("user models.strong");
+	for (const id of ["normal.model", "strong.model", "normal.thinking", "strong.thinking", "step:opsx-propose"]) {
+		expect(rowOf(panel, id).description).toContain("The project settings are approved.");
+	}
+	// The level row names the file its level came from; a level the session holds names no file.
+	expect(rowOf(panel, "strong.thinking").description).toContain("(user models.thinking.strong)");
+	expect(rowOf(panel, "normal.thinking").description).not.toContain("models.thinking.normal");
+
+	// An unapproved project says routing does not read it; an expired one says the change.
+	const unapproved = panelOf({
+		settings: { ...SETTINGS },
+		project: { ...project, approval: { state: "unapproved" } },
+	});
+	expect(rowOf(unapproved.panel, "strong.model").description).toContain(
+		"The project settings are not approved, so routing does not read them.",
+	);
+	const expired = panelOf({
+		settings: { ...SETTINGS },
+		project: { ...project, approval: { state: "expired", reason: "the file changed since it was approved" } },
+	});
+	expect(rowOf(expired.panel, "strong.model").description).toContain(
+		"The project settings changed since they were approved, so routing does not read them.",
+	);
+	// No project file: no approval sentence, because there is nothing to approve.
+	const absent = panelOf({
+		settings: { ...SETTINGS },
+		project: { path: "/work/.spirits/settings.json", present: false, approval: { state: "unapproved" } },
+	});
+	expect(rowOf(absent.panel, "strong.model").description).not.toContain("project settings");
+});
+
+// d-verify1 C-5: the row's value is what the file holds once the edit landed, while the description
+// and the resolution keep reading the settings the routing reads — the approved ones. A production
+// reader answers with the pre-edit effective value until the approval (an unapproved project file
+// takes no part), and the row must not hide what the user just saved behind it.
+test("a landed edit shows its saved value while the description keeps the approved resolution", () => {
+	const { panel } = panelOf({
+		settings: {
+			defaultProvider: "compat-fake",
+			defaultModelId: "fake-model",
+			strong: { provider: "compat-fake", modelId: "fake-strong" },
+			normal: { provider: "compat-fake", modelId: "fake-model" },
+		},
+		provenance: { normal: "user" },
+		project: { path: "/work/.spirits/settings.json", present: true, approval: { state: "unapproved" } },
+	});
+
+	expect(rowOf(panel, "normal.model").currentValue).toBe("compat-fake/fake-model");
+	panel.edit("normal.model", "compat-fake/fake-strong");
+
+	// The value is the saved one; the description still resolves from the approved settings.
+	expect(rowOf(panel, "normal.model").currentValue).toBe("compat-fake/fake-strong");
+	expect(rowOf(panel, "normal.model").description).toContain("(user models.normal)");
+	expect(rowOf(panel, "normal.model").description).toContain("compat-fake/fake-model");
+
+	// A step edit lands the same way: the pair shows the saved half beside the other half.
+	panel.edit("step:opsx-propose.role", "strong");
+	expect(rowOf(panel, "step:opsx-propose").currentValue).toBe("strong / unset");
+
+	// An unset shows the row's own unset spelling.
+	panel.edit("normal.model", "unset");
+	expect(rowOf(panel, "normal.model").currentValue).toBe("pi default");
+});
+
+// d-verify1 C-6: the level row names the file of the key the adopted level actually rides on. Strong
+// with no target to run on runs normal, so its row carries normal's level and normal's provenance —
+// naming strong's key would name a setting no request carries.
+test("the level row names the key the adopted level came from", () => {
+	const { panel } = panelOf({
+		settings: {
+			defaultProvider: "compat-fake",
+			defaultModelId: "fake-model",
+			// strong is configured but the catalog cannot use it, so strong requests run normal.
+			strong: { provider: "compat-fake", modelId: "missing" },
+			thinking: { normal: "low", strong: "high" },
+		},
+		provenance: { thinking: { normal: "user", strong: "project" } },
+		lookup: registry([FAKE_MODEL]),
+	});
+
+	// The strong level row: strong runs normal, so the level is normal's `low` from the user's file,
+	// and strong's own key — which no request carries here — is not named.
+	const description = rowOf(panel, "strong.thinking").description;
+	expect(description).toContain("carry low");
+	expect(description).toContain("(user models.thinking.normal)");
+	expect(description).not.toContain("models.thinking.strong");
+
+	// The normal row is unchanged by the fallback: it names its own key.
+	expect(rowOf(panel, "normal.thinking").description).toContain("(user models.thinking.normal)");
+});
+
+// spec scenario "一覧を見て戻れば承認される" and "閉じるときの内容はすべて承認される": closing the
+// list approves the project settings' content at that moment — a browse that changed nothing approves
+// the same way, and it costs no reload because no setting moved.
+test("closing the list approves the project settings", async () => {
+	const approvals: number[] = [];
+	const context = fakeCommandContext({ available: [AUTO, FAKE_MODEL, FAKE_STRONG], model: AUTO });
+	const panel = new RolePanel(
+		() => snapshot(),
+		{ lockRole: () => {}, patchSettings: () => {}, patchSettingsPath: () => {}, settingsPathExists: () => true, deleteSettingsPathIfPresent: () => true },
+	);
+
+	const reloaded = await openRolePanel(context.ctx, panel, {
+		onClose: () => {
+			approvals.push(1);
+		},
+	});
+
+	expect(approvals).toHaveLength(1);
+	// Nothing was edited, so no reload; the approval stands on its own.
+	expect(reloaded).toBe(false);
+});
+
+// spec scenario "一覧での編集は承認を新しい内容へ進める" on the failure half: an edit the file refuses
+// never reached the file, so it is not in the approved content — and the approval of what the file
+// does hold happens anyway (spec `managed-commands` / プロジェクトの role 設定の適用には承認が要る).
+test("a failed edit does not hold the close-time approval back", async () => {
+	const approvals: number[] = [];
+	const context = fakeCommandContext({
+		available: [AUTO, FAKE_MODEL, FAKE_STRONG],
+		model: AUTO,
+		onCustom: (component) => {
+			const list = component as ScreenList;
+			// One edit the file refuses; the reason rides on the row, and the screen still closes. The
+			// row holds `compat-fake/fake-strong`, so one step up is the other model: a write, not the
+			// unset that would take the delete path instead.
+			list.selectItem("strong.model");
+			list.handleInput(ENTER);
+			list.handleInput(UP);
+			list.handleInput(ENTER);
+			expect(screenText(list)).toContain("not saved:");
+		},
+	});
+	const panel = new RolePanel(
+		() => snapshot(),
+		{
+			lockRole: () => {},
+			patchSettings: () => {},
+			patchSettingsPath: () => {
+				throw new Error("EACCES: the settings file is read-only");
+			},
+			settingsPathExists: () => true,
+			deleteSettingsPathIfPresent: () => true,
+		},
+	);
+
+	await openRolePanel(context.ctx, panel, {
+		onClose: () => {
+			approvals.push(1);
+		},
+	});
+
+	expect(approvals).toHaveLength(1);
+});
+
+// spec scenario "保存先をユーザーに切り替えて編集する" on the screen: choosing the target changes the
+// row and writes no setting, so closing the screen costs no reload.
+test("choosing the save target on the screen writes nothing and reloads nothing", async () => {
+	const run = await driveScreen((list) => {
+		// The row closes the list, past the visible window: selecting it brings it into view.
+		list.selectItem("save-target");
+		expect(rowValueOn(screenText(list), "save to")).toBe("project");
+		list.handleInput(ENTER);
+		// The candidate list offers the two targets with the row's own value preselected.
+		list.handleInput(DOWN);
+		list.handleInput(ENTER);
+		expect(rowValueOn(screenText(list), "save to")).toBe("user");
+	});
+
+	expect(run.written).toEqual([]);
+	expect(run.reloads).toBe(0);
 });

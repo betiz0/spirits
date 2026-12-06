@@ -10,7 +10,7 @@
 
 import { expect, test } from "bun:test";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asExtensionApi, fakeModel, slashCommandInfo } from "./host/fake-pi.ts";
@@ -18,7 +18,9 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
 import { COMMAND_SPIRITS_ROLE, MODEL_ROLE_NORMAL, PI_VIRTUAL_MODEL_API, ROLE_ENTRY_TYPE, STEP_ENTRY_TYPE } from "../src/constants.ts";
 import { readRoutingSettings } from "../src/config.ts";
-import { patchSettingsFile, patchSettingsPath, readSettingsFile } from "../src/commands/settings-store.ts";
+import { approveRoleSettings, readProjectContent } from "../src/commands/role-approvals.ts";
+import { createRoleSettingsReader } from "../src/commands/role-settings.ts";
+import { patchSettingsFile, patchSettingsPath, projectSettingsPath, readSettingsFile } from "../src/commands/settings-store.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import { formatRoleStatus, routingModelAvailable } from "../src/commands/role.ts";
 import type { RoleStatusReport } from "../src/commands/role.ts";
@@ -713,6 +715,154 @@ test("a lock taken from the list outlives the reload over a project's default ro
 	// The list reopened on the same branch and the same settings answers with the same lock the report does.
 	const reopened = await driveScreen(() => {}, { settings: reloaded, branch });
 	expect(rowValueOn(reopened.text(), "role lock")).toBe("strong");
+});
+
+// ---------------------------------------------------------------------------
+// The layered reader: the write target, the approval state, and the item provenance
+// ---------------------------------------------------------------------------
+
+/**
+ * A wiring on the layered reader: real temp files for the user settings, the project settings, and the
+ * approvals record, composed by `createRoleSettingsReader` the way the entry composes them. Pi's own
+ * keys stay on a fixed object, because that is where the product reads them from.
+ */
+function wireLayered(options: {
+	/** The user settings file's content. */
+	user?: Record<string, unknown>;
+	/** The project settings file's content, written before the first read. */
+	project?: Record<string, unknown>;
+	/** Approve the project content before the first read, the way closing the list would. */
+	approve?: boolean;
+	lastRequest?: boolean;
+} = {}) {
+	const dir = mkdtempSync(join(tmpdir(), "spirits-status-layered-"));
+	const cwd = join(dir, "work");
+	mkdirSync(join(cwd, ".spirits"), { recursive: true });
+	const userPath = join(dir, "user-settings.json");
+	const approvalsPath = join(dir, "role-approvals.json");
+	if (options.user !== undefined) writeFileSync(userPath, JSON.stringify(options.user), "utf8");
+	if (options.project !== undefined) writeFileSync(projectSettingsPath(cwd), JSON.stringify(options.project), "utf8");
+	const reader = createRoleSettingsReader({
+		getPiSettings: () => ({ defaultProvider: "compat-fake", defaultModel: "fake-model" }),
+		cwd: () => cwd,
+		userPath: () => userPath,
+		approvalsPath,
+	});
+	if (options.approve === true)
+		approveRoleSettings({ cwd, content: readProjectContent(projectSettingsPath(cwd)), approvalsPath });
+
+	const pi = new FakePi();
+	const phase = createRoutingPhase();
+	phase.restoreLock(reader.readRouting().defaultRole ?? MODEL_ROLE_NORMAL);
+	registerManagedCommands(asExtensionApi(pi), {
+		phase,
+		readSettings: reader.readRouting,
+		roleSettings: reader,
+		patchSettings: () => {},
+		patchSettingsPath: () => {},
+		...(options.lastRequest === false ? {} : { lastRequest: () => ({ role: "normal", model: "compat-fake/fake-model" }) }),
+	});
+	return { pi, cwd, projectPath: projectSettingsPath(cwd), approvalsPath };
+}
+
+// spec scenario "status は保存先と承認状態を出す": the report names where a change writes and that
+// the project file is not approved, and the resolution comes from the user settings instead.
+test("status names the write target and the unapproved project settings", async () => {
+	const { pi, projectPath } = wireLayered({
+		user: { models: { normal: "compat-fake/fake-model" } },
+		project: { models: { strong: "compat-fake/fake-strong" } },
+	});
+
+	const report = await status(pi, { authedProviders: ["compat-fake"] });
+
+	expect(report).toContain(`write target: project (${projectPath})`);
+	expect(report).toContain("project settings: unapproved");
+	// The unapproved strong takes no part: normal answers from the user file, with its file named.
+	expect(report).toContain("normal: compat-fake/fake-model (user models.normal)");
+	expect(report).toContain("strong: unset (models.strong is not set");
+});
+
+// The approved half of the same reading: the resolution comes from the project, and the report says
+// the approval stands and where each item came from.
+test("status names the approved project settings and their provenance", async () => {
+	const { pi } = wireLayered({
+		user: { models: { strong: "compat-fake/fake-strong" } },
+		project: { models: { normal: "compat-fake/fake-model" } },
+		approve: true,
+	});
+
+	const report = await status(pi, { authedProviders: ["compat-fake"] });
+
+	expect(report).toContain("project settings: approved");
+	expect(report).toContain("normal: compat-fake/fake-model (project models.normal)");
+	expect(report).toContain("strong: compat-fake/fake-strong (user models.strong)");
+});
+
+// spec scenario "status は失効を未承認と区別して出す": an approved file that changed reports expired,
+// not unapproved, and the resolution falls to the user settings or Pi's default.
+test("status distinguishes expired from unapproved", async () => {
+	const wired = wireLayered({
+		user: { models: { normal: "compat-fake/fake-model" } },
+		project: { models: { strong: "compat-fake/fake-strong" } },
+		approve: true,
+	});
+	expect(await status(wired.pi, { authedProviders: ["compat-fake"] })).toContain("project settings: approved");
+
+	// An external edit: the approval no longer covers the content.
+	writeFileSync(wired.projectPath, JSON.stringify({ models: { strong: "compat-fake/fake-model" } }), "utf8");
+	const report = await status(wired.pi, { authedProviders: ["compat-fake"] });
+
+	expect(report).toContain("project settings: expired");
+	expect(report).not.toContain("project settings: unapproved");
+	expect(report).toContain("strong: unset (models.strong is not set");
+});
+
+// spec scenario "設定値の不正区別" on both files: the same key wrong in the project file and in the
+// user's is reported twice, once per file, because the fix lives in each file that holds it.
+test("status reports unreadable values per file", async () => {
+	const { pi } = wireLayered({
+		user: { models: { strong: 42 } },
+		project: { models: { strong: true } },
+		approve: true,
+	});
+
+	const report = await status(pi, { authedProviders: ["compat-fake"] });
+
+	expect(report).toContain("ignored settings:");
+	expect(report).toContain("project models.strong: not a provider/id or model id");
+	expect(report).toContain("user models.strong: not a provider/id or model id");
+});
+
+// W-1 of `add-project-role-settings` (d-verify1) "別 cwd での global 読み戻し": a global save lands
+// in the user file, which is not keyed by working directory, so a session in another directory reads
+// the same default role back. The project file stays keyed to its own directory: A's approval answers
+// for A alone, and B — with no project file of its own — never sees it.
+test("a global save reads back from another working directory", () => {
+	const dir = mkdtempSync(join(tmpdir(), "spirits-status-global-"));
+	const cwdA = join(dir, "work-a");
+	const cwdB = join(dir, "work-b");
+	mkdirSync(join(cwdA, ".spirits"), { recursive: true });
+	mkdirSync(cwdB, { recursive: true });
+	const userPath = join(dir, "user-settings.json");
+	const approvalsPath = join(dir, "role-approvals.json");
+	// `/spirits-role global strong` writes the user file; cwd A holds a project file of its own.
+	writeFileSync(userPath, JSON.stringify({ models: { role: "strong" } }), "utf8");
+	writeFileSync(projectSettingsPath(cwdA), JSON.stringify({ models: { role: "normal" } }), "utf8");
+
+	const readerFor = (cwd: string) =>
+		createRoleSettingsReader({ getPiSettings: () => ({}), cwd: () => cwd, userPath: () => userPath, approvalsPath });
+
+	// B has no project file: the global default role answers, with no approval anywhere.
+	expect(readerFor(cwdB).readRouting().defaultRole).toBe("strong");
+
+	// A's project file is unapproved: the user's default role answers there too.
+	expect(readerFor(cwdA).readRouting().defaultRole).toBe("strong");
+
+	// A approves its own content: the project answers for A alone.
+	approveRoleSettings({ cwd: cwdA, content: readProjectContent(projectSettingsPath(cwdA)), approvalsPath });
+	expect(readerFor(cwdA).readRouting().defaultRole).toBe("normal");
+	// B is untouched by A's approval: the approvals record is keyed per working directory.
+	expect(readerFor(cwdB).readRouting().defaultRole).toBe("strong");
 });
 
 // The report is a pure function of its input, which is what lets the wording be checked without a host.

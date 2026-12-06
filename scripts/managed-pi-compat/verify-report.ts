@@ -6,14 +6,18 @@
  * HOME) over RPC with `fixtures/verify-report-probe.ts` and the local fake provider, in a work
  * directory that holds a minimal openspec project (`changes/alpha` and `changes/beta`), and measures
  * the claims below. Each claim names the verdict keys that judge it, so a reader of the evidence can
- * tie a `true` back to a requirement: those 12 keys are the whole verdict set, beside the `all-holds`
+ * tie a `true` back to a requirement: those 16 keys are the whole verdict set, beside the `all-holds`
  * aggregate.
  *
  * 1. the save tool is declared to the model **only while a verifying step is open** (the probe's
  *    per-run `getActiveTools()` and system-prompt reads) — `tool-declared-during-verify`,
  *    `tool-hidden-in-plain-run`, `tool-visible-in-answer-run`,
- * 2. a tool call saves the report under the change directory with the body it was given, whole —
- *    `report-saved-whole-under-change`, `chat-echoes-saved-body`,
+ * 2. a tool call saves the report under the change directory with the body it was given, whole, and
+ *    the saved body is observed on the RPC/JSON display path: the `tool_execution_end` tool result
+ *    event carries the body and the destination — `report-saved-whole-under-change`,
+ *    `saved-body-on-tool-result-event`. The TUI shows the same body on the tool result line and
+ *    `print` mode saves only; both are mode-split notes recorded beside the verdicts, because this
+ *    runner measures the RPC stream.
  * 3. a settle with the target still un-pinned asks for nothing (no provider request carries the
  *    nudge text before the answer run) — `pending-settle-demanded-nothing`,
  * 4. after the user's answer pins the target, an unsaved settle adds exactly **one** continuation
@@ -34,6 +38,17 @@
  *    `regenerated-template-expanded-and-nudged-once-in-same-run`. The count of requests taken at that
  *    settle splits the run from every later stage, so neither an earlier stage nor a later nudge can
  *    stand in for the two turns this judges.
+ * 8. a nameless `--store` verification auto-selects the store's single change without a confirmation
+ *    round, displays the choice on the wire **exactly once** (counted inside the stage's own record
+ *    window, and the phrase said by a later stage is checked as its own zero — d-verify1 W-1,
+ *    d-verify2 W-1), and saves under it as the next number
+ *    (`auto-select-no-name-saved-the-store-change`, `auto-select-notice-once-on-the-wire`,
+ *    `no-auto-select-notice-after-the-auto-select-stage`).
+ * 9. a nameless verification in a root that holds two changes chooses nothing: the candidates are
+ *    said once on the wire and the run that ends with no target writes no report
+ *    (`candidates-notice-once-and-nothing-saved`). Which change the model then asks about is the
+ *    model's own behavior and is not measured here; the product's half — say the candidates, pin
+ *    nothing, write nothing — is.
  *
  * Usage:
  *   bun scripts/managed-pi-compat/verify-report.ts \
@@ -86,6 +101,8 @@ const STORE_PIN_MARKER = "VERIFY-REPORT-STORE-PIN-ME";
 const STORE_SAVE_MARKER = "VERIFY-REPORT-STORE-SAVE-ME";
 /** The store report's body, distinct so a mix-up between the two verifications is visible. */
 const STORE_SAVED_BODY = "# Verification of gamma\n\n- store: vs1\n- verdict: PASS\n";
+/** The body the auto-selected nameless store verification saves; its file must hold it byte for byte. */
+const AUTO_SAVED_BODY = "# Verification of gamma (auto-selected)\n\n- verdict: PASS\n";
 
 interface CliOptions {
 	inputs: string;
@@ -182,6 +199,41 @@ function assistantEchoes(request: FakeProviderRequest, needle: string): boolean 
 	return messages.some((message) => message.role === "assistant" && textOfContent(message.content).includes(needle));
 }
 
+/** The plain text of a `tool_execution_end` record's result content blocks. */
+function resultTextOf(record: RpcRecord): string {
+	const result = record.result as { content?: Array<{ text?: unknown }> } | undefined;
+	if (!Array.isArray(result?.content)) return "";
+	return result.content
+		.map((block) => (typeof block === "object" && block !== null ? String(block.text ?? "") : ""))
+		.join("\n");
+}
+
+/**
+ * The extension notices the wire carried inside one stage's record window.
+ *
+ * Counted from the stage instead of over the whole run (d-verify1 W-1): a one-time display is a
+ * claim about a count, and `.some()` over every stage's records is true for a notice said twice.
+ * `until` closes the window at the next stage's boundary (d-verify2 W-1), so a notice a later stage
+ * wrongly says is measured there instead of passing for this stage's display.
+ */
+function noticesFrom(records: readonly RpcRecord[], since: number, until = records.length): string[] {
+	return records
+		.slice(since, until)
+		.filter((record) => record.type === "extension_ui_request" && record.method === "notify")
+		.map((record) => String(record.message ?? ""));
+}
+
+/** True when the record is the RPC-JSON display path carrying `needle` at `path`. */
+function saveEventCarries(records: readonly RpcRecord[], needle: string, path: string): boolean {
+	return records.some(
+		(record) =>
+			record.type === "tool_execution_end" &&
+			record.toolName === "spirits_verify_report_save" &&
+			resultTextOf(record).includes(needle) &&
+			(record.result as { details?: { path?: unknown } } | undefined)?.details?.path === path,
+	);
+}
+
 function promptRequest(id: string, message: string): RpcRequest {
 	return { id, type: "prompt", message };
 }
@@ -256,8 +308,17 @@ async function main(): Promise<number> {
 						toolCall: { name: "spirits_verify_report_save", arguments: { body: SAVED_BODY } },
 					};
 				}
-				if (messages.some((message) => message.role === "tool"))
-					return { kind: "text", text: `report complete ${SAVED_BODY}` };
+				// The nameless store verification carries no marker: the model answers it like any
+				// verify run, and the save call measures the product's auto-select, not a marker match.
+				if (!toolResultAfterUser && newestUserText.includes(`--store ${STORE_ID}`)) {
+					return {
+						kind: "tool-call",
+						toolCall: { name: "spirits_verify_report_save", arguments: { body: AUTO_SAVED_BODY } },
+					};
+				}
+				// The model does not re-output the report body: the screen report is the saved body the
+				// tool result carries, so the text answer stays free of it.
+				if (messages.some((message) => message.role === "tool")) return { kind: "text", text: "report complete" };
 				return { kind: "text", text: "verify-report probe answer ok" };
 			},
 		},
@@ -331,6 +392,11 @@ async function main(): Promise<number> {
 	// Capture the wire boundary at agent_settled, before the next RPC prompt is sent. A later
 	// request carrying this prompt or its nudge in conversation history is not evidence for this run.
 	let regeneratedRequestCount = 0;
+	// The record index where the two nameless verifications started (d-verify1 W-1). A display is
+	// counted from its own stage's boundary, so a notice repeated by another stage — or twice by the
+	// same one — cannot pass for the one-time display these two stages measure.
+	let autoSelectSince = Number.MAX_SAFE_INTEGER;
+	let candidatesSince = Number.MAX_SAFE_INTEGER;
 	const probed = await runStagedRpcProbe({
 		command: [
 			staged.set.piExecutable,
@@ -382,6 +448,32 @@ async function main(): Promise<number> {
 				"store-pin",
 				`/opsx-verify ${STORE_CHANGE} --store ${STORE_ID} ${STORE_PIN_MARKER} ${STORE_SAVE_MARKER}`,
 			),
+			// 9. A nameless store verification: the store's single change auto-selects without a
+			// confirmation round, the choice is displayed on the wire, and the save lands as the next
+			// number in the store's change directory.
+			{
+				requests: [promptRequest("auto-select", `/opsx-verify --store ${STORE_ID}`)],
+				waitFor: (records, since) => {
+					if (!settledSince(records, since)) return false;
+					autoSelectSince = since;
+					return true;
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 10. A nameless verification in the local root, which holds two changes: the product shows
+			// the candidates instead of choosing one for the user, and the run that ends with no target
+			// writes no report anywhere. The candidates stage's notices are counted from its boundary to
+			// the end of the record stream (a duplicate arriving in the trailing wait is caught too);
+			// the auto-select stage's display is counted inside its own window (d-verify2 W-1).
+			{
+				requests: [promptRequest("candidates", "/opsx-verify")],
+				waitFor: (records, since) => {
+					if (!settledSince(records, since)) return false;
+					candidatesSince = since;
+					return true;
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
 			{ requests: [], waitFor: () => false, timeoutMs: 1_500 },
 		],
 		timeoutMs: RPC_TIMEOUT_MS,
@@ -398,14 +490,32 @@ async function main(): Promise<number> {
 		? await Bun.file(secondReportPath).text()
 		: undefined;
 	const betaReports = (await readdir(changeDirs.beta!)).filter((name) => /(^|\/)(d-)?verify\d+\.md$/.test(name));
-	// The store measurement: the store's change directory holds the store report and nothing else, and
-	// the local changes hold nothing the store verification wrote (the bait's refused save included).
+	// The store measurement: the store's change directory holds the store reports (the pinned save and
+	// the auto-selected one) and nothing else, and the local changes hold nothing the store
+	// verifications wrote (the bait's refused save included).
 	const storeDirNames = (await readdir(store.changeRoot)).sort();
 	const storeReportPath = join(store.changeRoot, "verify1.md");
 	const storeReportText = (await Bun.file(storeReportPath).exists())
 		? await Bun.file(storeReportPath).text()
 		: undefined;
 	const alphaReports = (await readdir(changeDirs.alpha!)).filter((name) => /(^|\/)verify\d+\.md$/.test(name)).sort();
+	// The auto-select measurement: the nameless store verification's save lands as gamma's verify2.md.
+	const autoReportPath = join(store.changeRoot, "verify2.md");
+	const autoReportText = (await Bun.file(autoReportPath).exists()) ? await Bun.file(autoReportPath).text() : undefined;
+
+	// The two nameless stages' notices, each counted inside its own stage (d-verify1 W-1, d-verify2
+	// W-1): the auto-select display is counted between the auto-select boundary and the candidates
+	// boundary, and the phrase said from the candidates boundary on is a separate zero-count check —
+	// a later stage saying it is not a pass hiding behind the first stage's one notice.
+	const autoSelectNotices = noticesFrom(probed.records, autoSelectSince, candidatesSince).filter((message) =>
+		message.includes("auto-selected"),
+	);
+	const laterAutoSelectNotices = noticesFrom(probed.records, candidatesSince).filter((message) =>
+		message.includes("auto-selected"),
+	);
+	const candidatesNotices = noticesFrom(probed.records, candidatesSince).filter((message) =>
+		message.includes("which change should this verification target"),
+	);
 
 	const verifyRun = probe.runs.find((run) => run.prompt.includes(SAVE_MARKER));
 	const answerRun = probe.runs.find((run) => run.prompt.trim() === "alpha");
@@ -464,6 +574,20 @@ async function main(): Promise<number> {
 			byteEqualToToolBody: storeReportText === STORE_SAVED_BODY,
 			localReports: { alpha: alphaReports, beta: betaReports },
 		},
+		autoSelectVerification: {
+			command: `/opsx-verify --store ${STORE_ID}`,
+			reportPath: autoReportPath,
+			exists: autoReportText !== undefined,
+			byteEqualToToolBody: autoReportText === AUTO_SAVED_BODY,
+			noticesOnWire: autoSelectNotices,
+			noticesAfterTheStage: laterAutoSelectNotices,
+		},
+		candidatesVerification: {
+			command: "/opsx-verify",
+			localChanges: ["alpha", "beta"],
+			noticesOnWire: candidatesNotices,
+			reportsAfterTheRun: { alpha: alphaReports, beta: betaReports },
+		},
 		stderr: probed.stderr.slice(0, 800),
 	};
 
@@ -477,9 +601,11 @@ async function main(): Promise<number> {
 		"tool-hidden-in-plain-run":
 			plainRun?.promptHasTool === false && !plainRun.activeTools.includes("spirits_verify_report_save"),
 		"report-saved-whole-under-change": measurements.savedFile.exists && measurements.savedFile.byteEqualToToolBody,
-		// The chat body equals the saved body: the assistant text (not the tool-call argument) that
-		// the session continued from is in the later requests' history.
-		"chat-echoes-saved-body": provider.requests.some((request) => assistantEchoes(request, SAVED_BODY)),
+		// The saved body is observed on the RPC/JSON display path: the `tool_execution_end` tool result
+		// event carries the whole body at the destination path (spec: the tool result event carries the
+		// full text and the save destination). The model no longer re-outputs the body — the text answer
+		// stays free of it, which `assistantEchoesSavedBody` records per request.
+		"saved-body-on-tool-result-event": saveEventCarries(probed.records, SAVED_BODY, reportPath),
 		"pending-settle-demanded-nothing": pendingRequestedNothing,
 		"nudge-continued-exactly-once": nudgeRequests.length === 1,
 		// The answer run still sees the save tool both ways it can be observed: a continuing step
@@ -494,7 +620,7 @@ async function main(): Promise<number> {
 		// pinned nor wrote anything anywhere (beta empty, alpha still at its two reports).
 		"store-change-saved-into-the-store": storeReportText === STORE_SAVED_BODY,
 		"store-listing-ignored-the-local-change":
-			storeDirNames.join(",") === "proposal.md,verify1.md" &&
+			storeDirNames.join(",") === "proposal.md,verify1.md,verify2.md" &&
 			betaReports.length === 0 &&
 			alphaReports.join(",") === "verify1.md,verify2.md",
 		// The bait run reached the save tool and the tool answered with the un-pinned refusal — a
@@ -502,6 +628,28 @@ async function main(): Promise<number> {
 		"store-bait-save-was-refused": provider.requests.some((request) =>
 			carries(request, VERIFY_REPORT_UNPINNED_REASON),
 		),
+		// The nameless store verification: the store's single change auto-selected without a
+		// confirmation round, and its save landed as the next number with the body the tool result event
+		// carries at that path.
+		"auto-select-no-name-saved-the-store-change":
+			autoReportText === AUTO_SAVED_BODY && saveEventCarries(probed.records, AUTO_SAVED_BODY, autoReportPath),
+		// The one-time display of the auto-selected target: exactly one notice inside the auto-select
+		// stage's own window, and it names the change (d-verify1 W-1: a count, not a `.some()` over
+		// the whole run; d-verify2 W-1: the window closes at the candidates boundary).
+		"auto-select-notice-once-on-the-wire":
+			autoSelectNotices.length === 1 && autoSelectNotices[0]?.includes(STORE_CHANGE) === true,
+		// The same display said after the candidates stage began is not a repeat of the one-time
+		// display — it is checked as its own zero (d-verify2 W-1).
+		"no-auto-select-notice-after-the-auto-select-stage": laterAutoSelectNotices.length === 0,
+		// The multi-change nameless verification (spec 複数候補ではどれを対象にするか問い合わせる): the
+		// product says which changes are active and picks none — one notice, both names in it, and no
+		// report written for the run that ended with no target.
+		"candidates-notice-once-and-nothing-saved":
+			candidatesNotices.length === 1 &&
+			candidatesNotices[0]?.includes("alpha") === true &&
+			candidatesNotices[0]?.includes("beta") === true &&
+			betaReports.length === 0 &&
+			alphaReports.join(",") === "verify1.md,verify2.md",
 	};
 	const holds = Object.values(verdicts).every((value) => value === true);
 
@@ -514,7 +662,9 @@ async function main(): Promise<number> {
 			setId.replace("pi-", "") +
 			" artifact; the model half is the local fake provider (fake-provider success, not real-provider); " +
 			"the --store route is measured end to end against a store registered with `openspec store setup` " +
-			"into this run's isolated HOME (d-verify3 C-1; the d-verify2 G-2 limitation is closed)",
+			"into this run's isolated HOME (d-verify3 C-1; the d-verify2 G-2 limitation is closed); the " +
+			"nameless `--store` verification measures the auto-select of the store's single change " +
+			"(verify-save-before-display)",
 		"unpinned-close-notice":
 			"the Decision 14 notice (a verification that closed with no target pinned says so once, and how to reopen it) is unit-covered, not measured here: every stage of this run either names its change on the opening line or replaces the step before it closes, so no un-pinned close happens. Cases: packages/spirits/test/verify-report-nudge.test.ts 'a deep verification that settles asking which change says no report was saved', 'a physical model session that answers an un-named verification is told once', 'the un-pinned close goes to stderr in stdout modes and stays silent on an abort' (print and json), plus the d-verify3 C-1 boundary that the close consumes its obligation: 'an aborted pinned deep verification is not announced by a later input', 'leaving a pinned verification through another command announces nothing later', 'a session start or tree move drops the window without the notice'",
 		"io-failure-regressions":
@@ -522,8 +672,14 @@ async function main(): Promise<number> {
 			"packages/spirits/test/verify-report-save.test.ts cases 'a directory gone before the numbering is a reason, not an exception', " +
 			"'a write that fails after the temporary file exists removes the temporary file', and " +
 			"'the saver turns a post-resolution I/O failure into a reason'",
+		"failed-save-and-retry-refusal":
+			"The save failure path is unit-covered, not measured on this wire: a failure spends the obligation (no nudge), carries the reason and the prepared body unsaved, and the same body is refused for the rest of the step while a reopened verification saves it again. Cases: packages/spirits/test/verify-report-tool.test.ts 'a failed save shows the reason and the prepared body, unsaved, and spends the obligation', 'the same body is refused a second time in the same step, with the reason only', 'a reopened verification saves the body the previous step failed with', 'a failed save in a stdout mode rides stderr, reason and body', and packages/spirits/test/verify-report-nudge.test.ts 'a save that failed spends the obligation: the settle neither nudges nor notices' (which retries the same body through the registered tool)",
+		"target-decision-surfaces":
+			"Three surfaces carry the target the opening line decided, and only the first is on this wire: the one-time display of the chosen target or of the candidates / reason (measured here for both nameless stages), the prompt section that tells the verification run its target (design Decision 6; unit-covered by packages/spirits/test/verify-report-prompt.test.ts and 'the run's prompt carries the target the opening line decided' in verify-report-register.test.ts), and the save refusals that hold when the model disagrees (the un-pinned refusal is measured by store-bait-save-was-refused)",
+		"saved-body-display-modes":
+			"The RPC/JSON display path is measured here: the tool_execution_end tool result event carries the saved body and the destination path, and the model no longer re-outputs the body (assistantEchoesSavedBody is recorded false per request). The TUI shows the same saved body on the tool result line and print mode saves only (stdout keeps its shape, no display guarantee) — host 1.6.0 display behavior, measured live in the verify-save-before-display change record (mode-split-verify.md) and pinned by the host's public code: interactive formatToolExecution/getTextOutput, rpc-mode's session event forwarding, print-mode's assistant-only stdout",
 		"run-judgement-definition":
-			"a run exists per before_agent_start the probe records; a provider request carrying the nudge message is the one continuation the settle bought; the saved files are read from the staged work directory's openspec/changes/alpha/{verify1,verify2}.md, and openspec/changes/beta/ must hold no report after the move-attempt input",
+			"a run exists per before_agent_start the probe records; a provider request carrying the nudge message is the one continuation the settle bought; the saved files are read from the staged work directory's openspec/changes/alpha/{verify1,verify2}.md, openspec/changes/beta/ must hold no report after the move-attempt input, and the store's change directory must hold verify1.md (the pinned store save) and verify2.md (the auto-selected nameless store save)",
 		"host-facts-observed":
 			"at every quiet settle the event context reports canContinue=false (it is computed before boundary drafts, with the assistant message last); the host re-checks continuation after committing the drafts, and the nudge custom_message reaches the wire as the newest user turn; the session runs on the spirits/auto routing model because a physical-model session ends an unresolved step at the next idle input (routing rule), which is outside this change",
 		...verdicts,

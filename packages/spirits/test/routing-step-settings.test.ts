@@ -8,7 +8,7 @@
 
 import { expect, test } from "bun:test";
 import { slashCommandInfo } from "./host/fake-pi.ts";
-import { readRoutingSettings } from "../src/config.ts";
+import { readLayeredRoleSettings, readRoutingSettings } from "../src/config.ts";
 import { createRoutingPhase } from "../src/routing/phase.ts";
 import { resolveRequestRole, resolveRequestThinkingLevel } from "../src/routing/router.ts";
 
@@ -98,4 +98,30 @@ test("prefers the step role over the step default and the lock", () => {
 	// Locking over the step takes the default away with it, which is the end condition speaking.
 	phase.setRole("normal");
 	expect(resolveRequestRole(phase.step(), settingsOf({}), phase.current())).toBe("normal");
+});
+
+// spec scenario "項目単位でユーザー設定を継承する" on the step items: the overlay is leaf by leaf, so a
+// project's step role and the user's step thinking level are one step's settings, and a leaf that does
+// not read falls to the other file on its own (design Decision 2 of `add-project-role-settings`).
+test("the overlay stacks step settings leaf by leaf", () => {
+	const layered = readLayeredRoleSettings({
+		user: { models: { steps: { "opsx-apply": { role: "normal", thinking: "high" } } } },
+		project: { models: { steps: { "opsx-apply": { role: "strong" } } } },
+	});
+
+	expect(layered.settings.steps?.["opsx-apply"]).toEqual({ role: "strong", thinking: "high" });
+	expect(layered.provenance.steps?.["opsx-apply"]).toEqual({ role: "project", thinking: "user" });
+
+	// A project leaf that does not read falls to the user's, leaf by leaf as well.
+	const unreadable = readLayeredRoleSettings({
+		user: { models: { steps: { "opsx-apply": { role: "normal", thinking: "high" } } } },
+		project: { models: { steps: { "opsx-apply": { role: 42, thinking: "max" } } } },
+	});
+	expect(unreadable.settings.steps?.["opsx-apply"]).toEqual({ role: "normal", thinking: "max" });
+	expect(unreadable.provenance.steps?.["opsx-apply"]).toEqual({ role: "user", thinking: "project" });
+
+	// The overlaid step reads through the resolver the same way a single-file step does.
+	const applyStep = { name: "opsx-apply", continuing: true, starters: [] };
+	expect(resolveRequestRole(applyStep, layered.settings, "normal")).toBe("strong");
+	expect(resolveRequestThinkingLevel(layered.settings, "strong", "medium", applyStep)).toBe("high");
 });

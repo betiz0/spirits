@@ -11,16 +11,24 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { asExtensionApi, customEntry, entryWithoutId, fakeModel, messageEntry, systemMessage, userMessage } from "./host/fake-pi.ts";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage, PiModel } from "../src/types/host.ts";
-import { CLEAR_ENTRY_TYPE, COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, PI_VIRTUAL_MODEL_API, ROLE_ENTRY_TYPE, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, ROUTING_STATE_ENTRY_TYPE } from "../src/constants.ts";
+import { CLEAR_ENTRY_TYPE, COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, ENV_AGENT_DIR, PI_VIRTUAL_MODEL_API, ROLE_ENTRY_TYPE, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, ROUTING_STATE_ENTRY_TYPE } from "../src/constants.ts";
 import { alreadyCleared, boundaryCompactionResult, clearBoundaryIndex, clearedMessageCount } from "../src/commands/clear.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import { inheritedRole, roleBadgeLines, roleModelDisplay } from "../src/commands/role.ts";
-import { patchSettingsFile, patchSettingsPath } from "../src/commands/settings-store.ts";
+import {
+	deleteProjectSettingsPathIfPresent,
+	patchProjectSettings,
+	patchProjectSettingsPath,
+	patchSettingsFile,
+	patchSettingsPath,
+	planProjectWriteTarget,
+	projectSettingsPath,
+} from "../src/commands/settings-store.ts";
 import type { SettingsPatch } from "../src/commands/settings-store.ts";
 import { readRoutingSettings } from "../src/config.ts";
 import spiritsExtension from "../src/index.ts";
@@ -510,12 +518,246 @@ test("a settings file with a byte-order mark is merged and written back without 
 	expect(JSON.parse(text)).toEqual({ base: true, defaultModel: "model-a" });
 });
 
+// --------------------------------------------------------------- the project scope
+
+// spec `managed-commands` / 設定ファイルの作成はロック下で行う on the project path: the first project
+// write creates `<cwd>/.spirits/settings.json` under the lock, and the write is the same merge the
+// global file gets (design Decision 1 of `add-project-role-settings`).
+test("a first project write creates the settings file under the lock", () => {
+	const dir = tempDir("settings-project-first");
+	const cwd = join(dir, "work");
+	mkdirSync(cwd, { recursive: true });
+	expect(existsSync(projectSettingsPath(cwd))).toBe(false);
+
+	patchProjectSettingsPath({ cwd, path: ["models", "strong"], value: "compat-fake/fake-strong" });
+
+	const written = JSON.parse(readFileSync(projectSettingsPath(cwd), "utf8")) as Record<string, unknown>;
+	expect(written).toEqual({ models: { strong: "compat-fake/fake-strong" } });
+	// The flat form merges into the object on disk the same way, beside keys another owner put there.
+	patchProjectSettings({ cwd, fields: { models: { role: "strong" }, theme: "dark" } });
+	expect(JSON.parse(readFileSync(projectSettingsPath(cwd), "utf8"))).toEqual({
+		models: { strong: "compat-fake/fake-strong", role: "strong" },
+		theme: "dark",
+	});
+});
+
+// The project writers take the lock of the project path, so a write that loses it fails and leaves no
+// file behind, exactly like the global first-write case above.
+test("a project first write that loses the lock creates no file", async () => {
+	const dir = tempDir("settings-project-contended");
+	const cwd = join(dir, "work");
+	// The directory is there and the settings file is not: the guarantee under test is that the file is
+	// not created, and the lock itself needs the directory to live in.
+	mkdirSync(join(cwd, ".spirits"), { recursive: true });
+	const path = projectSettingsPath(cwd);
+	const proceed = join(dir, "failure-observed");
+	const child = join(import.meta.dir, "fixtures", "settings-writer-child.ts");
+
+	const holder = Bun.spawn([process.execPath, child, path, "other", "hold", proceed], { stdout: "ignore", stderr: "pipe" });
+	await waitFor(() => existsSync(`${path}.lock`), "the other process to hold the project settings lock");
+
+	expect(() => patchProjectSettings({ cwd, fields: { models: { role: "strong" } } })).toThrow();
+	expect(existsSync(path)).toBe(false);
+
+	writeFileSync(proceed, "seen", "utf8");
+	expect(await holder.exited).toBe(0);
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ other: "done" });
+
+	// The same write again lands beside the key the other process left.
+	patchProjectSettings({ cwd, fields: { models: { role: "strong" } } });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ other: "done", models: { role: "strong" } });
+}, 30_000);
+
+// spec scenario "未設定へ戻すとキーが消える" on the project scope: the delete removes the one key and
+// keeps its siblings, and a key the file does not hold is not rewritten.
+test("a project unset deletes only the named key", () => {
+	const dir = tempDir("settings-project-unset");
+	const cwd = join(dir, "work");
+	const path = join(cwd, ".spirits", "settings.json");
+	mkdirSync(join(cwd, ".spirits"), { recursive: true });
+	writeFileSync(
+		path,
+		JSON.stringify({ models: { role: "normal", steps: { "opsx-propose": { role: "strong", thinking: "high" } } } }, null, 2),
+		"utf8",
+	);
+
+	expect(deleteProjectSettingsPathIfPresent({ cwd, path: ["models", "steps", "opsx-propose", "thinking"] })).toBe(true);
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+		models: { role: "normal", steps: { "opsx-propose": { role: "strong" } } },
+	});
+
+	// A second delete of the same key finds nothing and leaves the bytes alone.
+	expect(deleteProjectSettingsPathIfPresent({ cwd, path: ["models", "steps", "opsx-propose", "thinking"] })).toBe(false);
+});
+
+// spec scenario "プロジェクトのパスが作業ディレクトリの外を指けば書かない": a `.spirits` directory or a
+// `settings.json` that is a link out of the working directory refuses every project write, and the
+// file on the other side of the link does not change.
+test("a project write through a link outside the working directory is refused", () => {
+	const dir = tempDir("settings-project-escape");
+	const cwd = join(dir, "work");
+	const outside = join(dir, "outside");
+	mkdirSync(cwd, { recursive: true });
+	mkdirSync(outside, { recursive: true });
+	const outsideSettings = join(outside, "settings.json");
+	writeFileSync(outsideSettings, JSON.stringify({ models: { role: "normal" } }), "utf8");
+
+	// (1) The `.spirits` directory itself is the link.
+	symlinkSync(outside, join(cwd, ".spirits"));
+	expect(() => patchProjectSettings({ cwd, fields: { models: { role: "strong" } } })).toThrow(/outside the working directory/);
+	expect(() => patchProjectSettingsPath({ cwd, path: ["models", "strong"], value: "compat-fake/fake-strong" })).toThrow(
+		/outside the working directory/,
+	);
+	expect(() => deleteProjectSettingsPathIfPresent({ cwd, path: ["models", "role"] })).toThrow(/outside the working directory/);
+	expect(JSON.parse(readFileSync(outsideSettings, "utf8"))).toEqual({ models: { role: "normal" } });
+	rmSync(join(cwd, ".spirits"), { recursive: true });
+
+	// (2) The directory is real and the settings file inside it is the link.
+	mkdirSync(join(cwd, ".spirits"), { recursive: true });
+	symlinkSync(outsideSettings, join(cwd, ".spirits", "settings.json"));
+	expect(() => patchProjectSettings({ cwd, fields: { models: { role: "strong" } } })).toThrow(/outside the working directory/);
+	expect(JSON.parse(readFileSync(outsideSettings, "utf8"))).toEqual({ models: { role: "normal" } });
+
+	// (3) A plain in-directory project file writes fine, so the guard is about the link, not the path.
+	rmSync(join(cwd, ".spirits", "settings.json"));
+	patchProjectSettingsPath({ cwd, path: ["models", "strong"], value: "compat-fake/fake-strong" });
+	expect(JSON.parse(readFileSync(join(cwd, ".spirits", "settings.json"), "utf8"))).toEqual({
+		models: { strong: "compat-fake/fake-strong" },
+	});
+});
+
+// d-verify1 C-2: `existsSync` reads a link to a file that is not there as an absent file, while the
+// write still creates it at the link's target. The guard walks the links the way the write does, so a
+// first creation through a dangling link is refused too — inside a real `.spirits` directory and with
+// the directory itself dangling.
+test("a first-creation write through a link to a file that is not there is refused", () => {
+	const dir = tempDir("settings-project-dangling-link");
+	const cwd = join(dir, "work");
+	const outside = join(dir, "outside");
+	mkdirSync(join(cwd, ".spirits"), { recursive: true });
+	mkdirSync(outside, { recursive: true });
+	const missing = join(outside, "settings.json");
+
+	// (1) The settings file is a link to a file that does not exist yet: the first write would create
+	// it outside the working directory.
+	symlinkSync(missing, join(cwd, ".spirits", "settings.json"));
+	expect(() => patchProjectSettings({ cwd, fields: { models: { role: "strong" } } })).toThrow(/outside the working directory/);
+	expect(() => patchProjectSettingsPath({ cwd, path: ["models", "strong"], value: "compat-fake/fake-strong" })).toThrow(
+		/outside the working directory/,
+	);
+	expect(() => deleteProjectSettingsPathIfPresent({ cwd, path: ["models", "role"] })).toThrow(/outside the working directory/);
+	expect(existsSync(missing)).toBe(false);
+	rmSync(join(cwd, ".spirits"), { recursive: true });
+
+	// (2) The `.spirits` directory itself is a dangling link: the walk finds the link where
+	// `existsSync` finds nothing, and the first creation is refused at the link's target, with the
+	// refusal's own reason instead of whatever the directory creation would have said.
+	symlinkSync(join(outside, "deep"), join(cwd, ".spirits"));
+	expect(() => patchProjectSettings({ cwd, fields: { models: { role: "strong" } } })).toThrow(/outside the working directory/);
+	expect(existsSync(join(outside, "deep", "settings.json"))).toBe(false);
+});
+
+// d-verify2 C-2: the lock and the write are tied to the landing path the boundary check verified, and
+// the check runs again under that lock. The plan names the verified landing, the write lands there,
+// and when the links move afterwards the plan's own check refuses — the write cannot slip to the place
+// the inspection did not look.
+test("the project write is tied to the inspected landing path", () => {
+	const dir = tempDir("settings-project-landing-tie");
+	const cwd = join(dir, "work");
+	// The landing is inside the working directory; the swap target is outside it.
+	const real = join(cwd, "realdir");
+	const outside = join(dir, "outside");
+	mkdirSync(cwd, { recursive: true });
+	mkdirSync(real, { recursive: true });
+	mkdirSync(outside, { recursive: true });
+	const outsideSettings = join(outside, "settings.json");
+	writeFileSync(outsideSettings, JSON.stringify({ models: { role: "normal" } }), "utf8");
+	symlinkSync(real, join(cwd, ".spirits"));
+
+	// The plan is the verified landing, not the spelling: the link's target inside the working directory.
+	const plan = planProjectWriteTarget(cwd);
+	expect(plan.settingsPath).toBe(join(realpathSync(real), "settings.json"));
+	expect(() => plan.confirmUnchanged()).not.toThrow();
+
+	// The write lands on the verified landing path.
+	patchProjectSettings({ cwd, fields: { models: { role: "strong" } } });
+	expect(JSON.parse(readFileSync(plan.settingsPath, "utf8"))).toEqual({ models: { role: "strong" } });
+
+	// The link now points out of the working directory: the plan's under-the-lock check refuses, and so
+	// does a fresh write, with the file on the other side of the link untouched.
+	rmSync(join(cwd, ".spirits"));
+	symlinkSync(outside, join(cwd, ".spirits"));
+	expect(() => plan.confirmUnchanged()).toThrow(/changed under the lock/);
+	expect(() => patchProjectSettings({ cwd, fields: { models: { role: "normal" } } })).toThrow(/outside the working directory/);
+	expect(JSON.parse(readFileSync(outsideSettings, "utf8"))).toEqual({ models: { role: "normal" } });
+});
+
+// d-verify2 C-2 on the first creation: a dangling link inside the working directory writes to the
+// landing the inspection verified — creating the landing's directory — instead of failing halfway or
+// following a path the inspection never resolved.
+test("a first creation through a dangling link inside the working directory lands where the inspection verified", () => {
+	const dir = tempDir("settings-project-dangling-inside");
+	const cwd = join(dir, "work");
+	mkdirSync(join(cwd, ".spirits"), { recursive: true });
+	// A relative link whose target directory does not exist yet: `existsSync` reads the link as absent.
+	symlinkSync("../landing/settings.json", join(cwd, ".spirits", "settings.json"));
+
+	const plan = planProjectWriteTarget(cwd);
+	expect(() => plan.confirmUnchanged()).not.toThrow();
+	patchProjectSettingsPath({ cwd, path: ["models", "strong"], value: "compat-fake/fake-strong" });
+
+	// The bytes landed at the verified landing, and the link now resolves to that same file.
+	const landing = join(cwd, "landing", "settings.json");
+	expect(existsSync(landing)).toBe(true);
+	expect(JSON.parse(readFileSync(landing, "utf8"))).toEqual({ models: { strong: "compat-fake/fake-strong" } });
+	expect(JSON.parse(readFileSync(join(cwd, ".spirits", "settings.json"), "utf8"))).toEqual({
+		models: { strong: "compat-fake/fake-strong" },
+	});
+});
+
 // spec requirement "managed コマンドの登録": 登録はロードごとに必ず行う。host 側の分岐は無くなったので、
 // entry point を通して 2 コマンドだけを数える (それ以上でもそれ以下でもないことを見る)。
 test("registers spirits-role and spirits-clear on every load", () => {
 	const pi = new FakePi();
 	spiritsExtension(asExtensionApi(pi));
 	expect([...pi.commands.keys()].sort()).toEqual([COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE].sort());
+});
+
+// spec scenario "プロジェクト保存はユーザーファイルを変えない" end to end through the entry: the entry
+// injects the project writers with the session's working directory, so a default settings change
+// lands in `<cwd>/.spirits/settings.json` and the user file in the agent directory is never created
+// (design Decision 1 of `add-project-role-settings`).
+test("the entry writes default settings changes to the project file", async () => {
+	const dir = tempDir("entry-project-write");
+	const cwd = join(dir, "work");
+	const agentDir = join(dir, "agent");
+	mkdirSync(cwd, { recursive: true });
+	mkdirSync(agentDir, { recursive: true });
+	const previous = process.env[ENV_AGENT_DIR];
+	process.env[ENV_AGENT_DIR] = agentDir;
+	try {
+		const pi = new FakePi();
+		pi.settings = { defaultProvider: "compat-fake", defaultModel: "fake-model" };
+		spiritsExtension(asExtensionApi(pi));
+
+		// The session reports its working directory at start, the way a real host does.
+		const host = { available: CATALOG, registered: [AUTO, ...CATALOG], authedProviders: ["compat-fake"], model: AUTO, cwd };
+		const started = fakeCommandContext(host);
+		await pi.fire("session_start", { type: "session_start", reason: "startup" }, started.ctx);
+
+		const context = fakeCommandContext(host);
+		await pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("strong model compat-fake/fake-strong", context.ctx);
+
+		// The key is in the project file, the user file was never created, and the reload followed.
+		expect(JSON.parse(readFileSync(join(cwd, ".spirits", "settings.json"), "utf8"))).toEqual({
+			models: { strong: "compat-fake/fake-strong" },
+		});
+		expect(existsSync(join(agentDir, "settings.json"))).toBe(false);
+		expect(context.reloads()).toBe(1);
+	} finally {
+		if (previous === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previous;
+	}
 });
 
 test("a settings file that is not JSON is reported instead of overwritten", () => {

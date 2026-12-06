@@ -40,7 +40,8 @@ import {
 	type SettingItem as TuiSettingItem,
 	type SettingsListTheme,
 } from "@earendil-works/pi-tui";
-import type { IgnoredSetting, RoutingSettings } from "../config.ts";
+import type { IgnoredSetting, RoleSettingsProvenance, RoutingSettings } from "../config.ts";
+import type { ApprovalRead } from "./role-approvals.ts";
 
 import {
 	MODEL_ROLES,
@@ -48,6 +49,12 @@ import {
 	MODEL_ROLE_STRONG,
 	PI_VIRTUAL_MODEL_API,
 	ROUTING_MODEL_REFERENCE,
+	SETTINGS_KEY_MODELS,
+	SETTINGS_KEY_ROLE,
+	SETTINGS_KEY_STEPS,
+	SETTINGS_KEY_THINKING,
+	SETTINGS_KEY_NORMAL_MODEL,
+	SETTINGS_KEY_STRONG_MODEL,
 	STEP_DEFINITIONS,
 	THINKING_LEVELS,
 } from "../constants.ts";
@@ -73,7 +80,20 @@ import {
 	type RoleWrite,
 	type RoleWriteDeps,
 } from "./role-write.ts";
-import type { SettingsPath } from "./settings-store.ts";
+import type { SettingsPath, SettingsWriteScope } from "./settings-store.ts";
+
+/**
+ * What the caller wants the screen's close to do besides returning (design Decision 4 of
+ * `add-project-role-settings`).
+ */
+export interface RolePanelClose {
+	/**
+	 * Runs once when the list closes, after the screen is gone: the one callback that records the close's
+	 * approval, reports a refused record, and redraws the badge from the state the approval left. Absent,
+	 * the list opens without an approval opportunity.
+	 */
+	onClose?: () => void;
+}
 
 /** The word that returns a setting to unset, the same word the command takes. */
 const UNSET = "unset";
@@ -140,6 +160,16 @@ const SESSION_LEVEL_WORDS = "the session's level";
 
 /** The row id of the session lock, the one row that names no setting. */
 const LOCK_ROW = "lock";
+
+/**
+ * The row id of the save target, the row that chooses where the list's edits write (design Decision 6
+ * of `add-project-role-settings`). It is last, its default is the project, and confirming a candidate
+ * writes no setting, locks no role, and ends no step.
+ */
+const SAVE_ROW = "save-target";
+
+/** The save target's two candidates, the project first: the order the row lists them in. */
+const SAVE_TARGETS: readonly string[] = ["project", "user"] as const;
 
 /** The row id prefix of a step's row, which names the step and then the item. */
 const STEP_ROW = "step:";
@@ -240,6 +270,13 @@ export interface RolePanelSnapshot {
 	currentModel?: string;
 	/** Values the settings file holds that routing will not read. */
 	ignored?: readonly IgnoredSetting[];
+	/**
+	 * Which file each effective `models.*` item came from, from the layered reader. Absent when the
+	 * reader is not wired, which is the shape a screen without a project layer shows.
+	 */
+	provenance?: RoleSettingsProvenance;
+	/** The project settings file and the approval its content holds, from the layered reader. */
+	project?: { path: string; present: boolean; approval: ApprovalRead };
 	/**
 	 * What a role's model row shows and what it accepts, in `provider/id` spelling.
 	 *
@@ -373,6 +410,34 @@ function landedValue(previous: string, rowId: string, value: string): string {
 }
 
 /**
+ * The row a landed settings write shows on, with the word it shows there (d-verify1 C-5).
+ *
+ * A write to the default role key names no row: the lock row shows the session lock, which the phase
+ * holds and the session record carries, not the file's key. A step write names the step row's half, so
+ * the row shows the pair with that half replaced.
+ */
+function savedRowTarget(change: PendingWrite): { rowId: string; value: string } | undefined {
+	const [root, second, third, fourth] = change.path;
+	if (root !== SETTINGS_KEY_MODELS) return undefined;
+	const word = change.value === undefined ? UNSET : String(change.value);
+	if (change.path.length === 2 && (second === SETTINGS_KEY_STRONG_MODEL || second === SETTINGS_KEY_NORMAL_MODEL)) {
+		return { rowId: `${second}.model`, value: word };
+	}
+	if (change.path.length === 3 && second === SETTINGS_KEY_THINKING && (third === MODEL_ROLE_NORMAL || third === MODEL_ROLE_STRONG)) {
+		return { rowId: `${third}.thinking`, value: word };
+	}
+	if (
+		change.path.length === 4 &&
+		second === SETTINGS_KEY_STEPS &&
+		third !== undefined &&
+		(fourth === SETTINGS_KEY_ROLE || fourth === SETTINGS_KEY_THINKING)
+	) {
+		return { rowId: `${STEP_ROW}${third}.${fourth}`, value: word };
+	}
+	return undefined;
+}
+
+/**
  * The list's content and edits, without a terminal.
  *
  * The snapshot is re-read on every call, so an edit shows up on the next redraw and the screen cannot
@@ -394,6 +459,12 @@ export class RolePanel {
 	private readonly writes: RoleWriteDeps;
 	/** What the screen does besides writing: draw the badge, the way the command does. */
 	private readonly hooks: RolePanelHooks;
+	/**
+	 * The scope the list's edits write to: the project by default, the user's settings once the save
+	 * row chose them (design Decision 6 of `add-project-role-settings`). Switching it changes no
+	 * setting, no lock, and no step — it is where the next edit lands, nothing more.
+	 */
+	private scope: SettingsWriteScope = "project";
 
 	constructor(read: PanelRead, writes: RoleWriteDeps, hooks: RolePanelHooks = {}) {
 		this.read = read;
@@ -444,6 +515,7 @@ export class RolePanel {
 		const targets = roleResolutionLines(settings, current.lookup, {
 			...(current.previous ? { previous: current.previous } : {}),
 			...(current.ignored ? { ignored: current.ignored } : {}),
+			...(current.provenance ? { provenance: current.provenance } : {}),
 			runWord: answerVerbs(off, false).run,
 		});
 		const lead = off ? routingOffLead(current.currentModel) : "";
@@ -488,7 +560,37 @@ export class RolePanel {
 			rows.push(levelRow(role, current, lead));
 		}
 		for (const definition of STEP_DEFINITIONS) rows.push(stepRow(definition, current, targets, lead));
-		return rows;
+		// The save target closes the list: where the edits above write, chosen per opening and reset to
+		// the project when the list opens again (spec `managed-commands` / 一覧は保存先を切り替えられる).
+		rows.push(saveRow(this.scope));
+		return this.withSavedValues(rows);
+	}
+
+	/**
+	 * The rows' values as the files hold them: every edit that landed shows on its own row until the
+	 * reload that closes the list (spec `managed-commands` / 一覧の行と status は実効状態を示し、保存履歴を持たない).
+	 *
+	 * The value is the row's alone: the description and the resolution keep reading the settings the
+	 * routing reads, which for an unapproved project file do not carry the edit yet. A row that showed
+	 * the pre-edit effective value instead would hide what the user just saved until the list closes
+	 * (d-verify1 C-5).
+	 */
+	private withSavedValues(rows: RolePanelRow[]): RolePanelRow[] {
+		if (this.changes.length === 0) return rows;
+		return rows.map((row) => {
+			let value = row.currentValue;
+			let landed = false;
+			for (const change of this.changes) {
+				const target = savedRowTarget(change);
+				if (target === undefined) continue;
+				// A step write names the row's half, and the row is the pair: the match is on the row
+				// the half belongs to, which is the row the submenu's id strips back to.
+				if (rowOfSetting(target.rowId) !== row.id) continue;
+				value = landedValue(value, target.rowId, target.value);
+				landed = true;
+			}
+			return landed ? { ...row, currentValue: value } : row;
+		});
 	}
 
 	/**
@@ -518,7 +620,7 @@ export class RolePanel {
 	 */
 	private applyLock(role: string): RoleWrite {
 		try {
-			return applyRoleLock(this.writes, role);
+			return applyRoleLock(this.writes, this.scope, role);
 		} finally {
 			this.hooks.lockDrawn?.(this.hooks.sessionLock?.() ?? this.read(this.changes).lock);
 		}
@@ -528,6 +630,15 @@ export class RolePanel {
 	private apply(rowId: string, value: string): RoleWrite {
 		if (rowId === LOCK_ROW) {
 			return this.applyLock(value);
+		}
+		if (rowId === SAVE_ROW) {
+			// Choosing the save target is not a settings write: no file is touched, no lock moves, no
+			// step ends. The row's own value is the scope, and the next edit lands there (design Decision 6).
+			if (!SAVE_TARGETS.includes(value)) {
+				return { message: `nothing to set: ${value} is not a save target`, saved: false, failure: "no choice offered", wrote: [] };
+			}
+			this.scope = value === "user" ? "user" : "project";
+			return { message: `settings edits now write to the ${this.scope} settings`, saved: true, wrote: [] };
 		}
 		const setting = rowSetting(rowId);
 		if (!setting) {
@@ -561,9 +672,9 @@ export class RolePanel {
 			//
 			// The command line keeps its own words and its own unconditional write, which is why this is settled
 			// here rather than in `applyRoleSetting`.
-			if (value === UNSET) return unsetRoleSettingIfPresent(this.writes, setting);
+			if (value === UNSET) return unsetRoleSettingIfPresent(this.writes, this.scope, setting);
 		}
-		return applyRoleSetting(this.writes, setting, rowValue(value));
+		return applyRoleSetting(this.writes, this.scope, setting, rowValue(value));
 	}
 }
 
@@ -636,7 +747,7 @@ function modelRow(
 			? `${role} holds a value routing cannot read: ${target.source}`
 			: target.target === "unset"
 				? `${role} has no model of its own, so a ${role} request ${verbs.run} normal${
-						targetAnswers(targets.normal) ? ` on ${targets.normal.target}` : ""
+						targetAnswers(targets.normal) ? ` on ${targets.normal.target} (${targets.normal.source})` : ""
 					}. Set one here, or with /spirits-role ${role} model <provider/id>.`
 				: target.target === "unusable"
 					? `${role} cannot use what is set: ${target.source}`
@@ -658,7 +769,7 @@ function modelRow(
 	return {
 		id: `${role}.model`,
 		label: `${role} model`,
-		description: `${lead}${strongWarning ? `${strongWarning} ` : ""}${description}`,
+		description: `${lead}${strongWarning ? `${strongWarning} ` : ""}${description}${approvalSentence(current)}`,
 		currentValue: spec ? modelKey(spec) : role === MODEL_ROLE_NORMAL ? PI_DEFAULT_LABEL : UNSET,
 		// The candidates are the models the session's scope leaves, and `unset` is always one of them — so a
 		// row opened on a scope that leaves no model still holds the way back to unset, and no model row ever
@@ -690,14 +801,23 @@ function levelRow(role: string, current: RolePanelSnapshot, lead: string): RoleP
 	// at pi's own selection rather than naming one — and rather than calling it `off`, which is one of the
 	// seven levels it might not be (d-verify4 G-1).
 	const level = plan.thinkingLevel ?? SESSION_LEVEL_WORDS;
+	// The file the level came from is the file of the key the level actually rides on: a strong request
+	// with no target to run on runs normal, so its level is normal's setting and its provenance, and
+	// naming strong's key would name a setting no request carries (d-verify1 C-6). The session's own
+	// selection needs no file named, and a row that named one for it would name a file that holds nothing.
+	const levelKey = plan.answerRole === MODEL_ROLE_STRONG ? MODEL_ROLE_STRONG : MODEL_ROLE_NORMAL;
+	const levelSource =
+		current.settings.thinking?.[levelKey] !== undefined && current.provenance?.thinking?.[levelKey]
+			? ` (${current.provenance.thinking[levelKey]} ${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}.${levelKey})`
+			: "";
 	const description =
 		role === MODEL_ROLE_STRONG && plan.strongUnavailable
-			? `strong requests ${verbs.run} normal and carry ${level}. Set a usable strong model with /spirits-role ${role} model <provider/id>. pi rounds a level the model cannot take.`
-			: `${role} requests ${verbs.ask} ${level}. pi rounds a level the model cannot take.`;
+			? `strong requests ${verbs.run} normal and carry ${level}${levelSource}. Set a usable strong model with /spirits-role ${role} model <provider/id>. pi rounds a level the model cannot take.`
+			: `${role} requests ${verbs.ask} ${level}${levelSource}. pi rounds a level the model cannot take.`;
 	return {
 		id: `${role}.thinking`,
 		label: `${role} thinking`,
-		description: `${lead}${description}`,
+		description: `${lead}${description}${approvalSentence(current)}`,
 		currentValue: (role === MODEL_ROLE_STRONG ? current.settings.thinking?.strong : current.settings.thinking?.normal) ?? UNSET,
 		values: [...THINKING_CHOICES],
 		lead,
@@ -748,19 +868,30 @@ function stepRow(
 		...(current.previous ? { previous: { model: current.previous } } : {}),
 	});
 	const level = plan.thinkingLevel ?? SESSION_LEVEL_WORDS;
+	// The file each set half came from, named when the overlay says which one it was: the step's own
+	// sentences gain the leaf's provenance, and a half that follows the lock or the session names no file.
+	const stepProvenance = current.provenance?.steps?.[definition.name];
+	const roleSource =
+		entry?.role !== undefined && stepProvenance?.role
+			? ` (${stepProvenance.role} ${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_STEPS}.${definition.name}.${SETTINGS_KEY_ROLE})`
+			: "";
+	const thinkingSource =
+		entry?.thinking !== undefined && stepProvenance?.thinking
+			? ` (${stepProvenance.thinking} ${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_STEPS}.${definition.name}.${SETTINGS_KEY_THINKING})`
+			: "";
 	// A step set to strong does not answer on strong when strong has nothing to run on, and the row is
 	// where that shows: the warning a command sends has no place to go while the user is reading a list.
 	const answers = plan.role === MODEL_ROLE_STRONG && targetAnswers(targets.strong) ? targets.strong : targets.normal;
 	const sentences: string[] = [
 		entry?.role
-			? `Runs ${plan.role}, which you set.`
+			? `Runs ${plan.role}, which you set${roleSource}.`
 			: definition.defaultRole
 				? `Runs ${definition.defaultRole}, its step-list default. Unset follows the lock (${current.lock}).`
 				: entry
 					? `No role is set, so ${definition.name} follows the lock (${current.lock}).`
 					: `Nothing is set, so ${definition.name} follows the lock (${current.lock}).`,
 		plan.model ? `It ${verbs.answer} ${modelKey(plan.model)}.` : `Nothing answers it: ${answers.source}.`,
-		`It ${verbs.ask} ${level}.`,
+		`It ${verbs.ask} ${level}${thinkingSource}.`,
 		definition.continuing
 			? "It continues after its run, until a role lock, /spirits-clear, or another step."
 			: "It ends with its run.",
@@ -777,7 +908,7 @@ function stepRow(
 		id: `${STEP_ROW}${definition.name}`,
 		step: definition.name,
 		label: definition.name,
-		description: `${lead}${strongWarning ? `${strongWarning} ` : ""}${sentences.join(" ")}`,
+		description: `${lead}${strongWarning ? `${strongWarning} ` : ""}${sentences.join(" ")}${approvalSentence(current)}`,
 		lead,
 		// The pair as one value, the halves spelled the way the command spells them.
 		currentValue: `${entry?.role ?? UNSET}${STEP_VALUE_SEPARATOR}${entry?.thinking ?? UNSET}`,
@@ -787,13 +918,61 @@ function stepRow(
 }
 
 /**
+ * The row that chooses where the list's edits write.
+ *
+ * Last in the list, the project the default, and the two candidates the only choices: confirming one
+ * writes no setting, moves no lock, and ends no step (design Decision 6 of `add-project-role-settings`).
+ * The scope lives on the panel, so reopening the list starts on the project again.
+ */
+function saveRow(scope: SettingsWriteScope): RolePanelRow {
+	return {
+		id: SAVE_ROW,
+		label: "save to",
+		description:
+			scope === "user"
+				? "Settings edits write to the user's global settings."
+				: "Settings edits write to the project's .spirits/settings.json in this session's working directory.",
+		currentValue: scope,
+		values: [...SAVE_TARGETS],
+		lead: "",
+	};
+}
+
+/**
+ * The approval state of the project settings as the closing sentence of a settings row, or nothing
+ * when there is no project file to speak of: a row that named an approval for a project with no
+ * settings file would name a file that holds nothing.
+ */
+function approvalSentence(current: RolePanelSnapshot): string {
+	const project = current.project;
+	if (!project || !project.present) return "";
+	switch (project.approval.state) {
+		case "approved":
+			return " The project settings are approved.";
+		case "expired":
+			return " The project settings changed since they were approved, so routing does not read them.";
+		default:
+			return " The project settings are not approved, so routing does not read them.";
+	}
+}
+
+/**
  * Open the list, and reload once when it closes.
  *
  * One reload for a batch of edits rather than one per keystroke, and no reload at all for a browse that
  * changed nothing: a reload restarts the extension runtime, and a user who only looked should not pay
  * for it.
+ *
+ * Closing the list is one of the two approval opportunities, but the approval is the caller's: the
+ * {@link RolePanelClose.onClose} callback records it, reports a refused record, and redraws what it
+ * changed (design Decision 4 of `add-project-role-settings`, d-verify1 C-4). A way of opening the list
+ * without the callback does not approve.
  */
-export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePanel): Promise<boolean> {
+export async function openRolePanel(
+	ctx: ExtensionCommandContext,
+	panel: RolePanel,
+	close?: RolePanelClose,
+): Promise<boolean> {
 	await ctx.ui.custom<void>((_tui, theme, _keybindings, done) => {
 		const items: TuiSettingItem[] = [];
 
@@ -905,6 +1084,10 @@ export async function openRolePanel(ctx: ExtensionCommandContext, panel: RolePan
 		// instead of one choice list is the bug that proves it.
 		return new SettingsList(items, MAIN_VISIBLE_ROWS, settingsListTheme(theme), () => {}, () => done());
 	});
+	// The one close callback: the caller's approval recording, its refusal notice, and the badge redraw
+	// the approval earned (d-verify1 C-4, W-2). It runs before the reload decision, because the approval
+	// is of the content at this moment and the redraw must not wait for a runtime that may not restart.
+	close?.onClose?.();
 	// The panel knows what reached the file, so a screen the user only looked through costs no restart.
 	// Reading it here rather than threading a flag through the callbacks is what keeps the submenu code
 	// about editing and nothing else.

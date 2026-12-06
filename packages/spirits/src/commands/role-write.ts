@@ -19,7 +19,7 @@ import type { RoutingSettings } from "../config.ts";
 import { SETTINGS_KEY_MODELS, SETTINGS_KEY_ROLE } from "../constants.ts";
 import { settingPath, type SettingItem } from "./role.ts";
 import { resolveStrongTarget, type ModelLookup } from "../routing/resolve.ts";
-import type { SettingsPatch, SettingsPath } from "./settings-store.ts";
+import type { SettingsPatch, SettingsPath, SettingsWriteScope } from "./settings-store.ts";
 
 /** Where a change landed and what went there (`undefined` deleted it). */
 export interface SettingChange {
@@ -46,26 +46,32 @@ export interface RoleWrite {
 	wrote: readonly SettingChange[];
 }
 
-/** The side effects one change needs. Both surfaces inject these; neither writes a file itself. */
+/**
+ * The side effects one change needs. Both surfaces inject these; neither writes a file itself.
+ *
+ * Every file member carries the write scope: the project file by default, the user's global file
+ * when the line said `global` or the list's save row chose the user (design Decision 6 of
+ * `add-project-role-settings`). One change lands in one scope's file, and a write to one scope never
+ * touches the other's file (spec `managed-commands` / 設定の書き込みは Pi と同じロック手順で行う).
+ */
 export interface RoleWriteDeps {
 	/** Lock the session role: the phase, plus the session record a resume reads back. */
 	lockRole(role: string): void;
-	/** Merge a flat patch into pi's global settings file. */
-	patchSettings(patch: SettingsPatch): void;
-	/** Change one nested key of pi's global settings file. `undefined` deletes it. */
-	patchSettingsPath(path: SettingsPath, value: unknown): void;
+	/** Merge a flat patch into the scope's settings file. */
+	patchSettings(patch: SettingsPatch, scope: SettingsWriteScope): void;
+	/** Change one nested key of the scope's settings file. `undefined` deletes it. */
+	patchSettingsPath(path: SettingsPath, value: unknown, scope: SettingsWriteScope): void;
 	/**
-	 * Whether pi's global settings file holds the key this path names, whatever value sits under it.
+	 * Whether the scope's settings file holds the key this path names, whatever value sits under it.
 	 *
 	 * The question an `unset` asks before it deletes: the effective settings cannot answer it, because they
-	 * merge the project file this surface never writes to and because they drop a value pi will not read —
-	 * while the key stays in the file the delete is meant to clear. Read under the same lock the writers
-	 * take, so the answer and the write describe one content (spec `managed-commands` /
-	 * 書き込み先にキーが実在しなければ解除は何もしない).
+	 * merge files this write never touches and drop a value pi will not read — while the key stays in the
+	 * file the delete is meant to clear. Read under the same lock the writers take, so the answer and the
+	 * write describe one content (spec `managed-commands` / 書き込み先にキーが実在しなければ解除は何もしない).
 	 */
-	settingsPathExists(path: SettingsPath): boolean;
+	settingsPathExists(path: SettingsPath, scope: SettingsWriteScope): boolean;
 	/**
-	 * Delete one key of pi's global settings file when that file still holds it, answering whether it deleted.
+	 * Delete one key of the scope's settings file when that file still holds it, answering whether it deleted.
 	 *
 	 * The list's `unset` writes through here rather than through {@link patchSettingsPath}, because the
 	 * answer above and the delete below have to describe one content: this re-asks inside the lock the delete
@@ -73,15 +79,15 @@ export interface RoleWriteDeps {
 	 * (spec `managed-commands` / 書き込み先にキーが実在しなければ解除は何もしない). The command line keeps
 	 * {@link patchSettingsPath}, which deletes whether or not the key is there (design Decision 8).
 	 */
-	deleteSettingsPathIfPresent(path: SettingsPath): boolean;
+	deleteSettingsPathIfPresent(path: SettingsPath, scope: SettingsWriteScope): boolean;
 }
 
 /** Lock the role and save it as the default role, the way `/spirits-role <role>` does. */
-export function applyRoleLock(deps: RoleWriteDeps, role: string): RoleWrite {
+export function applyRoleLock(deps: RoleWriteDeps, scope: SettingsWriteScope, role: string): RoleWrite {
 	// The session takes the lock first: a file that refuses must not take the lock the user just asked
 	// for back out from under them.
 	deps.lockRole(role);
-	const write = saveFile(() => deps.patchSettings({ models: { role } }), `role locked to ${role}`, "the default role");
+	const write = saveFile(() => deps.patchSettings({ models: { role } }, scope), `role locked to ${role}`, "the default role");
 	return { ...write, wrote: [{ path: [SETTINGS_KEY_MODELS, SETTINGS_KEY_ROLE], value: role }] };
 }
 
@@ -92,10 +98,10 @@ export function applyRoleLock(deps: RoleWriteDeps, role: string): RoleWrite {
  * a step's thinking level leave that step's role alone. A model reference arrives already resolved to
  * `provider/id`, because resolving one needs the catalog, which only the caller has.
  */
-export function applyRoleSetting(deps: RoleWriteDeps, setting: SettingItem, value: string | undefined): RoleWrite {
+export function applyRoleSetting(deps: RoleWriteDeps, scope: SettingsWriteScope, setting: SettingItem, value: string | undefined): RoleWrite {
 	const shown = value === undefined ? `${setting.name} ${setting.item} unset` : `${setting.name} ${setting.item} ${value}`;
 	const path = settingPath(setting);
-	const write = saveFile(() => deps.patchSettingsPath(path, value), `set ${shown}`, "the setting");
+	const write = saveFile(() => deps.patchSettingsPath(path, value, scope), `set ${shown}`, "the setting");
 	return { ...write, wrote: [{ path, value }] };
 }
 
@@ -107,11 +113,11 @@ export function applyRoleSetting(deps: RoleWriteDeps, setting: SettingItem, valu
  * nothing in `wrote`, because joining `changes` would buy a reload that replaces the runtime carrying the
  * last request (design Decision 8).
  */
-export function unsetRoleSettingIfPresent(deps: RoleWriteDeps, setting: SettingItem): RoleWrite {
+export function unsetRoleSettingIfPresent(deps: RoleWriteDeps, scope: SettingsWriteScope, setting: SettingItem): RoleWrite {
 	const path = settingPath(setting);
 	// The read answers the common case — a key this surface never set — without taking the write path at all.
-	if (!deps.settingsPathExists(path)) return alreadyUnset(setting);
-	if (!deps.deleteSettingsPathIfPresent(path)) return alreadyUnset(setting);
+	if (!deps.settingsPathExists(path, scope)) return alreadyUnset(setting);
+	if (!deps.deleteSettingsPathIfPresent(path, scope)) return alreadyUnset(setting);
 	return { message: `${setting.name} ${setting.item} unset`, saved: true, wrote: [{ path, value: undefined }] };
 }
 

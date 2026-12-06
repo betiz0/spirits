@@ -4,6 +4,9 @@
  */
 
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ModelRoute } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
@@ -19,13 +22,18 @@ import {
 	userMessage,
 } from "./host/fake-pi.ts";
 import {
+	COMMAND_SPIRITS_ROLE,
+	ENV_AGENT_DIR,
 	MODEL_ROLE_NORMAL,
 	MODEL_ROLE_STRONG,
+	ROLE_APPROVALS_FILE_NAME,
 	ROLE_MODEL_STATUS_KEY,
 	ROLE_STATUS_KEY,
+	SETTINGS_FILE_NAME,
 	SKILL_COMMAND_PREFIX,
 	STEP_ENTRY_TYPE,
 } from "../src/constants.ts";
+import { approveRoleSettings, readProjectContent } from "../src/commands/role-approvals.ts";
 import { readRoutingSettings } from "../src/config.ts";
 import spiritsExtension from "../src/index.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
@@ -49,6 +57,28 @@ import {
 const SONNET: PiModel = fakeModel("anthropic", "claude-sonnet-4-5");
 const OPUS: PiModel = fakeModel("anthropic", "claude-opus-4-7");
 const GPT: PiModel = fakeModel("openai", "gpt-5-mini");
+
+/**
+ * Runs `body` with the agent directory pointed at a temp directory, and hands it the user settings
+ * file path to fill and edit.
+ *
+ * The entry composes the role settings from the two files rather than from what `pi.getSettings()`
+ * merges (design Decision 2 of `add-project-role-settings`), so an entry-driven test puts its
+ * `models` in the user file — and can edit it the way a second process would — while Pi's own keys
+ * stay on the fake host.
+ */
+async function withUserSettingsFile(body: (settingsPath: string) => Promise<void>): Promise<void> {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-integration-settings-"));
+	const previous = process.env[ENV_AGENT_DIR];
+	process.env[ENV_AGENT_DIR] = dir;
+	try {
+		await body(join(dir, SETTINGS_FILE_NAME));
+	} finally {
+		if (previous === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previous;
+		await rm(dir, { recursive: true, force: true });
+	}
+}
 
 function harness() {
 	const pi = new FakePi();
@@ -98,34 +128,34 @@ test("runs normal, then strong during the skill, then normal after settle", asyn
 // resolution, drawn where the state changes. A request is not one of those points, and answering is not
 // what puts a role on the line any more.
 test("the badge shows the role the next request takes, before it is sent", async () => {
-	const pi = new FakePi();
-	pi.slashCommands = [slashCommandInfo("skill:sprt-opsx-verify-deep", "skill")];
-	pi.settings = {
-		defaultProvider: "anthropic",
-		defaultModel: "claude-sonnet-4-5",
-		models: { strong: "anthropic/claude-opus-4-7" },
-	};
-	spiritsExtension(asExtensionApi(pi));
-	const { ctx, statuses } = fakeCatalog({ available: [SONNET, OPUS], authedProviders: ["anthropic"], model: AUTO_SELECTION });
+	await withUserSettingsFile(async (settingsPath) => {
+		const pi = new FakePi();
+		pi.slashCommands = [slashCommandInfo("skill:sprt-opsx-verify-deep", "skill")];
+		// Pi's own keys stay on the fake host; `models` lives in the user file the entry reads.
+		pi.settings = { defaultProvider: "anthropic", defaultModel: "claude-sonnet-4-5" };
+		await writeFile(settingsPath, JSON.stringify({ models: { strong: "anthropic/claude-opus-4-7" } }), "utf8");
+		spiritsExtension(asExtensionApi(pi));
+		const { ctx, statuses } = fakeCatalog({ available: [SONNET, OPUS], authedProviders: ["anthropic"], model: AUTO_SELECTION });
 
-	// A session that has had none of the named points has no line yet: there is nothing remembered to show.
-	expect(statuses.get(ROLE_STATUS_KEY)).toBeUndefined();
+		// A session that has had none of the named points has no line yet: there is nothing remembered to show.
+		expect(statuses.get(ROLE_STATUS_KEY)).toBeUndefined();
 
-	// The input that opens the step is one of those points, and it is enough on its own: the strong the run
-	// is about to take, and the model that will answer, are both on the line before any request is made.
-	await pi.fire("input", makeInputEvent(`${SKILL_COMMAND_PREFIX}sprt-opsx-verify-deep add-dual-model-routing`), ctx);
-	expect(statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
-	expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
-	expect(pi.route()(makeRequest(), ctx)).toMatchObject({ model: OPUS });
+		// The input that opens the step is one of those points, and it is enough on its own: the strong the run
+		// is about to take, and the model that will answer, are both on the line before any request is made.
+		await pi.fire("input", makeInputEvent(`${SKILL_COMMAND_PREFIX}sprt-opsx-verify-deep add-dual-model-routing`), ctx);
+		expect(statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
+		expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
+		expect(pi.route()(makeRequest(), ctx)).toMatchObject({ model: OPUS });
 
-	// The end of the run is one of the points too, and this step ends with its run: the line comes back to the
-	// lock as the phase does rather than waiting for another input (spec: ステップの終了時).
-	await pi.fire("agent_settled", makeSettledEvent(), ctx);
-	expect(statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
-	expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-sonnet-4-5");
-	await pi.fire("input", makeInputEvent("anything else"), ctx);
-	expect(statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
-	expect(pi.route()(makeRequest(), ctx)).toMatchObject({ model: SONNET });
+		// The end of the run is one of the points too, and this step ends with its run: the line comes back to the
+		// lock as the phase does rather than waiting for another input (spec: ステップの終了時).
+		await pi.fire("agent_settled", makeSettledEvent(), ctx);
+		expect(statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
+		expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-sonnet-4-5");
+		await pi.fire("input", makeInputEvent("anything else"), ctx);
+		expect(statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
+		expect(pi.route()(makeRequest(), ctx)).toMatchObject({ model: SONNET });
+	});
 });
 
 // spec scenario "settle した非継続ステップの badge はロックへ戻る": the line is a picture of the phase, and a
@@ -133,25 +163,24 @@ test("the badge shows the role the next request takes, before it is sent", async
 // naming the step's role while the next request went to the lock — the same two stories this surface exists
 // to prevent, arriving from the other end.
 test("a settled step that does not continue moves the line back to the lock", async () => {
-	const pi = new FakePi();
-	pi.slashCommands = [slashCommandInfo("skill:sprt-opsx-verify-deep", "skill")];
-	pi.settings = {
-		defaultProvider: "anthropic",
-		defaultModel: "claude-sonnet-4-5",
-		models: { strong: "anthropic/claude-opus-4-7" },
-	};
-	spiritsExtension(asExtensionApi(pi));
-	const { ctx, statuses } = fakeCatalog({ available: [SONNET, OPUS], authedProviders: ["anthropic"], model: AUTO_SELECTION });
+	await withUserSettingsFile(async (settingsPath) => {
+		const pi = new FakePi();
+		pi.slashCommands = [slashCommandInfo("skill:sprt-opsx-verify-deep", "skill")];
+		pi.settings = { defaultProvider: "anthropic", defaultModel: "claude-sonnet-4-5" };
+		await writeFile(settingsPath, JSON.stringify({ models: { strong: "anthropic/claude-opus-4-7" } }), "utf8");
+		spiritsExtension(asExtensionApi(pi));
+		const { ctx, statuses } = fakeCatalog({ available: [SONNET, OPUS], authedProviders: ["anthropic"], model: AUTO_SELECTION });
 
-	await pi.fire("input", makeInputEvent(`${SKILL_COMMAND_PREFIX}sprt-opsx-verify-deep improve-x`), ctx);
-	expect(statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
+		await pi.fire("input", makeInputEvent(`${SKILL_COMMAND_PREFIX}sprt-opsx-verify-deep improve-x`), ctx);
+		expect(statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
 
-	await pi.fire("agent_settled", makeSettledEvent(), ctx);
+		await pi.fire("agent_settled", makeSettledEvent(), ctx);
 
-	expect(statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
-	expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-sonnet-4-5");
-	// The route agrees without an input in between, because the line and the request read one phase.
-	expect(pi.route()(makeRequest(), ctx)).toMatchObject({ model: SONNET });
+		expect(statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
+		expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-sonnet-4-5");
+		// The route agrees without an input in between, because the line and the request read one phase.
+		expect(pi.route()(makeRequest(), ctx)).toMatchObject({ model: SONNET });
+	});
 });
 
 // The same event on a step that continues draws the step's role again: settle closes a run, not a step, and a
@@ -458,55 +487,121 @@ test("a host that refuses the dialog lets the input through", async () => {
 // that stopped being usable — a provider whose credentials went away, which fires no event at all — shows on
 // the next input instead of on the next failed request.
 test("an input redraws the badge when the resolution changed under it", async () => {
-	const pi = new FakePi();
-	// The session is locked strong, which is the case where the answer can change under the line: the lock
-	// holds while the target stops being reachable.
-	pi.settings = { defaultProvider: "openai", defaultModel: "gpt-5-mini", models: { role: "strong", strong: "anthropic/claude-opus-4-7" } };
-	spiritsExtension(asExtensionApi(pi));
+	await withUserSettingsFile(async (settingsPath) => {
+		const pi = new FakePi();
+		// The session is locked strong, which is the case where the answer can change under the line: the lock
+		// holds while the target stops being reachable. `models` lives in the user file the entry reads.
+		pi.settings = { defaultProvider: "openai", defaultModel: "gpt-5-mini" };
+		await writeFile(
+			settingsPath,
+			JSON.stringify({ models: { role: "strong", strong: "anthropic/claude-opus-4-7" } }),
+			"utf8",
+		);
+		spiritsExtension(asExtensionApi(pi));
 
-	const both = fakeCatalog({ available: [SONNET, OPUS, GPT], authedProviders: ["anthropic", "openai"], model: AUTO_SELECTION });
-	await pi.fire("session_start", { type: "session_start", reason: "startup" }, both.ctx);
-	expect(both.statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
-	expect(both.statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
+		const both = fakeCatalog({ available: [SONNET, OPUS, GPT], authedProviders: ["anthropic", "openai"], model: AUTO_SELECTION });
+		await pi.fire("session_start", { type: "session_start", reason: "startup" }, both.ctx);
+		expect(both.statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
+		expect(both.statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
 
-	// The strong provider's credentials are gone. Nothing fires for that, and the next input reads it.
-	const gone = fakeCatalog({ available: [SONNET, OPUS, GPT], authedProviders: ["openai"], model: AUTO_SELECTION });
-	await pi.fire("input", makeInputEvent("keep going"), gone.ctx);
-	expect(gone.statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
-	expect(gone.statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("gpt-5-mini");
+		// The strong provider's credentials are gone. Nothing fires for that, and the next input reads it.
+		const gone = fakeCatalog({ available: [SONNET, OPUS, GPT], authedProviders: ["openai"], model: AUTO_SELECTION });
+		await pi.fire("input", makeInputEvent("keep going"), gone.ctx);
+		expect(gone.statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
+		expect(gone.statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("gpt-5-mini");
+	});
 });
 
-// spec scenario "手で編集した設定は再読み込みから badge に効く": the host hands an extension the settings it
-// read at load, so a file another process rewrote reaches the line through a reload and not through an
-// input. That is the boundary of the design, written down rather than papered over.
-test("a hand-edited settings file reaches the badge through a reload", async () => {
-	const pi = new FakePi();
-	// The file a second process edits, and the settings this runtime read when it was loaded.
-	const file: Record<string, unknown> = {
-		defaultProvider: "openai",
-		defaultModel: "gpt-5-mini",
-		models: { role: "strong", strong: "anthropic/claude-opus-4-7" },
-	};
-	let loaded = structuredClone(file);
-	pi.getSettings = () => loaded;
-	spiritsExtension(asExtensionApi(pi));
+// spec scenario "手で編集した設定は再読み込みから badge に効く": `models.*` is read from the files at
+// every draw, so a file another process rewrote reaches the line without a reload, and the reload that
+// follows draws the same resolution (design Decision 5 of `add-project-role-settings`).
+test("a hand-edited settings file reaches the badge without waiting for a reload", async () => {
+	await withUserSettingsFile(async (settingsPath) => {
+		const pi = new FakePi();
+		pi.settings = { defaultProvider: "openai", defaultModel: "gpt-5-mini" };
+		const writeModels = (strong: string): Promise<void> =>
+			writeFile(settingsPath, JSON.stringify({ models: { role: "strong", strong } }), "utf8");
+		await writeModels("anthropic/claude-opus-4-7");
+		spiritsExtension(asExtensionApi(pi));
 
-	const { ctx, statuses } = fakeCatalog({ available: [SONNET, OPUS, GPT], authedProviders: ["anthropic", "openai"], model: AUTO_SELECTION });
-	await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
-	await pi.fire("input", makeInputEvent("first"), ctx);
-	expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
+		const { ctx, statuses } = fakeCatalog({ available: [SONNET, OPUS, GPT], authedProviders: ["anthropic", "openai"], model: AUTO_SELECTION });
+		await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+		await pi.fire("input", makeInputEvent("first"), ctx);
+		expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
 
-	// The file now points strong somewhere else. The read still serves what the runtime loaded, and so does
-	// the line drawn from it.
-	(file.models as Record<string, unknown>).strong = "openai/gpt-5-mini";
-	await pi.fire("input", makeInputEvent("second"), ctx);
-	expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("claude-opus-4-7");
+		// The file now points strong somewhere else. The read is fresh at every draw, so the next input
+		// follows the edit without a reload — the boundary the old design drew around `pi.getSettings()`
+		// no longer stands around `models.*`.
+		await writeModels("openai/gpt-5-mini");
+		await pi.fire("input", makeInputEvent("second"), ctx);
+		expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("gpt-5-mini");
 
-	// A reload reads the file again, and the next draw follows the edited setting.
-	loaded = structuredClone(file);
-	spiritsExtension(asExtensionApi(pi));
-	await pi.fire("input", makeInputEvent("third"), ctx);
-	expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("gpt-5-mini");
+		// A reload reads the same files and draws the same resolution.
+		spiritsExtension(asExtensionApi(pi));
+		await pi.fire("input", makeInputEvent("third"), ctx);
+		expect(statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("gpt-5-mini");
+	});
+});
+
+// W-1 of `add-project-role-settings` (d-verify1): approval and expiry through the real entry and two
+// isolated files. The session is locked strong the way `/spirits-role strong` does it, so the route
+// and the badge answer strong's target while the approval covers the project file, and normal's when
+// it does not — the two surfaces read one resolution, and the approval is what lets the file feed it.
+test("the entry routes and draws from the project file only while the approval covers it", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-integration-approval-"));
+	const previous = process.env[ENV_AGENT_DIR];
+	process.env[ENV_AGENT_DIR] = dir;
+	try {
+		const cwd = join(dir, "work");
+		await mkdir(join(cwd, ".spirits"), { recursive: true });
+		const projectPath = join(cwd, ".spirits", SETTINGS_FILE_NAME);
+		const fakeStrong = fakeModel("compat-fake", "fake-strong", { api: "openai" });
+		const fakeNormal = fakeModel("compat-fake", "fake-model", { api: "openai" });
+		const pi = new FakePi();
+		pi.settings = { defaultProvider: "compat-fake", defaultModel: "fake-model" };
+		spiritsExtension(asExtensionApi(pi));
+
+		// The session reports its working directory at start, the way a real host does.
+		const context = fakeCommandContext({
+			available: [AUTO_SELECTION, fakeNormal, fakeStrong],
+			authedProviders: ["compat-fake"],
+			model: AUTO_SELECTION,
+			cwd,
+		});
+		await pi.fire("session_start", { type: "session_start", reason: "startup" }, context.ctx);
+		// The lock, the way `/spirits-role strong` does it: the session asks for strong, and the write
+		// lands in the project file the entry composes the resolution from.
+		await pi.commands.get(COMMAND_SPIRITS_ROLE)!.handler("strong", context.ctx);
+
+		const answeredModel = (): string => {
+			const result = pi.route()(makeRequest(), context.ctx) as { model: PiModel };
+			return result.model.id;
+		};
+
+		// The project file holds strong's target, unapproved: the route and the line answer normal's.
+		await writeFile(projectPath, JSON.stringify({ models: { role: "strong", strong: "compat-fake/fake-strong" } }), "utf8");
+		expect(answeredModel()).toBe("fake-model");
+
+		// Approve the content at this moment, the way closing the list would.
+		expect(
+			approveRoleSettings({ cwd, content: readProjectContent(projectPath), approvalsPath: join(dir, ROLE_APPROVALS_FILE_NAME) }),
+		).toEqual({ ok: true });
+		expect(answeredModel()).toBe("fake-strong");
+		await pi.fire("input", makeInputEvent("go"), context.ctx);
+		expect(context.statuses.get(ROLE_STATUS_KEY)).toBe("[strong]");
+		expect(context.statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("fake-strong");
+
+		// The file changes: the approval no longer covers it, and the route and the line fall back.
+		await writeFile(projectPath, JSON.stringify({ models: { role: "strong" } }), "utf8");
+		expect(answeredModel()).toBe("fake-model");
+		await pi.fire("input", makeInputEvent("go"), context.ctx);
+		expect(context.statuses.get(ROLE_STATUS_KEY)).toBe("[normal]");
+		expect(context.statuses.get(ROLE_MODEL_STATUS_KEY)).toBe("fake-model");
+	} finally {
+		if (previous === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previous;
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 // spec scenario "ロールが先、応答モデルが後": the footer sorts the extension statuses by key, so the two

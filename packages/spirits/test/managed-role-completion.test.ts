@@ -18,12 +18,37 @@ function values(items: AutocompleteItem[] | null): string[] {
 
 test("offers the vocabulary of the first word", () => {
 	const first = values(roleCompletions(""));
+	// spec scenario "1 語目": `global`, `status`, the role names, and the step names.
+	expect(first).toContain("global");
 	expect(first).toContain("status");
-	// spec scenario "1 語目": the retired `save` is no longer a word of the first level, so the completion
-	// offers it neither beside the lock words nor beside the step names.
+	// The retired `save` is no longer a word of the first level, so the completion offers it neither
+	// beside the lock words nor beside the step names.
 	expect(first).not.toContain("save");
 	for (const role of MODEL_ROLES) expect(first).toContain(role);
 	for (const step of STEP_DEFINITIONS) expect(first).toContain(step.name);
+	// Typing the word narrows rather than replaces.
+	expect(values(roleCompletions("glob"))).toEqual(["global"]);
+	expect(values(roleCompletions("global"))).toEqual(["global"]);
+});
+
+// spec scenario "global のあとは同じ語彙": after the confirmed `global` the objects come, without
+// `status` — the report is not a setting — and without a second `global`.
+test("offers the object vocabulary after global, minus status", () => {
+	const after = values(roleCompletions("global "));
+	for (const role of MODEL_ROLES) expect(after).toContain(role);
+	for (const step of STEP_DEFINITIONS) expect(after).toContain(step.name);
+	expect(after).not.toContain("status");
+	expect(after).not.toContain("global");
+	// The words after the object read as the grammar reads them.
+	expect(values(roleCompletions("global strong "))).toEqual(["model", "thinking"]);
+	expect(values(roleCompletions("global opsx-propose "))).toEqual(["role", "thinking"]);
+	expect(values(roleCompletions("global opsx-propose role "))).toEqual([...MODEL_ROLES, "unset"]);
+	// `global status` names no object, so nothing completes: the word being typed filters the objects
+	// down to none, and a completed `status` leaves the grammar nothing to offer.
+	expect(values(roleCompletions("global status"))).toEqual([]);
+	expect(roleCompletions("global status ")).toBeNull();
+	// A second `global` names no object either.
+	expect(roleCompletions("global global ")).toBeNull();
 });
 
 test("offers the item names of the second word", () => {
@@ -51,7 +76,20 @@ test("offers no model candidates", () => {
 // pi's `applyCompletion` writes `item.label` into the editor and throws when it is missing, so a
 // candidate that carries only a value is a crash waiting for a keystroke.
 test("every completion item carries a label", () => {
-	const prefixes = ["", "s", "status", "strong ", "strong model ", "strong thinking ", "opsx-propose ", "opsx-propose role ", "opsx-propose thinking "];
+	const prefixes = [
+		"",
+		"s",
+		"status",
+		"global",
+		"global ",
+		"global strong ",
+		"strong ",
+		"strong model ",
+		"strong thinking ",
+		"opsx-propose ",
+		"opsx-propose role ",
+		"opsx-propose thinking ",
+	];
 	for (const prefix of prefixes) {
 		for (const item of roleCompletions(prefix) ?? []) {
 			expect(typeof item.label).toBe("string");

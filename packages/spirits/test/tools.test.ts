@@ -257,13 +257,17 @@ test("子実行のフィールドが載る", async () => {
 	const tool = createTsreplTool({ pi });
 	try {
 		await tool.execute("id", { code: "Promise.reject(new Error('entry-rejection')); return 1;" }, undefined, undefined, makeToolContext());
-		expect(cellEntries(pi)[0].captures).toEqual([{ kind: "rejection", phase: "assembling", attributed: false }]);
+		expect(cellEntries(pi)[0].captures).toEqual([{ kind: "rejection", phase: "assembling", attributed: false, count: 1 }]);
 		expect(cellEntries(pi)[0].stateLost).toBe(false);
 
 		await tool.execute("id", { code: "setTimeout(() => { throw new Error('entry-late'); }, 40); return 2;" }, undefined, undefined, makeToolContext());
 		await new Promise((resolve) => setTimeout(resolve, 120));
 		await tool.execute("id", { code: "return 3;" }, undefined, undefined, makeToolContext());
-		expect(cellEntries(pi)[2].captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true }]);
+		expect(cellEntries(pi)[2].captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true, count: 1 }]);
+		// A (the cell that left the timer behind) keeps its success and its empty captures: the late failure is
+		// recorded on B, the result that carried the notice (spec: 後着の記録先).
+		expect(cellEntries(pi)[1].outcome).toBe("ok");
+		expect(cellEntries(pi)[1].captures).toEqual([]);
 
 		// A cell that ends its own process: the loss is recorded, and the cell that asked for it is the failure.
 		const exited = await tool.execute(
@@ -306,7 +310,7 @@ test("子実行のフィールドが載る", async () => {
 		);
 		const duringRun = cellEntries(pi).at(-1) as CellMetrics;
 		expect(duringRun.outcome).toBe("ok");
-		expect(duringRun.captures).toEqual([{ kind: "rejection", phase: "running", attributed: false }]);
+		expect(duringRun.captures).toEqual([{ kind: "rejection", phase: "running", attributed: false, count: 1 }]);
 
 		// The measurement carries no exception text, code, or value from any of these.
 		const recorded = JSON.stringify(cellEntries(pi));
@@ -318,6 +322,32 @@ test("子実行のフィールドが載る", async () => {
 		await tool.close();
 	}
 }, 30_000);
+
+test("後着の注記の集約が tsrepl_cell エントリに載る", async () => {
+	const pi = new FakePi();
+	const tool = createTsreplTool({ pi });
+	try {
+		// One cell reserves three timers that throw the same way: three failures, one group.
+		await tool.execute(
+			"id",
+			{ code: 'for (let i = 0; i < 3; i += 1) setTimeout(() => { throw new Error("entry-swarm-" + i); }, 40); return 1;' },
+			undefined,
+			undefined,
+			makeToolContext(),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		// The next cell carries the group: one item with the count, and the notice as one line with it.
+		const carrying = await tool.execute("id", { code: "return 2;" }, undefined, undefined, makeToolContext());
+		expect(textOf(carrying)).toContain("uncaughtException(発生元: 以前のセル) x3");
+		expect(textOf(carrying).split("[late]").length - 1).toBe(1);
+		expect(cellEntries(pi)[1].captures).toEqual([{ kind: "uncaught", phase: "late", attributed: true, count: 3 }]);
+		// The notice is told once: the following cell's entry does not carry it again.
+		await tool.execute("id", { code: "return 3;" }, undefined, undefined, makeToolContext());
+		expect(cellEntries(pi)[2].captures).toEqual([]);
+	} finally {
+		await tool.close();
+	}
+});
 
 test("tsrepl_cell entry has no cell contents", async () => {
 	const pi = new FakePi();

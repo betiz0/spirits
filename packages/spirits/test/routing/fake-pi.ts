@@ -380,6 +380,12 @@ export function fakeCatalog(options: {
 	 * callbacks directly — which is the only way to test the wiring of a pi-tui component.
 	 */
 	onCustom?: (component: unknown) => void;
+	/**
+	 * The working directory `ctx.sessionManager.getCwd()` reports, which is the base of the project
+	 * settings path the entry composes (design Decision 1 of `add-project-role-settings`). Absent, the
+	 * fake reports no working directory at all, the way a session that never started does not.
+	 */
+	cwd?: string;
 } = {}): {
 	ctx: ExtensionContext;
 	notices: string[];
@@ -430,6 +436,7 @@ export function fakeCatalog(options: {
 			// pi's projection contributes one model-visible message per conversation entry and none
 			// for state-only entries, which is what a clear boundary counts.
 			sessionManager: fakeSessionManager({
+				...(options.cwd === undefined ? {} : { getCwd: () => options.cwd }),
 				getBranch: () => [...(options.branch ?? [])],
 				buildSessionProjection: () =>
 					fakeProjection({

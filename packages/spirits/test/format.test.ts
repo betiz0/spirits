@@ -231,8 +231,8 @@ test("捕捉の文案に種別と reset: true が入る", () => {
 
 test("注記は種別と発生元だけを 1 行で返す", () => {
 	const notice = formatLateNotice([
-		{ kind: "uncaught", phase: "late", attributed: true },
-		{ kind: "rejection", phase: "late", attributed: false },
+		{ kind: "uncaught", phase: "late", attributed: true, count: 1 },
+		{ kind: "rejection", phase: "late", attributed: false, count: 1 },
 	]);
 	expect(notice).toContain("[late]");
 	expect(notice).toContain("発生元: 以前のセル");
@@ -240,10 +240,21 @@ test("注記は種別と発生元だけを 1 行で返す", () => {
 	expect(notice.split("\n")).toHaveLength(1);
 });
 
+test("同じグループの後着が複数でも注記は 1 行で件数付き", () => {
+	// A cell that keeps throwing adds to its group's count instead of adding notice lines (design D1): the
+	// count is part of the fact that the failures happened and says nothing new about their source.
+	const notice = formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true, count: 2 }]);
+	expect(notice).toContain("uncaughtException(発生元: 以前のセル) x2");
+	expect(notice.split("\n")).toHaveLength(1);
+	// One failure in a group carries no count: its wording is the one it has always been (design D4).
+	const single = formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true, count: 1 }]);
+	expect(single).not.toContain(" x");
+});
+
 test("注記は発生元を特定できない失敗で発生元を断定しない", () => {
 	// A rejection raised by the cell that carries the notice is the case the notice cannot place: calling it
 	// another cell's would be the one claim the child never proved (d-verify3 C-3).
-	const notice = formatLateNotice([{ kind: "rejection", phase: "running", attributed: false }]);
+	const notice = formatLateNotice([{ kind: "rejection", phase: "running", attributed: false, count: 1 }]);
 	expect(notice).toContain("unhandledRejection");
 	expect(notice).toContain("発生元不明");
 	expect(notice).not.toContain("前のセル");
@@ -253,7 +264,10 @@ test("捕捉の error の文案に保留中の後着が載る", () => {
 	// A cell that failed on its own capture is still the destination of a notice the child was holding
 	// (d-verify3 C-2): the two failures belong to different cells, so carrying both repeats nothing.
 	const failure = formatFailure(formatCapturedFailure("uncaught", new Error("own-failure")));
-	const withNotice = appendNotice(failure, formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true }]));
+	const withNotice = appendNotice(
+		failure,
+		formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true, count: 1 }]),
+	);
 	expect(withNotice.isError).toBe(true);
 	expect(withNotice.raw).toContain("CapturedError");
 	expect(withNotice.raw).toContain("own-failure");
@@ -269,7 +283,7 @@ test("捕捉の文案と注記に実装ファイルのパスとスタックフ�
 	expect(text).not.toMatch(/at \S+ \(/);
 	expect(text).not.toContain("node_modules");
 	// The notice is the one place a failure the cell never saw could be described. It describes the kind.
-	const notice = formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true }]);
+	const notice = formatLateNotice([{ kind: "uncaught", phase: "late", attributed: true, count: 1 }]);
 	expect(notice).not.toContain("deep");
 	expect(notice).not.toMatch(/at \S+ \(/);
 });

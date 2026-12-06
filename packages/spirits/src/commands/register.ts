@@ -15,10 +15,11 @@
  * so a test can drive the whole surface without pi.
  */
 
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ModelSelectEvent } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "../types/host.ts";
 import { readIgnoredSettings, readRoutingSettings } from "../config.ts";
 import { deleteGlobalSettingsPathIfPresent, globalSettingsPathExists } from "./settings-store.ts";
+import type { RoleSettingsReader } from "./role-settings.ts";
 import type { RoutingSettings } from "../config.ts";
 import {
 	CLEAR_ENTRY_TYPE,
@@ -49,6 +50,7 @@ import {
 	createRoleBadge,
 	formatModelKey,
 	formatRoleStatus,
+	GLOBAL_WORD,
 	type RoutingEnablementFacts,
 	routingModelAvailable,
 	routingModelGuide,
@@ -74,7 +76,7 @@ import {
 	type SettingChange,
 } from "./role-write.ts";
 import { patchGlobalSettings, patchGlobalSettingsPath, writePathValue } from "./settings-store.ts";
-import type { SettingsPatch, SettingsPath } from "./settings-store.ts";
+import type { SettingsPatch, SettingsPath, SettingsWriteScope } from "./settings-store.ts";
 
 /** What the command surface needs from the host. */
 export interface ManagedCommandsDeps {
@@ -103,6 +105,14 @@ export interface ManagedCommandsDeps {
 	/** Effective settings, read per command so a report and a warning cannot read a stale file. */
 	readSettings?: () => RoutingSettings;
 	/**
+	 * The layered role settings view: the two files, the approval record, and the overlay composed
+	 * into one read (design Decision 2 of `add-project-role-settings`). When present, `status` and
+	 * the list read the view — settings, provenance, scoped diagnostics, approval state — and the
+	 * approvals it offers (closing the list, choosing the routing model) record through it. Absent,
+	 * the surface reads the single settings object it has always read.
+	 */
+	roleSettings?: RoleSettingsReader;
+	/**
 	 * Settings writers. Production writes pi's global file through `settings-store.ts`; a test replaces
 	 * them to watch the writes without touching a file. Both surfaces — the command and the settings list
 	 * — go through these two, which is what makes a list edit and a command line one behavior.
@@ -126,6 +136,17 @@ export interface ManagedCommandsDeps {
 	 */
 	deleteSettingsPathIfPresent?: (path: SettingsPath) => boolean;
 	/**
+	 * The project-scope writers: the same four questions answered against
+	 * `<cwd>/.spirits/settings.json` instead of the global file. The default write target of a settings
+	 * change is the project (design Decision 1 of `add-project-role-settings`), so the entry injects
+	 * these; a wiring that injects none sends the project scope to the user writers above, which is the
+	 * shape a test without a project scope drives.
+	 */
+	patchProjectSettings?: (patch: SettingsPatch) => void;
+	patchProjectSettingsPath?: (path: SettingsPath, value: unknown) => void;
+	projectSettingsPathExists?: (path: SettingsPath) => boolean;
+	deleteProjectSettingsPathIfPresent?: (path: SettingsPath) => boolean;
+	/**
 	 * The clocks of the step-start confirmation, in milliseconds.
 	 *
 	 * The defaults are the wait the product promises; a test hands a pair of its own so the boundary between
@@ -137,14 +158,33 @@ export interface ManagedCommandsDeps {
 /** The usage line shown for a line the grammar cannot read, and for an item that needs one. */
 // The line names how a step ends as well as how a setting is written: a continuing step keeps its role
 // and its model after the run, so a user who wonders why the answers stayed strong has to be told the
-// way out at the moment the command refuses their line.
+// way out at the moment the command refuses their line. The `global` clause says where a change lands
+// by default and how to choose the user file instead (spec `managed-commands` /
+// `/spirits-role` は対象 項目 値の文法で設定する).
 const USAGE =
-	"use /spirits-role <normal|strong> to lock, /spirits-role <role> model <provider/id>, /spirits-role <role|step> thinking <level>, /spirits-role <step> role <role>, unset to clear, or status. a step ends on a role lock, on /spirits-clear, or when another step starts.";
+	"use /spirits-role <normal|strong> to lock, /spirits-role <role> model <provider/id>, /spirits-role <role|step> thinking <level>, /spirits-role <step> role <role>, unset to clear, or status. settings write to the project's .spirits/settings.json unless the line starts with global, which writes to the user's settings. a step ends on a role lock, on /spirits-clear, or when another step starts.";
 
 /** Register the managed commands and the context handlers. */
 export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsDeps): void {
 	const badge = deps.badge ?? createRoleBadge();
 	const readSettings = deps.readSettings ?? (() => readRoutingSettings(pi.getSettings()));
+
+	// The two scopes' writers, as injected or as production. The project writers fall back to the user's
+	// when the wiring injects none, which is the shape a test without a project scope drives; the entry
+	// injects both, and the entry-level case pins that a default write lands in the project file.
+	const userWriters = {
+		patch: deps.patchSettings ?? patchGlobalSettings,
+		patchPath: deps.patchSettingsPath ?? patchGlobalSettingsPath,
+		exists: deps.settingsPathExists ?? globalSettingsPathExists,
+		delete: deps.deleteSettingsPathIfPresent ?? deleteGlobalSettingsPathIfPresent,
+	};
+	const projectWriters = {
+		patch: deps.patchProjectSettings ?? userWriters.patch,
+		patchPath: deps.patchProjectSettingsPath ?? userWriters.patchPath,
+		exists: deps.projectSettingsPathExists ?? userWriters.exists,
+		delete: deps.deleteProjectSettingsPathIfPresent ?? userWriters.delete,
+	};
+	const writersFor = (scope: SettingsWriteScope): typeof userWriters => (scope === "project" ? projectWriters : userWriters);
 
 	/** The writes the command and the list share, so neither can have a settings file of its own. */
 	const writes: RoleWriteDeps = {
@@ -155,10 +195,10 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			deps.phase.setRole(role);
 			pi.appendEntry(ROLE_ENTRY_TYPE, { role });
 		},
-		patchSettings: deps.patchSettings ?? patchGlobalSettings,
-		patchSettingsPath: deps.patchSettingsPath ?? patchGlobalSettingsPath,
-		settingsPathExists: deps.settingsPathExists ?? globalSettingsPathExists,
-		deleteSettingsPathIfPresent: deps.deleteSettingsPathIfPresent ?? deleteGlobalSettingsPathIfPresent,
+		patchSettings: (patch, scope) => writersFor(scope).patch(patch),
+		patchSettingsPath: (path, value, scope) => writersFor(scope).patchPath(path, value),
+		settingsPathExists: (path, scope) => writersFor(scope).exists(path),
+		deleteSettingsPathIfPresent: (path, scope) => writersFor(scope).delete(path),
 	};
 
 	/**
@@ -188,11 +228,16 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 					ctx.ui.notify(formatRoleStatus(statusReport(ctx)), "info");
 					return;
 				}
-				await openRolePanel(ctx, panel(ctx));
+				// Closing the list approves the project settings' current content (design Decision 4 of
+				// `add-project-role-settings`); without the layered reader there is nothing to approve. The
+				// one callback is the model selection's too, so both approval opportunities report a refused
+				// record in one voice, and the badge is redrawn from the state the approval left — the
+				// close that changed nothing still pays no reload (d-verify1 C-4).
+				await openRolePanel(ctx, panel(ctx), deps.roleSettings ? { onClose: () => { approveProjectSettings(ctx); drawBadge(ctx); } } : undefined);
 				return;
 			}
 			case "lock": {
-				const write = applyRoleLock(writes, command.role);
+				const write = applyRoleLock(writes, command.scope, command.role);
 				// The badge follows the lock at once: the reload below redraws it on the new runtime, and a
 				// reload that never happens must not leave the old runtime showing the previous role.
 				drawBadge(ctx, command.role);
@@ -213,7 +258,7 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 					}
 					value = formatModelKey(target.model);
 				}
-				const write = applyRoleSetting(writes, setting, value);
+				const write = applyRoleSetting(writes, command.scope, setting, value);
 				ctx.ui.notify(write.message, write.saved ? "info" : "error");
 				if (!write.saved) return;
 				// Every setting change gets the same look: the strong half of the notice only applies to a
@@ -243,8 +288,12 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 	): void {
 		// One change lands on one key today, and an unset that cleared nothing lands on none, so the fold is
 		// over a list. An empty list reads the settings as they stand.
-		const settings =
-			change.wrote.length > 0
+		// The layered reader reads the files the write just landed in, so the judgment sees the change
+		// without the fold. Without it, the fold stands in for the reload that has not happened yet:
+		// `pi.getSettings()` serves the values from before the write until then.
+		const settings = deps.roleSettings
+			? deps.roleSettings.read().settings
+			: change.wrote.length > 0
 				? readRoutingSettings(
 						change.wrote.reduce<unknown>(
 							(current, part) => writePathValue(current, part.path, part.value),
@@ -324,18 +373,53 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 		return setting.target === "step" && setting.item === "role" && value === MODEL_ROLE_STRONG;
 	}
 
+	/**
+	 * Record the approval when the event is the user choosing the routing model on a terminal.
+	 *
+	 * Pi fires `model_select` for `/model` and the cycle shortcut with `source` `set` or `cycle`, and
+	 * for a selection the session took back with `restore`; only the first two are a choice, and only
+	 * on a terminal is there someone making one. Re-selecting the model that is already selected
+	 * fires nothing at all, so this is not a re-approval path: closing the list is (design Decision 4
+	 * of `add-project-role-settings`). A record that will not write is told as unapproved.
+	 *
+	 * This and the list's close are the two approval opportunities, and both run through here, so the
+	 * refusal is told in one voice from one place (d-verify1 W-2).
+	 */
+	function approveOnRoutingSelection(event: ModelSelectEvent, ctx: ExtensionContext): void {
+		if (ctx.mode !== EXTENSION_MODE_TUI) return;
+		if (!isRoutingModel(event.model)) return;
+		if (event.source !== "set" && event.source !== "cycle") return;
+		approveProjectSettings(ctx);
+	}
+
+	/** Record the project settings' current content as approved, and say so when the record refuses. */
+	function approveProjectSettings(ctx: { ui: ExtensionContext["ui"] }): void {
+		const outcome = deps.roleSettings?.approve();
+		if (outcome === undefined) return;
+		if (!outcome.ok) ctx.ui.notify(`project settings were not approved: ${outcome.reason ?? "the record would not write"}`, "warning");
+	}
+
 	/** Everything `status` shows, gathered from the phase, the settings, and the host. */
 	function statusReport(ctx: ExtensionCommandContext): RoleStatusReport {
-		const settings = readSettings();
+		// The layered view carries the settings, the diagnostics, and the project's approval state in one
+		// read; without it the surface reads the single settings object it has always read.
+		const view = deps.roleSettings?.read();
+		const settings = view ? view.settings : readSettings();
 		const step = deps.phase.step();
 		// Ignored values are the settings file's own words, so they are read from the raw settings object
 		// rather than from the routing view that already dropped them. They also tell a written-but-
 		// unreadable target apart from one that was never set.
-		const ignored = readIgnoredSettings(pi.getSettings());
+		const ignored = view
+			? view.ignored
+			: readIgnoredSettings({ user: { state: "content", content: pi.getSettings() } });
 		const previous = latestSuccessfulModel(ctx.sessionManager.getBranch(), ctx.modelRegistry).model;
 		// The same targets the route would resolve, the last successful response included: a report that
 		// read the settings instead would call an unusable target the answer.
-		const targets = roleResolutionLines(settings, ctx.modelRegistry, { ...(previous ? { previous } : {}), ignored });
+		const targets = roleResolutionLines(settings, ctx.modelRegistry, {
+			...(previous ? { previous } : {}),
+			ignored,
+			...(view ? { provenance: view.provenance } : {}),
+		});
 		return {
 			routingEnabled: isRoutingModel(ctx.model),
 			sessionModel: ctx.model ? modelKey(ctx.model) : undefined,
@@ -350,7 +434,12 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			normal: targets.normal,
 			strong: targets.strong,
 			stepSettings: stepSettingLines(settings),
-			ignored: ignored.map((entry) => `${entry.path}: ${entry.reason}`),
+			// Every line names the file that holds the value, because the fix lives in that file: the same
+			// key can be wrong in the project file and right in the user's (design Decision 8).
+			ignored: ignored.map((entry) => `${entry.scope} ${entry.path}: ${entry.reason}`),
+			// The write target is the scope a settings change lands in without `global`, and the project
+			// file's path with its approval state: where a fix goes and whether resolution reads it.
+			...(view ? { writeTarget: { scope: "project" as const, path: view.project.path }, project: view.project } : {}),
 		};
 	}
 
@@ -366,16 +455,21 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 	function panel(ctx: ExtensionCommandContext): RolePanel {
 		return new RolePanel(
 			(written) => {
+				// The layered read is fresh from the two files, so the list's own writes are already in
+				// it and no fold stands in for the reload. Without the reader the fold is the only way a
+				// row can show what the write just landed.
+				const view = deps.roleSettings?.read();
 				const raw = written.reduce<unknown>((settings, change) => writePathValue(settings, change.path, change.value), pi.getSettings());
-				const settings = readRoutingSettings(raw);
+				const settings = view ? view.settings : readRoutingSettings(raw);
 				const previous = latestSuccessfulModel(ctx.sessionManager.getBranch(), ctx.modelRegistry).model;
 				const last = deps.lastRequest?.();
 				const step = deps.phase.step();
-				const ignored = readIgnoredSettings(raw);
+				const ignored = view ? view.ignored : readIgnoredSettings({ user: { state: "content", content: raw } });
 				return {
 					lock: deps.phase.lock(),
 					...(step ? { step } : {}),
 					settings,
+					...(view ? { provenance: view.provenance, project: view.project } : {}),
 					lookup: ctx.modelRegistry,
 					...(ctx.thinkingLevel ? { sessionThinkingLevel: ctx.thinkingLevel } : {}),
 					...(last ? { last } : {}),
@@ -451,7 +545,13 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 	// through `/model` or `/thinking` reaches this surface only as an event. Without these two the badge
 	// would go on describing the resolution of a model the session has left (spec `managed-commands` /
 	// モデル切り替えで badge が従う, thinking レベルの切り替えで badge が従う).
-	pi.on("model_select", (_event, ctx) => {
+	pi.on("model_select", (event, ctx) => {
+		// The approval comes first and the draw after it (d-verify1 C-4): choosing the routing model on
+		// a terminal is one of the two approval opportunities, so the badge is drawn from the state the
+		// approval left — the resolution the next request takes — and never from the state before it.
+		// A restore, a branch move, a startup model restore, and every non-terminal mode are not that
+		// choice and record nothing, and the draw below is the one the selection always earned.
+		approveOnRoutingSelection(event, ctx);
 		drawBadge(ctx);
 	});
 
@@ -653,27 +753,50 @@ function item(value: string, description?: string): AutocompleteItem {
  *
  * pi hands a completion function nothing but the prefix — no context, so no model catalog — which is
  * why a model reference is the one value this never offers (design Decision 8).
+ *
+ * The leading {@link GLOBAL_WORD} is consumed here the same way the grammar consumes it: the words
+ * after it offer the object vocabulary minus `status` and minus a second `global`, because neither is
+ * a setting the user scope applies to (spec `managed-commands` / 入力の補完は語彙を限定する).
  */
 export function roleCompletions(argumentPrefix: string): AutocompleteItem[] | null {
 	const prefix = argumentPrefix.toLowerCase();
 	const trailing = prefix.endsWith(" ");
-	const tokens = prefix.split(/\s+/).filter((token) => token !== "");
+	const all = prefix.split(/\s+/).filter((token) => token !== "");
+	const hasGlobal = all[0] === GLOBAL_WORD;
+	// The object words: everything after a confirmed `global`, or the whole line without one.
+	const tokens = hasGlobal ? all.slice(1) : all;
 	// The word the user is typing: the last token when there is no space after it, otherwise nothing,
-	// which means "offer every word of this level".
-	const typing = trailing ? "" : (tokens.at(-1) ?? "");
+	// which means "offer every word of this level". With `global` alone and no space yet, the word being
+	// typed is `global` itself.
+	const typing = trailing ? "" : (tokens.at(-1) ?? (hasGlobal ? GLOBAL_WORD : ""));
 	const level = trailing ? tokens.length : Math.max(tokens.length - 1, 0);
 	const head = tokens[0] ?? "";
 	const word = tokens[1] ?? "";
 
 	const show = (candidates: AutocompleteItem[]): AutocompleteItem[] => candidates.filter((candidate) => candidate.value.startsWith(typing));
+	const objects = (): AutocompleteItem[] => [
+		...MODEL_ROLES.map((role) => item(role, "lock the session role")),
+		...STEP_DEFINITIONS.map((step) => item(step.name, "step settings")),
+	];
 
-	if (level === 0) {
+	// Typing the word `global` itself: the first-word vocabulary, narrowed to what is typed.
+	if (hasGlobal && tokens.length === 0 && !trailing) {
 		return show([
+			item(GLOBAL_WORD, "write the setting to the user's settings"),
 			item("status", "how the routing is running"),
-			...MODEL_ROLES.map((role) => item(role, "lock the session role")),
-			...STEP_DEFINITIONS.map((step) => item(step.name, "step settings")),
+			...objects(),
 		]);
 	}
+
+	if (level === 0 && !hasGlobal) {
+		return show([
+			item(GLOBAL_WORD, "write the setting to the user's settings"),
+			item("status", "how the routing is running"),
+			...objects(),
+		]);
+	}
+	// After a confirmed `global`: the objects only — no `status`, and no second `global`.
+	if (level === 0 && hasGlobal) return show(objects());
 
 	const isRole = MODEL_ROLES.includes(head);
 	if (!isRole && !STEP_DEFINITIONS.some((step) => step.name === head)) return null;

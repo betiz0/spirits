@@ -39,6 +39,7 @@ import {
 	SETTINGS_KEY_TODO,
 	SETTINGS_KEY_TODO_START_COLLAPSED,
 	SETTINGS_KEY_TODO_TOGGLE_KEY,
+	type SettingsScope,
 	STEP_DEFINITIONS,
 	THINKING_LEVELS,
 	type ThinkingLevelName,
@@ -134,6 +135,16 @@ function readStringSetting(settings: unknown, key: string): string | undefined {
 	return raw.trim() ? raw.trim() : undefined;
 }
 
+/** Read a nested settings value along a key path, or undefined when any level is not an object. */
+function settingsPathValue(settings: unknown, path: readonly string[]): unknown {
+	let node: unknown = settings;
+	for (const key of path) {
+		if (!isSettingsObject(node)) return undefined;
+		node = node[key];
+	}
+	return node;
+}
+
 /**
  * Resolve the spirits `models.strong` setting (design Decision 1). pi keeps unknown settings keys,
  * so the value is whatever the file holds: a missing key, a non-string, a blank value, or a spec
@@ -198,15 +209,31 @@ export interface RoutingSettings {
 }
 
 /**
+ * The two keys pi owns, read from pi's settings object: `defaultProvider` and `defaultModel`, the
+ * normal target's fallback. The entry reads them from `pi.getSettings()` at every resolution and the
+ * two-file overlay never touches them, so the reading lives here beside the overlay they stand
+ * beside (design Decision 2 of `add-project-role-settings`).
+ */
+export function readPiOwnedSettings(settings: unknown): Pick<RoutingSettings, "defaultProvider" | "defaultModelId"> {
+	const defaultProvider = readStringSetting(settings, SETTINGS_KEY_DEFAULT_PROVIDER);
+	const defaultModelId = readStringSetting(settings, SETTINGS_KEY_DEFAULT_MODEL);
+	return {
+		...(defaultProvider ? { defaultProvider } : {}),
+		...(defaultModelId ? { defaultModelId } : {}),
+	};
+}
+
+/**
  * Read the settings the router needs. pi owns `defaultProvider` and `defaultModel`; `models.strong`
- * is a spirits key that pi only carries along (design Decision 1).
+ * is a spirits key that pi only carries along (design Decision 1). The two pi-owned keys go through
+ * {@link readPiOwnedSettings}, the one reading the overlay's composition uses beside this one, so a
+ * single read and the layered reader cannot drift on how pi's own keys are interpreted
+ * (d-verify2 W-2).
  */
 export function readRoutingSettings(settings: unknown): RoutingSettings {
 	const strong = readStrongModelSetting(settings);
 	const normal = readModelSpecSetting(settings, SETTINGS_KEY_NORMAL_MODEL);
 	const defaultRole = readDefaultRoleSetting(settings);
-	const defaultProvider = readStringSetting(settings, SETTINGS_KEY_DEFAULT_PROVIDER);
-	const defaultModelId = readStringSetting(settings, SETTINGS_KEY_DEFAULT_MODEL);
 	const thinking = readRoleThinkingSettings(settings);
 	const steps = readStepSettings(settings);
 	return {
@@ -215,8 +242,7 @@ export function readRoutingSettings(settings: unknown): RoutingSettings {
 		...(normal ? { normal } : {}),
 		...(thinking ? { thinking } : {}),
 		...(steps ? { steps } : {}),
-		...(defaultProvider ? { defaultProvider } : {}),
-		...(defaultModelId ? { defaultModelId } : {}),
+		...readPiOwnedSettings(settings),
 	};
 }
 
@@ -240,50 +266,209 @@ export function readRoleThinkingSettings(settings: unknown): RoutingSettings["th
 	return { ...(normal ? { normal } : {}), ...(strong ? { strong } : {}) };
 }
 
+/** The two files the role overlay reads `models.*` from (design Decision 2 of `add-project-role-settings`). */
+export interface RoleSettingsLayers {
+	/** The user settings file's content. Absent or unreadable reads as `{}`. */
+	user: unknown;
+	/**
+	 * The approved project settings file's content. Absent means unapproved or unreadable, which is the
+	 * only state the overlay may leave the project in: an unapproved file takes no part in resolution.
+	 */
+	project?: unknown;
+}
+
+/** Where one `models.*` item of the overlay came from. The scope vocabulary is {@link SettingsScope}. */
+export interface RoleSettingsProvenance {
+	role?: SettingsScope;
+	strong?: SettingsScope;
+	normal?: SettingsScope;
+	thinking?: { normal?: SettingsScope; strong?: SettingsScope };
+	steps?: Record<string, { role?: SettingsScope; thinking?: SettingsScope }>;
+}
+
+/** The overlay result: the `models.*` view, and the file each of its items came from. */
+export interface LayeredRoleSettings {
+	/** The overlaid `models.*` items. Pi's own keys are not part of this view. */
+	settings: Pick<RoutingSettings, "defaultRole" | "strong" | "normal" | "thinking" | "steps">;
+	provenance: RoleSettingsProvenance;
+}
+
+/** One settings file as the diagnostics scan sees it. */
+export type SettingsFileScan =
+	/** The file is not there, so it holds nothing to report. */
+	| { state: "absent" }
+	/** The file read as a settings object. */
+	| { state: "content"; content: unknown }
+	/** The file is there but will not read: a diagnosis in its own right, not a silent absence. */
+	| { state: "unreadable"; path: string; reason: string };
+
+/** The files the ignored-settings scan covers, each with how its read went. */
+export interface IgnoredSettingsScan {
+	user: SettingsFileScan;
+	/**
+	 * The project file, scanned even while its content is unapproved: a value's wrongness is a fact
+	 * apart from the approval, and hiding it behind the approval would hide the mistake too
+	 * (design Decision 8 of `add-project-role-settings`).
+	 */
+	project?: SettingsFileScan;
+}
+
 /** One settings value spirits could read from the file but cannot use. */
 export interface IgnoredSetting {
 	/** Key path shown to the user, spelled like the file nests it. */
 	path: string;
 	/** Why the value is not used, in the words the status report shows. */
 	reason: string;
+	/** Which settings file the value was written in, so the report can say where to fix it. */
+	scope: SettingsScope;
 }
 
 /**
- * List the `models` values a user set that routing will ignore.
+ * The `models.*` overlay: each item takes the project's value when the project file is there and its
+ * value reads, and the user's otherwise (design Decision 2 of `add-project-role-settings`).
+ *
+ * The overlay is item by item, not file by file: a project that sets `models.normal` and says nothing
+ * about `models.thinking.strong` inherits the user's level, and a project value that does not read
+ * leaves its own item unset so the user's value answers it. The provenance says which file each
+ * effective item came from, which is what `status` and the list show. Pi's own keys
+ * (`defaultProvider` / `defaultModel`) are not read here: the caller keeps them from
+ * `pi.getSettings()`, and `.pi/settings.json` never enters this path at all.
+ */
+export function readLayeredRoleSettings(layers: RoleSettingsLayers): LayeredRoleSettings {
+	// The project first when it is there, the user always: the order the overlay walks.
+	const ordered: ReadonlyArray<readonly [SettingsScope, unknown]> =
+		layers.project === undefined
+			? [["user", layers.user]]
+			: [
+					["project", layers.project],
+					["user", layers.user],
+			];
+	/** The first scope whose content yields a readable value, or undefined when neither does. */
+	const first = <T>(read: (content: unknown) => T | undefined): { value: T; scope: SettingsScope } | undefined => {
+		for (const [scope, content] of ordered) {
+			const value = read(content);
+			if (value !== undefined) return { value, scope };
+		}
+		return undefined;
+	};
+
+	const settings: LayeredRoleSettings["settings"] = {};
+	const provenance: RoleSettingsProvenance = {};
+	const role = first((content) => readDefaultRoleSetting(content));
+	if (role) {
+		settings.defaultRole = role.value;
+		provenance.role = role.scope;
+	}
+	const strong = first((content) => readModelSpecSetting(content, SETTINGS_KEY_STRONG_MODEL));
+	if (strong) {
+		settings.strong = strong.value;
+		provenance.strong = strong.scope;
+	}
+	const normal = first((content) => readModelSpecSetting(content, SETTINGS_KEY_NORMAL_MODEL));
+	if (normal) {
+		settings.normal = normal.value;
+		provenance.normal = normal.scope;
+	}
+
+	const thinking: NonNullable<LayeredRoleSettings["settings"]["thinking"]> = {};
+	const provenanceThinking: NonNullable<RoleSettingsProvenance["thinking"]> = {};
+	for (const name of [MODEL_ROLE_NORMAL, MODEL_ROLE_STRONG] as const) {
+		const level = first((content) => readThinkingLevel(settingsPathValue(content, [SETTINGS_KEY_MODELS, SETTINGS_KEY_THINKING, name])));
+		if (!level) continue;
+		thinking[name] = level.value;
+		provenanceThinking[name] = level.scope;
+	}
+	if (Object.keys(thinking).length > 0) {
+		settings.thinking = thinking;
+		provenance.thinking = provenanceThinking;
+	}
+
+	const steps: Record<string, StepSettings> = {};
+	const provenanceSteps: NonNullable<RoleSettingsProvenance["steps"]> = {};
+	for (const definition of STEP_DEFINITIONS) {
+		// The one step-entry reading, the same one `readStepSettings` runs over a single object: the
+		// project's entry first, the user's answering each half the project does not read.
+		const fromProject = layers.project === undefined ? undefined : readStepEntry(layers.project, definition.name);
+		const fromUser = readStepEntry(layers.user, definition.name);
+		const entry: StepSettings = {};
+		const entryProvenance: { role?: SettingsScope; thinking?: SettingsScope } = {};
+		const role = fromProject?.role ?? fromUser?.role;
+		if (role !== undefined) {
+			entry.role = role;
+			entryProvenance.role = fromProject?.role === role ? "project" : "user";
+		}
+		const thinking = fromProject?.thinking ?? fromUser?.thinking;
+		if (thinking !== undefined) {
+			entry.thinking = thinking;
+			entryProvenance.thinking = fromProject?.thinking === thinking ? "project" : "user";
+		}
+		if (Object.keys(entry).length === 0) continue;
+		steps[definition.name] = entry;
+		provenanceSteps[definition.name] = entryProvenance;
+	}
+	if (Object.keys(steps).length > 0) {
+		settings.steps = steps;
+		provenance.steps = provenanceSteps;
+	}
+	return { settings, provenance };
+}
+
+/**
+ * List the `models` values a user set that routing will ignore, across both settings files.
  *
  * Reading stays silent (a bad value must not spam every request), so the only place a user can learn
  * that `models.steps.opsx-sync.role: true` does nothing is `status`. This walk reports exactly what the
  * readers above drop: a key outside the step list, a value outside either vocabulary, a blank, a type
  * that is not a string. It reports nothing the user did not write, and it never rewrites the file.
+ *
+ * The two files are scanned apart and every entry carries its scope, because the same key can be wrong
+ * in one file and right in the other and the fix lives in the file that holds it (design Decision 8 of
+ * `add-project-role-settings`). The project file is scanned even while its content is unapproved.
  */
-export function readIgnoredSettings(settings: unknown): IgnoredSetting[] {
+export function readIgnoredSettings(scan: IgnoredSettingsScan): IgnoredSetting[] {
+	const ignored: IgnoredSetting[] = [];
+	// The project first: the order a fix is looked for in, matching the overlay's own order.
+	if (scan.project !== undefined) ignored.push(...scanFile(scan.project, "project"));
+	ignored.push(...scanFile(scan.user, "user"));
+	return ignored;
+}
+
+/** One file's unreadable values, each tagged with its scope, or the file's own read failure. */
+function scanFile(scan: SettingsFileScan, scope: SettingsScope): IgnoredSetting[] {
+	if (scan.state === "absent") return [];
+	if (scan.state === "unreadable") return [{ path: scan.path, reason: scan.reason, scope }];
+	return scanIgnoredContent(scan.content, scope);
+}
+
+/** The single-object walk, unchanged in what it reports, tagged with the scope it ran under. */
+function scanIgnoredContent(settings: unknown, scope: SettingsScope): IgnoredSetting[] {
 	const models = settingsValue(settings, SETTINGS_KEY_MODELS);
 	const ignored: IgnoredSetting[] = [];
 	if (models === undefined) return ignored;
-	if (!isSettingsObject(models)) return [{ path: SETTINGS_KEY_MODELS, reason: "the models key is not an object" }];
+	if (!isSettingsObject(models)) return [{ path: SETTINGS_KEY_MODELS, reason: "the models key is not an object", scope }];
 
 	// A value that is written but unreadable is a different fact from a key that is absent, so each key
 	// the routing reads is checked against its own reader. `models.role` and `models.strong` are the two
 	// the router has read longest, and they were the two a user could not ask about.
 	if (models[SETTINGS_KEY_ROLE] !== undefined && !readDefaultRoleSetting(settings)) {
-		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_ROLE}`, reason: "not a role name" });
+		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_ROLE}`, reason: "not a role name", scope });
 	}
 	if (models[SETTINGS_KEY_STRONG_MODEL] !== undefined && !readModelSpecSetting(settings, SETTINGS_KEY_STRONG_MODEL)) {
-		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_STRONG_MODEL}`, reason: "not a provider/id or model id" });
+		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_STRONG_MODEL}`, reason: "not a provider/id or model id", scope });
 	}
 	if (models[SETTINGS_KEY_NORMAL_MODEL] !== undefined && !readModelSpecSetting(settings, SETTINGS_KEY_NORMAL_MODEL)) {
-		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL}`, reason: "not a provider/id or model id" });
+		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL}`, reason: "not a provider/id or model id", scope });
 	}
 	const thinking = models[SETTINGS_KEY_THINKING];
 	if (thinking !== undefined) {
 		if (!isSettingsObject(thinking)) {
-			ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}`, reason: "not an object of role names" });
+			ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}`, reason: "not an object of role names", scope });
 		} else {
 			for (const [role, value] of Object.entries(thinking)) {
 				if (!MODEL_ROLES.includes(role)) {
-					ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}.${role}`, reason: "not a role name" });
+					ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}.${role}`, reason: "not a role name", scope });
 				} else if (!readThinkingLevel(value)) {
-					ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}.${role}`, reason: "not a thinking level" });
+					ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_THINKING}.${role}`, reason: "not a thinking level", scope });
 				}
 			}
 		}
@@ -291,7 +476,7 @@ export function readIgnoredSettings(settings: unknown): IgnoredSetting[] {
 	const steps = models[SETTINGS_KEY_STEPS];
 	if (steps === undefined) return ignored;
 	if (!isSettingsObject(steps)) {
-		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_STEPS}`, reason: "not an object of step names" });
+		ignored.push({ path: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_STEPS}`, reason: "not an object of step names", scope });
 		return ignored;
 	}
 	for (const [name, entry] of Object.entries(steps)) {
@@ -300,16 +485,16 @@ export function readIgnoredSettings(settings: unknown): IgnoredSetting[] {
 		// is not on the list, not a step whose settings were misread.
 		const listed = STEP_DEFINITIONS.some((step) => step.name === name);
 		if (!listed) {
-			ignored.push({ path, reason: "not a step on the list" });
+			ignored.push({ path, reason: "not a step on the list", scope });
 			continue;
 		}
 		if (!isSettingsObject(entry)) {
-			ignored.push({ path, reason: "not an object of role and thinking" });
+			ignored.push({ path, reason: "not an object of role and thinking", scope });
 			continue;
 		}
 		for (const [item, value] of Object.entries(entry)) {
 			const usable = item === SETTINGS_KEY_ROLE ? readRoleName(value) : item === SETTINGS_KEY_THINKING ? readThinkingLevel(value) : undefined;
-			if (usable === undefined) ignored.push({ path: `${path}.${item}`, reason: `not a usable ${item}` });
+			if (usable === undefined) ignored.push({ path: `${path}.${item}`, reason: `not a usable ${item}`, scope });
 		}
 	}
 	return ignored;
@@ -336,18 +521,28 @@ export function readRoleName(value: unknown): string | undefined {
  * / ステップ設定の読み取り).
  */
 export function readStepSettings(settings: unknown): Record<string, StepSettings> | undefined {
-	const steps = settingsValue(settingsValue(settings, SETTINGS_KEY_MODELS), SETTINGS_KEY_STEPS);
-	if (typeof steps !== "object" || steps === null || Array.isArray(steps)) return undefined;
 	const result: Record<string, StepSettings> = {};
 	for (const definition of STEP_DEFINITIONS) {
-		const entry = settingsValue(steps, definition.name);
-		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
-		const role = readRoleName(settingsValue(entry, SETTINGS_KEY_ROLE));
-		const thinking = readThinkingLevel(settingsValue(entry, SETTINGS_KEY_THINKING));
-		if (!role && !thinking) continue;
-		result[definition.name] = { ...(role ? { role } : {}), ...(thinking ? { thinking } : {}) };
+		const entry = readStepEntry(settings, definition.name);
+		if (!entry) continue;
+		result[definition.name] = entry;
 	}
 	return Object.keys(result).length > 0 ? result : undefined;
+}
+
+/**
+ * One step's entry of a settings object: the role and the level, each only when it reads. The one
+ * reading both the single-object reader and the overlay's walk run, so a step entry means one thing
+ * wherever it is read (design Decision 2 of `add-project-role-settings`).
+ */
+function readStepEntry(settings: unknown, name: string): StepSettings | undefined {
+	const steps = settingsValue(settingsValue(settings, SETTINGS_KEY_MODELS), SETTINGS_KEY_STEPS);
+	const entry = settingsValue(steps, name);
+	if (!isSettingsObject(entry)) return undefined;
+	const role = readRoleName(settingsValue(entry, SETTINGS_KEY_ROLE));
+	const thinking = readThinkingLevel(settingsValue(entry, SETTINGS_KEY_THINKING));
+	if (!role && !thinking) return undefined;
+	return { ...(role ? { role } : {}), ...(thinking ? { thinking } : {}) };
 }
 
 /**

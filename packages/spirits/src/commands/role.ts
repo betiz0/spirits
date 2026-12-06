@@ -18,8 +18,10 @@
 
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { ExtensionModelRegistry, PiModel, ThinkingLevel } from "../types/host.ts";
-import type { IgnoredSetting, ModelSpec, RoutingSettings } from "../config.ts";
+import type { IgnoredSetting, ModelSpec, RoleSettingsProvenance, RoutingSettings } from "../config.ts";
 import { readRoleName } from "../config.ts";
+import type { ApprovalRead } from "./role-approvals.ts";
+import type { SettingsWriteScope } from "./settings-store.ts";
 import {
 	HOST_COMMANDS,
 	MODEL_ROLES,
@@ -45,7 +47,7 @@ import {
 	THINKING_LEVELS,
 	isRoutingModel,
 } from "../constants.ts";
-import type { ThinkingLevelName } from "../constants.ts";
+import type { SettingsScope, ThinkingLevelName } from "../constants.ts";
 import { resolveRequestPlan } from "../routing/plan.ts";
 import type { RequestPlanInput } from "../routing/plan.ts";
 import { modelKey, resolveNormalTarget, resolveStrongTarget } from "../routing/resolve.ts";
@@ -81,6 +83,13 @@ const UNSET_WORD = "unset";
 /** The word that asks for the running report. */
 const STATUS_WORD = "status";
 
+/**
+ * The leading word that switches the write target to the user's global settings (design Decision 6
+ * of `add-project-role-settings`). It switches where a settings change lands and nothing else: the
+ * lock behaves as it always has, and `global` alone or `global status` is a bad line.
+ */
+export const GLOBAL_WORD = "global";
+
 /** One setting the command can change, named by the object it belongs to and the item of it. */
 export type SettingItem =
 	| { target: "role"; name: string; item: "model" | "thinking" }
@@ -91,9 +100,9 @@ export type RoleCommand =
 	/** No arguments: the settings list on a terminal, the running report anywhere else. */
 	| { kind: "panel" }
 	| { kind: "status" }
-	| { kind: "lock"; role: string }
+	| { kind: "lock"; role: string; scope: SettingsWriteScope }
 	/** Change one setting. `value` is `undefined` for `unset`, which deletes the key. */
-	| { kind: "set"; setting: SettingItem; value: string | undefined }
+	| { kind: "set"; setting: SettingItem; value: string | undefined; scope: SettingsWriteScope }
 	/** Anything the grammar cannot read, including a missing item or an empty value. */
 	| { kind: "usage"; reason: string };
 
@@ -116,18 +125,29 @@ function restOfLine(tokens: readonly string[], from: number): string {
  * case. A line that names neither a role nor a step nor `status`, an item that does not belong to the
  * object, and an empty value all come back as `usage` so the caller changes nothing (spec
  * `managed-commands` / 対象 項目 値の文法で設定する).
+ *
+ * The leading {@link GLOBAL_WORD} switches the write target to the user's settings and nothing else:
+ * the rest of the line reads exactly as it would without it, and the lock it carries writes the
+ * default role to the user file the same way it always has. `global` alone and `global status` are
+ * bad lines: the first names no object, and the report is not a setting (design Decision 6).
  */
 export function parseRoleCommand(args: string): RoleCommand {
-	const tokens = words(args);
-	if (tokens.length === 0) return { kind: "panel" };
+	const all = words(args);
+	if (all.length === 0) return { kind: "panel" };
+	const scope: SettingsWriteScope = all[0].toLowerCase() === GLOBAL_WORD ? "user" : "project";
+	const tokens = scope === "user" ? all.slice(1) : all;
+	if (tokens.length === 0) {
+		return { kind: "usage", reason: `${GLOBAL_WORD} needs a role or a step after it, or a setting to write` };
+	}
 	const head = tokens[0].toLowerCase();
 	if (head === STATUS_WORD) {
+		if (scope === "user") return { kind: "usage", reason: "status is not a setting, so global does not apply to it" };
 		if (tokens.length > 1) return { kind: "usage", reason: `status takes no arguments: ${tokens.slice(1).join(" ")}` };
 		return { kind: "status" };
 	}
 	const role = asRoleName(head);
 	if (role) {
-		if (tokens.length === 1) return { kind: "lock", role };
+		if (tokens.length === 1) return { kind: "lock", role, scope };
 		const item = tokens[1].toLowerCase();
 		if (item !== "model" && item !== "thinking") {
 			return { kind: "usage", reason: `${role} takes model or thinking, not ${tokens[1]}` };
@@ -144,15 +164,15 @@ export function parseRoleCommand(args: string): RoleCommand {
 		if (item === "model") {
 			// `unset` is the one word a model reference cannot be: it means "delete the key", and a model
 			// actually named `unset` would have to be picked from the panel anyway.
-			if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "role", name: role, item }, value: undefined };
-			return { kind: "set", setting: { target: "role", name: role, item }, value: raw };
+			if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "role", name: role, item }, value: undefined, scope };
+			return { kind: "set", setting: { target: "role", name: role, item }, value: raw, scope };
 		}
 		const level = asThinkingLevel(raw);
 		if (!level) {
-			if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "role", name: role, item }, value: undefined };
+			if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "role", name: role, item }, value: undefined, scope };
 			return { kind: "usage", reason: `${raw} is not a thinking level: ${THINKING_LEVELS.join(", ")}, or ${UNSET_WORD}` };
 		}
-		return { kind: "set", setting: { target: "role", name: role, item }, value: level };
+		return { kind: "set", setting: { target: "role", name: role, item }, value: level, scope };
 	}
 
 	const step = asStepName(head);
@@ -166,15 +186,15 @@ export function parseRoleCommand(args: string): RoleCommand {
 		if (tokens.length > 3) return { kind: "usage", reason: `${step} ${item} takes one value, not ${tokens.slice(2).join(" ")}` };
 		const raw = tokens[2] ?? "";
 		if (raw === "") return { kind: "usage", reason: `${step} ${item} needs a value, or ${UNSET_WORD} to clear it` };
-		if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "step", name: step, item }, value: undefined };
+		if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "step", name: step, item }, value: undefined, scope };
 		if (item === "role") {
 			const value = asRoleName(raw);
 			if (!value) return { kind: "usage", reason: `${raw} is not a role: ${MODEL_ROLES.join(", ")}, or ${UNSET_WORD}` };
-			return { kind: "set", setting: { target: "step", name: step, item }, value };
+			return { kind: "set", setting: { target: "step", name: step, item }, value, scope };
 		}
 		const level = asThinkingLevel(raw);
 		if (!level) return { kind: "usage", reason: `${raw} is not a thinking level: ${THINKING_LEVELS.join(", ")}, or ${UNSET_WORD}` };
-		return { kind: "set", setting: { target: "step", name: step, item }, value: level };
+		return { kind: "set", setting: { target: "step", name: step, item }, value: level, scope };
 	}
 
 	return { kind: "usage", reason: `${tokens[0]} is not a role, a step, or status` };
@@ -324,6 +344,13 @@ export interface RoleStatusReport {
 	stepSettings: readonly string[];
 	/** Settings values routing ignores, already one line each. */
 	ignored: readonly string[];
+	/**
+	 * Where a settings change writes without `global`, and the project file's path. Absent when the
+	 * layered reader is not wired, which is the shape a test without a project layer drives.
+	 */
+	writeTarget?: { scope: SettingsWriteScope; path: string };
+	/** The project settings file and the approval its content holds, as of this report. */
+	project?: { path: string; approval: ApprovalRead };
 }
 
 /**
@@ -341,6 +368,16 @@ export function formatRoleStatus(report: RoleStatusReport): string {
 		`routing: ${report.routingEnabled ? "on" : "off"} (${sessionSelection})`,
 		`lock: ${report.lock}`,
 	];
+	// Where a change lands without `global`, and whether resolution reads the project file at all: the
+	// two facts a user checks first when a project setting does nothing (spec `managed-commands` /
+	// status は保存先と承認状態を出す).
+	if (report.writeTarget) lines.push(`write target: ${report.writeTarget.scope} (${report.writeTarget.path})`);
+	if (report.project) {
+		const approval = report.project.approval;
+		lines.push(
+			approval.state === "approved" ? "project settings: approved" : `project settings: ${approval.state}${approval.reason ? ` (${approval.reason})` : ""}`,
+		);
+	}
 	if (report.step) {
 		// The lock and the role the step runs on are two different answers, and a strong-default step is
 		// exactly where they come apart.
@@ -573,6 +610,17 @@ function normalLanding(source: "spec" | "default" | "previous"): string {
 }
 
 /**
+ * The settings key with the file it came from in front, when the overlay says which file that was.
+ *
+ * `status` and the list name where a value came from — the project file, the user file — because the
+ * fix lives in that file. Without the layered reader there is one file in play and the bare key is
+ * the whole answer (design Decision 2 of `add-project-role-settings`).
+ */
+function scopedKey(scope: SettingsScope | undefined, key: string): string {
+	return scope === undefined ? key : `${scope} ${key}`;
+}
+
+/**
  * Resolve both roles with the router's own functions, so a report never shows a model that would not
  * answer.
  *
@@ -597,12 +645,32 @@ export function roleResolutionLines(
 		 * `managed-commands` / 一覧の説明は実際の解決結果を示す: 振り分けが無効なときは仮定法で述べる).
 		 */
 		runWord?: string;
+		/**
+		 * Which file each effective `models.*` item came from, from the layered reader. Absent, the
+		 * source strings name the key alone; present, they name the file beside it.
+		 */
+		provenance?: RoleSettingsProvenance;
 	} = {},
 ): { normal: RoleResolutionLine; strong: RoleResolutionLine } {
 	const { previous } = options;
+	const provenance = options.provenance;
+	/** The normal key with its file in front, and the strong key the same way. */
+	const normalKeyRaw = `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL}`;
+	const strongKeyRaw = `${SETTINGS_KEY_MODELS}.${MODEL_ROLE_STRONG}`;
+	/** The display spellings: the key with the file it came from in front, when the overlay says. */
+	const normalKey = scopedKey(provenance?.normal, normalKeyRaw);
+	const strongKey = scopedKey(provenance?.strong, strongKeyRaw);
+	/** The landing of normal, with the file in front when the setting is what answered. */
+	const landing = (source: "spec" | "default" | "previous"): string =>
+		source === "spec" ? normalKey : normalLanding(source);
 	// A key the file holds but the readers drop is neither unset nor unusable-at-runtime: it is a value
-	// routing never looked at, and the reason is the settings reader's own words.
-	const unreadable = (path: string): string | undefined => options.ignored?.find((entry) => entry.path === path)?.reason;
+	// routing never looked at, and the reason is the settings reader's own words. The project is read
+	// first, so when both files hold an unreadable value its reason is the one that explains the gap.
+	const unreadable = (path: string): string | undefined => {
+		const matches = options.ignored?.filter((entry) => entry.path === path);
+		if (!matches || matches.length === 0) return undefined;
+		return (matches.find((entry) => entry.scope === "project") ?? matches[0]).reason;
+	};
 	const normal = resolveNormalTarget({
 		lookup,
 		...(settings.normal ? { spec: settings.normal } : {}),
@@ -614,8 +682,8 @@ export function roleResolutionLines(
 	const normalSource = !normal
 		? "nothing resolves normal: no usable target, default model, or successful response"
 		: normal.source === "spec" || !settings.normal
-			? `${normalLanding(normal.source)}${thinkingSuffix(settings, MODEL_ROLE_NORMAL)}`
-			: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL} ${unusableTargetReason(lookup, settings.normal, settings.defaultProvider)}; running ${normalLanding(normal.source)}`;
+			? `${landing(normal.source)}${thinkingSuffix(settings, MODEL_ROLE_NORMAL)}`
+			: `${normalKey} ${unusableTargetReason(lookup, settings.normal, settings.defaultProvider)}; running ${landing(normal.source)}`;
 
 	// What a strong request carries when strong has nothing to run on: the level of the role that answers,
 	// which is normal. A report that showed only strong's own level would name a level no request sends
@@ -623,13 +691,13 @@ export function roleResolutionLines(
 	const carriedByFallback = thinkingSuffix(settings, MODEL_ROLE_NORMAL).replace(/^, /, "; carries ");
 	// Where the model that answers instead came from, because "it runs X" without a source leaves the user
 	// looking for a setting that does not hold it.
-	const answersSource = normal ? ` (${normalLanding(normal.source)})` : "";
+	const answersSource = normal ? ` (${landing(normal.source)})` : "";
 	// What a strong request carries when strong has nothing to run on, spelled the same way whether strong is
 	// unusable or holds a value the readers dropped: a diagnosis never replaces the answer, because a request
 	// is on its way (spec `managed-commands` / 一覧の説明は実際の解決結果を示す: 読めない設定値の診断).
 	const runsInstead = `; ${options.runWord ?? "runs"} ${answers ?? "nothing"}${answers ? answersSource : ""}${carriedByFallback}`;
 
-	const normalUnreadable = !settings.normal ? unreadable(`${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL}`) : undefined;
+	const normalUnreadable = !settings.normal ? unreadable(normalKeyRaw) : undefined;
 	// An unreadable `models.normal` is a diagnosis, not a replacement for the answer: the row still has
 	// to name the model that answers, because a request is on its way and the user is reading this line
 	// to find out what will handle it (spec `managed-commands` / 読めない normal でも実際に応答するモデルを出す).
@@ -637,13 +705,12 @@ export function roleResolutionLines(
 		? {
 				role: MODEL_ROLE_NORMAL,
 				target: answers ?? "unresolved",
-				source: `${SETTINGS_KEY_MODELS}.${SETTINGS_KEY_NORMAL_MODEL} ${normalUnreadable}${answers ? `; running ${normalLanding(normal!.source)}` : ""}`,
+				source: `${normalKey} ${normalUnreadable}${answers ? `; running ${landing(normal!.source)}` : ""}`,
 			}
 		: { role: MODEL_ROLE_NORMAL, target: answers ?? "unresolved", source: normalSource };
-	const strongKey = `${SETTINGS_KEY_MODELS}.${MODEL_ROLE_STRONG}`;
 
 	if (!settings.strong) {
-		const strongUnreadable = unreadable(strongKey);
+		const strongUnreadable = unreadable(strongKeyRaw);
 		return {
 			normal: normalLine,
 			strong: strongUnreadable

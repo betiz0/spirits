@@ -64,7 +64,7 @@ test("every CLI failure shape is a reason, not a write", async () => {
 	}
 });
 
-test("list reads exact change names, and an unreadable answer is no names", async () => {
+test("list reads exact change names, and a failed CLI run is a reason", async () => {
 	const { runner, calls } = recordingRunner({
 		kind: "output",
 		stdout: JSON.stringify({
@@ -73,18 +73,26 @@ test("list reads exact change names, and an unreadable answer is no names", asyn
 		}),
 	});
 	const list = createOpenspecChangeNameLister({ run: runner });
-	expect(await list()).toEqual(["alpha", "beta"]);
+	expect(await list()).toEqual({ kind: "ok", names: ["alpha", "beta"] });
 	expect(calls[0]).toEqual(["list", "--json"]);
 
-	for (const answer of [
-		{ kind: "exit", code: 1, stderr: "no store" },
-		{ kind: "timeout" },
-		{ kind: "unavailable" },
-		{ kind: "output", stdout: "{" },
-	] satisfies OpenspecRun[]) {
-		const quiet = createOpenspecChangeNameLister({ run: recordingRunner(answer).runner });
-		expect(await quiet()).toEqual([]);
+	// The auto-select has to stop on a failed run instead of reading it as "no change to choose"
+	// (design Decision 1 of the auto-select change), so every failure shape is a reason.
+	for (const testCase of [
+		{ answer: { kind: "exit", code: 1, stderr: "no store" } satisfies OpenspecRun, expectText: "exit 1" },
+		{ answer: { kind: "timeout" } satisfies OpenspecRun, expectText: OPENSPEC_CLI_TIMEOUT_REASON },
+		{ answer: { kind: "unavailable" } satisfies OpenspecRun, expectText: OPENSPEC_CLI_UNAVAILABLE_REASON },
+	]) {
+		const failed = createOpenspecChangeNameLister({ run: recordingRunner(testCase.answer).runner });
+		const result = await failed();
+		expect(result.kind).toBe("error");
+		if (result.kind === "error") expect(result.reason).toContain(testCase.expectText);
 	}
+
+	// The CLI answered but nothing parseable came back: an empty list, not a failure. The auto-select
+	// stops on it the same way it stops on an error, and an exact-name offer finds no match either way.
+	const quiet = createOpenspecChangeNameLister({ run: recordingRunner({ kind: "output", stdout: "{" }).runner });
+	expect(await quiet()).toEqual({ kind: "ok", names: [] });
 });
 
 // d-verify3 C-1: the pin's name list has to come from the store the verification carries, or a
@@ -100,10 +108,10 @@ test("list passes --store when one is named, and answers from that store's chang
 		},
 	});
 
-	expect(await list("store-1")).toEqual(["in-store"]);
+	expect(await list("store-1")).toEqual({ kind: "ok", names: ["in-store"] });
 	expect(calls[0]).toEqual(["list", "--json", "--store", "store-1"]);
 
-	expect(await list()).toEqual(["local-only"]);
+	expect(await list()).toEqual({ kind: "ok", names: ["local-only"] });
 	expect(calls[1]).toEqual(["list", "--json"]);
 });
 

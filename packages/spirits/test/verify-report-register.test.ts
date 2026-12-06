@@ -13,18 +13,20 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { TOOL_NAME_VERIFY_REPORT_SAVE, VERIFY_REPORT_UNPINNED_NOTICE } from "../src/constants.ts";
+import { TOOL_NAME_VERIFY_REPORT_SAVE, VERIFY_REPORT_UNPINNED_NOTICE, VERIFY_TARGET_PROMPT_SECTION } from "../src/constants.ts";
 import { parseCommandInput } from "../src/routing/phase.ts";
 import { registerDualModelRouting } from "../src/routing/register.ts";
 import { registerVerifyReportSaving } from "../src/verify/register.ts";
-import type { ChangeRootResolver } from "../src/verify/change-root.ts";
-import { asExtensionApi, erasedToolContext, fakeModel, slashCommandInfo } from "./host/fake-pi.ts";
+import type { ChangeNameList, ChangeRootResolver } from "../src/verify/change-root.ts";
+import { asExtensionApi, erasedToolContext, fakeBeforeAgentStartEvent, fakeModel, fakeSystemPromptOptions, slashCommandInfo } from "./host/fake-pi.ts";
 import { AUTO_SELECTION, FakePi, fakeCatalog, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
 
 interface Setup {
 	pi: FakePi;
 	dir: string;
 	ctx: ExtensionContext;
+	/** The mode this session runs in; the tool's failure display branches on it. */
+	mode: "tui" | "rpc" | "print" | "json";
 	notices: string[];
 	stderrLines: string[];
 	/** The registered save tool, driven the way the host would. */
@@ -37,7 +39,7 @@ async function setup(
 	mode: "tui" | "rpc" | "print" | "json" = "tui",
 	overrides: {
 		resolveChangeRoot?: ChangeRootResolver;
-		listChangeNames?: (storeId: string | undefined) => Promise<string[]>;
+		listChangeNames?: (storeId: string | undefined) => Promise<ChangeNameList>;
 	} = {},
 ): Promise<Setup & { dispose(): Promise<void> }> {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-verify-register-"));
@@ -46,7 +48,9 @@ async function setup(
 	const stderrLines: string[] = [];
 	registerVerifyReportSaving(asExtensionApi(pi), {
 		phase: routing.phase,
-		listChangeNames: overrides.listChangeNames ?? (async () => ["alpha", "beta"]),
+		// Several changes by default: an omitted name then asks instead of auto-selecting, which is
+		// the state most of these cases drive (the auto-select cases override the list).
+		listChangeNames: overrides.listChangeNames ?? (async () => ({ kind: "ok", names: ["alpha", "beta"] })),
 		resolveChangeRoot: overrides.resolveChangeRoot ?? (async () => ({ kind: "ok", changeRoot: dir })),
 		writeStderr: (line) => void stderrLines.push(line),
 	});
@@ -69,6 +73,7 @@ async function setup(
 		pi,
 		dir,
 		ctx: catalog.ctx,
+		mode,
 		notices: catalog.notices,
 		stderrLines,
 		saveTool,
@@ -78,9 +83,22 @@ async function setup(
 	};
 }
 
+/** One run's `before_agent_start`, fired against this session and read back after the handlers ran. */
+async function runStarted(setup: Setup): Promise<string | undefined> {
+	const event = fakeBeforeAgentStartEvent({ systemPromptOptions: fakeSystemPromptOptions({ sections: {}, cwd: "/work" }) });
+	await setup.pi.fire("before_agent_start", event, setup.ctx);
+	return event.systemPromptOptions.sections[VERIFY_TARGET_PROMPT_SECTION];
+}
+
 /** Save through the registered tool, the way the model's call reaches it. */
 async function saveThrough(setup: Setup, body: string) {
-	return await setup.saveTool.execute("call-0", { body }, undefined, undefined, erasedToolContext(setup.saveTool, {}));
+	return await setup.saveTool.execute(
+		"call-0",
+		{ body },
+		undefined,
+		undefined,
+		erasedToolContext(setup.saveTool, { mode: setup.mode }),
+	);
 }
 
 test("the starter opens the window and its argument pins the target", async () => {
@@ -314,15 +332,17 @@ test("the opening line's --store reaches the resolver; a bare answer carries non
 
 // d-verify3 C-1: the product wiring reads the pin's name list through the same store the save
 // resolves against. A change that lives only in the named store pins; a change the store does not
-// have stays un-pinned instead of pinning against a different change set.
+// have stays un-pinned instead of pinning against a different change set. The store holds several
+// changes so the opening line's omitted name asks instead of auto-selecting (the auto-select
+// boundaries are their own cases below).
 test("pinning and saving read the same store (d-verify3 C-1)", async () => {
 	const listedStores: Array<string | undefined> = [];
 	const resolved: Array<{ changeName: string; storeId: string | undefined }> = [];
 	const s = await setup("tui", {
 		listChangeNames: async (storeId) => {
 			listedStores.push(storeId);
-			// The store holds `in-store`; the nearest root holds `local-only`.
-			return storeId === "s1" ? ["in-store"] : ["local-only"];
+			// The store holds `in-store` (and a twin); the nearest root holds `local-only`.
+			return storeId === "s1" ? { kind: "ok", names: ["in-store", "in-store-twin"] } : { kind: "ok", names: ["local-only"] };
 		},
 		resolveChangeRoot: async (changeName, storeId) => {
 			resolved.push({ changeName, storeId });
@@ -345,9 +365,241 @@ test("pinning and saving read the same store (d-verify3 C-1)", async () => {
 		await s.pi.fire("input", makeInputEvent("in-store"), s.ctx);
 		expect((await saveThrough(s, "body")).isError).toBeUndefined();
 		expect(await Bun.file(join(s.dir, "verify1.md")).text()).toBe("body");
-		// Every offered line — the opening line's first argument included — reads the store's list.
+		// Every read — the opening line's auto-select included — goes through the store's list.
 		expect(listedStores).toEqual(["s1", "s1", "s1"]);
 		expect(resolved).toEqual([{ changeName: "in-store", storeId: "s1" }]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The omitted-name boundaries of the auto-select change (tasks 1.2 and 1.3): one active change
+// pins without a confirmation round and the choice is displayed once; several leave the choice to
+// the answer; an invalid explicit name does not fall back; a failed read stops without a candidate.
+
+test("an omitted name auto-selects the single active change and displays it once", async () => {
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["alpha"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		// The target is pinned without a confirmation round: the save writes under it right away.
+		const result = await saveThrough(s, "report body");
+		expect(result.isError).toBeUndefined();
+		expect(await Bun.file(join(s.dir, "verify1.md")).text()).toBe("report body");
+		// The one-time display names the choice; a second input does not repeat it.
+		const said = s.notices.filter((line) => line.includes("alpha"));
+		expect(said).toHaveLength(1);
+		await s.pi.fire("input", makeInputEvent("and now?"), s.ctx);
+		expect(s.notices.filter((line) => line.includes("alpha"))).toHaveLength(1);
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("the auto-select display goes to stderr in stdout modes", async () => {
+	const s = await setup("print", { listChangeNames: async () => ({ kind: "ok", names: ["alpha"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify", undefined, "interactive"), s.ctx);
+		// stdout's shape does not change: no ui notice, the fact rides stderr like the other notices.
+		expect(s.notices).toEqual([]);
+		expect(s.stderrLines.filter((line) => line.includes("alpha"))).toHaveLength(1);
+		expect((await saveThrough(s, "body")).isError).toBeUndefined();
+	} finally {
+		await s.dispose();
+	}
+});
+
+// Spec `verification-report-saving` / 対象が一意に決まらない run では、候補または理由を検証の本体が
+// 始まる前に表示し (d-verify1 C-1): the candidates are what the user is shown when spirits did not
+// choose, and the verification starts on none of them until an answer names one.
+test("an omitted name with several changes shows the candidates and pins nothing", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		s.resolved();
+		// The choice belongs to the answer, not to spirits: the save is refused until one arrives.
+		expect((await saveThrough(s, "body")).isError).toBe(true);
+		// Both candidates are named once, and no target was chosen for the user.
+		const said = s.notices.filter((line) => line.includes("alpha") && line.includes("beta"));
+		expect(said).toHaveLength(1);
+		expect(s.stderrLines).toEqual([]);
+		// The exact answer still pins, the way the clarification always did.
+		await s.pi.fire("input", makeInputEvent("beta"), s.ctx);
+		expect((await saveThrough(s, "body")).isError).toBeUndefined();
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("the candidates go to stderr in stdout modes, once", async () => {
+	const s = await setup("print");
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify", undefined, "interactive"), s.ctx);
+		expect(s.notices).toEqual([]);
+		expect(s.stderrLines.filter((line) => line.includes("alpha") && line.includes("beta"))).toHaveLength(1);
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("an invalid explicit name does not fall back to the auto-select", async () => {
+	// The list holds one change, but the name was explicit: an unresolvable one stops instead of
+	// choosing the single active change (spec 解決できない対象は停止する).
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["alpha"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify nope"), s.ctx);
+		expect((await saveThrough(s, "body")).isError).toBe(true);
+		// d-verify2 C-1: the failure is no longer silent — the reason is told once, below.
+		expect(s.notices.filter((line) => line.includes("could not be resolved"))).toHaveLength(1);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// d-verify2 C-1: an explicit name that does not resolve is told once with its reason, on the same
+// notify/stderr branch the omitted name's unresolved outcome uses, and the reason rides the run's
+// prompt section — the verification starts knowing the target is not fixed.
+test("an invalid explicit name says why once and puts the reason in the run's section", async () => {
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["alpha"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify nope"), s.ctx);
+		const said = s.notices.filter((line) => line.includes("nope"));
+		expect(said).toHaveLength(1);
+		expect(said[0]).toContain("could not be resolved");
+		expect(said[0]).toContain("the change list does not hold the name");
+		const section = await runStarted(s);
+		expect(section).toContain("nope");
+		expect(section).toContain("対象が確定するまで検証の本体を進めない");
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("a failed list read on an explicit name says why once", async () => {
+	const s = await setup("tui", {
+		listChangeNames: async () => ({ kind: "error", reason: "the openspec CLI is down" }),
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify alpha"), s.ctx);
+		expect((await saveThrough(s, "body")).isError).toBe(true);
+		const said = s.notices.filter((line) => line.includes("the openspec CLI is down"));
+		expect(said).toHaveLength(1);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// d-verify2 C-6: the names are external output — `openspec list --json` carries directory names
+// with control characters as is, and a typed candidate is a line the user pasted. The display
+// escapes them; the terminal must not read data as operations.
+test("a candidate name with control characters is displayed escaped", async () => {
+	const s = await setup("tui", {
+		listChangeNames: async () => ({ kind: "ok", names: ["al\npha\u001b[31m", "beta"] }),
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		const said = s.notices.filter((line) => line.includes("which change should this verification target"));
+		expect(said).toHaveLength(1);
+		expect(said[0]).not.toContain("\n");
+		expect(said[0]).not.toContain("\u001b");
+		expect(said[0]).toContain("\\x0a");
+		expect(said[0]).toContain("\\x1b");
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("an auto-selected name with control characters is displayed escaped", async () => {
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["al\tpa"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		const said = s.notices.filter((line) => line.includes("auto-selected"));
+		expect(said).toHaveLength(1);
+		expect(said[0]).not.toContain("\t");
+		expect(said[0]).toContain("\\x09");
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("a typed candidate with control characters is escaped in the failure reason", async () => {
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["alpha"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify al\u001bpha"), s.ctx);
+		const said = s.notices.filter((line) => line.includes("could not be resolved"));
+		expect(said).toHaveLength(1);
+		expect(said[0]).not.toContain("\u001b");
+		expect(said[0]).toContain("\\x1b");
+	} finally {
+		await s.dispose();
+	}
+});
+
+// Spec `verification-report-saving` / 解決できない対象は停止する: the reason is shown instead of a
+// candidate being substituted, and the run that follows is told nothing was chosen either.
+test("a failed change list leaves an omitted name un-pinned and says why once", async () => {
+	const s = await setup("tui", {
+		listChangeNames: async () => ({ kind: "error", reason: "the openspec CLI is down" }),
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		// The stop: no candidate is substituted, and the save is refused before any write.
+		expect((await saveThrough(s, "body")).isError).toBe(true);
+		expect(await readdir(s.dir)).toEqual([]);
+		const said = s.notices.filter((line) => line.includes("the openspec CLI is down"));
+		expect(said).toHaveLength(1);
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("a store-only opening line auto-selects inside the store", async () => {
+	const seen: Array<string | undefined> = [];
+	const s = await setup("tui", {
+		listChangeNames: async (storeId) => {
+			seen.push(storeId);
+			return storeId === "s1" ? { kind: "ok", names: ["in-store"] } : { kind: "ok", names: ["local-only", "local-two"] };
+		},
+	});
+	try {
+		// `--store s1` is the first argument pi's split reads, but it is a flag, not a name: the
+		// line is a name omission and the choice happens inside the store's change set.
+		await s.pi.fire("input", makeInputEvent("/opsx-verify --store s1"), s.ctx);
+		expect((await saveThrough(s, "body")).isError).toBeUndefined();
+		expect(seen).toEqual(["s1"]);
+		expect(await Bun.file(join(s.dir, "verify1.md")).text()).toBe("body");
+	} finally {
+		await s.dispose();
+	}
+});
+
+// Design Decision 6: the target the opening line decided reaches the verification itself through the
+// `before_agent_start` section, and the answer that fixes it replaces the candidates there.
+test("the run's prompt carries the target the opening line decided", async () => {
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["alpha", "beta"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		s.resolved();
+		const asked = await runStarted(s);
+		expect(asked).toContain("alpha");
+		expect(asked).toContain("beta");
+		expect(asked).toContain("対象が確定するまで検証の本体を進めない");
+
+		// The answer fixes the target: the next run is told the name instead of the candidates.
+		await s.pi.fire("input", makeInputEvent("beta"), s.ctx);
+		const pinnedSection = await runStarted(s);
+		expect(pinnedSection).toContain("beta");
+		expect(pinnedSection).toContain("この検証のレポートはその変更を対象とする");
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("no verification section outside a verifying step", async () => {
+	const s = await setup("tui", { listChangeNames: async () => ({ kind: "ok", names: ["alpha"] }) });
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
+		await s.pi.fire("input", makeInputEvent("/opsx-apply"), s.ctx);
+		expect(await runStarted(s)).toBeUndefined();
 	} finally {
 		await s.dispose();
 	}

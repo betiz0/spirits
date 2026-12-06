@@ -20,7 +20,15 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { installBrandingHeader } from "./branding/header.ts";
-import { readSettingsFile, globalSettingsPath } from "./commands/settings-store.ts";
+import {
+	deleteProjectSettingsPathIfPresent,
+	patchProjectSettings,
+	patchProjectSettingsPath,
+	projectSettingsPathExists,
+	readSettingsFile,
+	globalSettingsPath,
+} from "./commands/settings-store.ts";
+import { createRoleSettingsReader } from "./commands/role-settings.ts";
 import { readRoutingSettings, resolveTodoConfig } from "./config.ts";
 import { MODEL_ROLE_NORMAL } from "./constants.ts";
 import { createRoleBadge } from "./commands/role.ts";
@@ -146,6 +154,26 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		}
 	});
 
+	// The session's working directory is the base of the project role settings path, read off the session
+	// at every start; the process's own directory stands in until the first start reports one
+	// (design Decision 1 of `add-project-role-settings`). This registers before the routing so the start
+	// that reads the default role already sees the directory the project file lives under.
+	let sessionCwd = process.cwd();
+	pi.on("session_start", (_event, ctx) => {
+		const getCwd = (ctx.sessionManager as { getCwd?: () => string }).getCwd;
+		const cwd = typeof getCwd === "function" ? getCwd.call(ctx.sessionManager) : undefined;
+		if (typeof cwd === "string" && cwd !== "") sessionCwd = cwd;
+	});
+
+	// The layered role settings reader: the user file, the project file, and the approval record composed
+	// into one read (design Decision 2 of `add-project-role-settings`). The routing, the command surface,
+	// and the `rlm` child resolution all read through it, and none of them imports `commands` to get at
+	// the files: the entry is the only place that joins the layers.
+	const roleSettings = createRoleSettingsReader({
+		getPiSettings: () => pi.getSettings(),
+		cwd: () => sessionCwd,
+	});
+
 	// Routing registers before the REPL tool: `rlm` and `routing` are sibling layers, so the entry
 	// point is the only place that can join them. The resolver reads the phase and the settings when a
 	// child starts, which is what makes a settings edit take effect on the next child.
@@ -160,14 +188,18 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	const routing = optional(
 		"model routing",
 		() =>
-			registerDualModelRouting(pi, {
-				// Only the record of what a request ran on, which is what `status` reports. The badge is not
-				// supplied from here: it is drawn from the state, by the command surface.
-				onRequest: (request) => {
+			registerDualModelRouting(
+				pi,
+				{
+					// Only the record of what a request ran on, which is what `status` reports. The badge is not
+					// supplied from here: it is drawn from the state, by the command surface.
+					onRequest: (request) => {
 					lastRequest = request;
 				},
-			}),
-		() => ({ phase: fallbackRoutingPhase(() => readRoutingSettings(pi.getSettings()).defaultRole) }),
+			},
+			{ readSettings: roleSettings.readRouting },
+		),
+		() => ({ phase: fallbackRoutingPhase(() => roleSettings.readRouting().defaultRole) }),
 	);
 	// The intent section follows the step the routing just updated, so it registers after the routing.
 	// Its failure costs that section only: every read and parse error inside the run is already swallowed
@@ -178,7 +210,19 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// step, and the conversation through documented host API, so they are registered on every load and
 	// not only when something else is missing.
 	attempt("/spirits-role and /spirits-clear", () =>
-		registerManagedCommands(pi, { phase: routing.phase, badge, lastRequest: () => lastRequest }),
+		registerManagedCommands(pi, {
+			phase: routing.phase,
+			badge,
+			lastRequest: () => lastRequest,
+			readSettings: roleSettings.readRouting,
+			roleSettings,
+			// The project writers take the session's working directory at the moment of the write, so a
+			// session that started elsewhere writes into the directory it runs in (design Decision 1).
+			patchProjectSettings: (patch) => patchProjectSettings({ cwd: sessionCwd, fields: patch }),
+			patchProjectSettingsPath: (path, value) => patchProjectSettingsPath({ cwd: sessionCwd, path, value }),
+			projectSettingsPathExists: (path) => projectSettingsPathExists({ cwd: sessionCwd, path }),
+			deleteProjectSettingsPathIfPresent: (path) => deleteProjectSettingsPathIfPresent({ cwd: sessionCwd, path }),
+		}),
 	);
 
 	const rlm = createRlmHostFn({
@@ -188,7 +232,7 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		spawn: spawnChildSession,
 		resolveChildModel: createChildModelResolver({
 			phase: routing.phase,
-			readSettings: () => readRoutingSettings(pi.getSettings()),
+			readSettings: roleSettings.readRouting,
 		}),
 	});
 	const harnessHostFns = registerContinualHarness(pi, { agentDir: getAgentDir() });

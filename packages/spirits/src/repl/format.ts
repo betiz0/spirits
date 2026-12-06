@@ -75,15 +75,20 @@ export function formatCapturedFailure(kind: CaptureKind, error: unknown): string
 /**
  * The one-line notice for captures that changed no cell's outcome.
  *
- * It names the kind and whether a source cell was proved, and nothing else: the failure's message,
- * value, and output belong to the cell that started them and never travel into another result. An unproved
- * failure names no source at all, because "some other cell" is the one claim the notice cannot make
- * (spec: 後着の失敗の注記).
+ * It names the kind, whether a source cell was proved, and the count when a group holds more than one
+ * failure, and nothing else: the failure's message, value, and output belong to the cell that started them
+ * and never travel into another result. An unproved failure names no source at all, because "some other cell"
+ * is the one claim the notice cannot make (spec: 後着の失敗の注記, 後着の注記の集約).
  */
 export function formatLateNotice(records: readonly CaptureRecord[]): string {
-	const parts = records.map((record) =>
-		record.attributed ? `${CAPTURE_LABEL[record.kind]}(発生元: 以前のセル)` : `${CAPTURE_LABEL[record.kind]}(発生元不明)`,
-	);
+	const parts = records.map((record) => {
+		const source = record.attributed
+			? `${CAPTURE_LABEL[record.kind]}(発生元: 以前のセル)`
+			: `${CAPTURE_LABEL[record.kind]}(発生元不明)`;
+		// The count joins the wording only when the group holds more than one failure: a single failure reads as
+		// it always has, because `x1` adds nothing (design D4).
+		return record.count > 1 ? `${source} x${record.count}` : source;
+	});
 	return `[late] 未処理の失敗 (${parts.join(", ")}) を検出しました。この結果の値と出力には含みません。`;
 }
 

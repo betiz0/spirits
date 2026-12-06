@@ -481,7 +481,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.5"');
+	expect(content).toContain('version: "1.6"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -492,11 +492,30 @@ test("sprt-opsx-verify-deep body carries the save-always rule, the unverified ve
 	expect(save).toContain("拒否した場合だけ");
 	expect(save).toContain("再試行しない");
 	expect(save).toContain("従来どおり本文の出力で終わる");
-	// The opening line must carry the change name first while the save tool is active.
+	// spec `sprt-opsx-verify-deep` / レポートを先に保存し保存済み本文をモード分担で表示する: the save
+	// comes first, the screen report is the saved body shown by the mode split, and the full text is
+	// not re-output; a failure reports the reason unsaved, and the un-pinned refusal leaves the body.
+	expect(save).toContain("保存を先に行う");
+	expect(save).toContain("モード分担");
+	expect(save).toContain("再出力しない");
+	expect(save).toContain("保存先パスと判定を報告する");
+	expect(save).toContain("保存済み・検証完了と報告しない");
+	expect(save).toContain("レポート本文を出力して残す");
+	// spec / 保存手段がある環境では検証を開いた行から変更名を取る: the omitted name auto-selects a
+	// single change, asks among several, is never inferred from the conversation, a flag-only first
+	// argument is a name omission, and an unresolvable target stops without another candidate.
 	const phaseA = section(body, "## Phase A", "\n## Phase B");
 	expect(phaseA).toContain("第 1 引数");
 	expect(phaseA).toContain("完全一致");
 	expect(phaseA).toContain("検証対象を決めない");
+	expect(phaseA).toContain("自動選択");
+	expect(phaseA).toContain("候補を表示してどれを対象にするか問い合わせ");
+	expect(phaseA).toContain("対象は会話から推定しない");
+	expect(phaseA).toContain("名前省略として扱う");
+	expect(phaseA).toContain("別の候補へ切り替えず");
+	// The input section carries the same rules for the omitted name and the fallback environments.
+	expect(body).toContain("アクティブな変更が1件なら自動選択して確認なしで検証を始め");
+	expect(body).toContain("保存手段が有効でない環境では、従来どおり省略時に会話から推定する");
 	// Unrunnable checks are unverified; a log counts only with a matching fingerprint.
 	const testRun = section(body, "### B-1", "### B-2");
 	expect(testRun).toContain("未検証");

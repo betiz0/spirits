@@ -11,6 +11,7 @@ import {
 	TOOL_NAME_VERIFY_REPORT_SAVE,
 	VERIFY_NUDGE_CUSTOM_TYPE,
 	VERIFY_REPORT_NUDGE_MESSAGE,
+	VERIFY_REPORT_FAILED_BODY_RETRY_REASON,
 	VERIFY_REPORT_UNPINNED_NOTICE,
 	VERIFY_REPORT_UNPINNED_STDERR_NOTICE,
 	VERIFY_REPORT_UNSAVED_NOTICE,
@@ -21,6 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { registerDualModelRouting } from "../src/routing/register.ts";
 import { registerVerifyReportSaving } from "../src/verify/register.ts";
+import type { ChangeRootResolver } from "../src/verify/change-root.ts";
 import { asExtensionApi, erasedToolContext, fakeModel, slashCommandInfo } from "./host/fake-pi.ts";
 import { AUTO_SELECTION, FakePi, fakeCatalog, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
 
@@ -41,7 +43,10 @@ interface Setup {
 	dispose(): Promise<void>;
 }
 
-async function setup(mode: "tui" | "rpc" | "print" | "json" = "tui"): Promise<Setup> {
+async function setup(
+	mode: "tui" | "rpc" | "print" | "json" = "tui",
+	overrides: { resolveChangeRoot?: ChangeRootResolver } = {},
+): Promise<Setup> {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-verify-nudge-"));
 	const pi = new FakePi();
 	const routing = registerDualModelRouting(asExtensionApi(pi));
@@ -49,11 +54,14 @@ async function setup(mode: "tui" | "rpc" | "print" | "json" = "tui"): Promise<Se
 	let lists = 0;
 	registerVerifyReportSaving(asExtensionApi(pi), {
 		phase: routing.phase,
+		// Several changes on purpose: an omitted name then asks instead of auto-selecting, which is
+		// the state the pending-settle and un-pinned-close cases below need (task 1.1 of the
+		// auto-select change: the un-pinned fixtures must not fire the auto-select).
 		listChangeNames: async () => {
 			lists += 1;
-			return ["alpha"];
+			return { kind: "ok", names: ["alpha", "beta"] };
 		},
-		resolveChangeRoot: async () => ({ kind: "ok", changeRoot: dir }),
+		resolveChangeRoot: overrides.resolveChangeRoot ?? (async () => ({ kind: "ok", changeRoot: dir })),
 		writeStderr: (line) => void stderrLines.push(line),
 	});
 	pi.slashCommands = [slashCommandInfo("opsx-verify", "prompt")];
@@ -158,6 +166,45 @@ test("a settle after the save does not nudge and does not notice", async () => {
 	}
 });
 
+// Spec `verification-report-saving` / 明示的な保存失敗後は督促しない (design Decision 4): an
+// attempted save that failed spends the obligation — the settle neither asks again nor notices,
+// because the failure display (reason + prepared body) already ended it. The nudge stays for a
+// save never attempted.
+test("a save that failed spends the obligation: the settle neither nudges nor notices", async () => {
+	const s = await setup("tui", {
+		resolveChangeRoot: async () => ({ kind: "error", reason: "the openspec CLI failed (exit 1): boom" }),
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify alpha"), s.ctx);
+		const tool = s.pi.tools.find((t) => t.name === "spirits_verify_report_save")!;
+		const call = (body: string) =>
+			tool.execute("call-0", { body }, undefined, undefined, erasedToolContext(tool, { mode: "tui" }));
+		const result = await call("the report");
+		expect(result.isError).toBe(true);
+		// The failure display carried the reason and the prepared body, unsaved.
+		const text = (result.content[0] as { text: string }).text;
+		expect(text).toContain("boom");
+		expect(text).toContain("the report");
+		expect(await readdir(s.dir)).toEqual([]);
+
+		// The settle at the nudge boundary: the obligation is spent — no nudge, no notice, no retry.
+		expect((await s.settle()).filter((r) => r !== undefined)).toEqual([]);
+		expect(s.notices).toEqual([]);
+		expect(s.stderrLines).toEqual([]);
+
+		// The model's own retry (d-verify1 C-3): the guards it passes are the same ones, so the failed
+		// body itself is what this step refuses — the reason only, and nothing written a second time.
+		const retry = await call("the report");
+		expect(retry.isError).toBe(true);
+		expect((retry.content[0] as { text: string }).text).toBe(VERIFY_REPORT_FAILED_BODY_RETRY_REASON);
+		expect(await readdir(s.dir)).toEqual([]);
+		expect((await s.settle()).filter((r) => r !== undefined)).toEqual([]);
+		expect(s.notices).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
+});
+
 // Spec `verification-report-saving` / 検証プロンプトの再生成に依存しない (d-verify1 W-2,
 // d-verify3 W-1): the fixture is a same-named prompt template whose regenerated body says the
 // opposite of this change ("output only, do not save a file"). The expanded body is fed through the
@@ -200,17 +247,19 @@ test("a regenerated verify prompt template body still earns exactly one nudge", 
 	}
 });
 
-test("the layer subscribes to lifecycle events only, so a prompt body has no path to it", () => {
-	// The structural half of the prompt-regression guarantee: no prompt-side event
-	// (`before_agent_start`, `context`) exists in this registration.
+test("the layer subscribes to the lifecycle events and the target section, and to no prompt body", () => {
+	// The structural half of the prompt-regression guarantee: the only prompt-side event is
+	// `before_agent_start`, and it carries the target the pin holds (design Decision 6) — no template
+	// body, no `context` event, and nothing that reads what the verify prompt says.
 	const alone = new FakePi();
 	registerVerifyReportSaving(asExtensionApi(alone), {
 		phase: { step: () => undefined, stepStartedByInput: () => false },
-		listChangeNames: async () => [],
+		listChangeNames: async () => ({ kind: "ok", names: [] }),
 	});
 	expect([...alone.handlers.keys()].sort()).toEqual([
 		"agent_before_settle",
 		"agent_settled",
+		"before_agent_start",
 		"input",
 		"session_start",
 		"session_tree",
@@ -223,9 +272,10 @@ test("a pending settle nudges nothing and does not spend the one nudge", async (
 		await s.pi.fire("input", makeInputEvent("/opsx-verify"), s.ctx);
 		s.resolved();
 
-		// The run ended asking which change. Nothing to save to, nobody to blame.
+		// The run ended asking which change. Nothing to save to, nobody to blame — the only thing said
+		// is the candidates the user has to answer with.
 		expect((await s.settle()).filter((r) => r !== undefined)).toEqual([]);
-		expect(s.notices).toEqual([]);
+		expect(s.notices.filter((line) => line === VERIFY_REPORT_UNSAVED_NOTICE)).toEqual([]);
 
 		// The user's answer pins the target; the nudge slot is still there for this step.
 		await s.pi.fire("input", makeInputEvent("alpha"), s.ctx);
@@ -314,13 +364,14 @@ test("a physical model session that answers an un-named verification is told onc
 		// the step at the next input — the answer itself.
 		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
 		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
-		expect(s.notices).toEqual([]);
+		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("alpha"), s.ctx);
 		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toHaveLength(1);
-		// The answer never reached the pin: the window was already closed.
-		expect(s.listCalls()).toBe(0);
+		// The opening line read the list once for the auto-select (several changes, so nothing
+		// pinned); the answer itself never reached the pin: the window was already closed.
+		expect(s.listCalls()).toBe(1);
 		expect(await readdir(s.dir)).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("beta"), s.ctx);
@@ -351,8 +402,9 @@ test("the un-pinned close goes to stderr in stdout modes and stays silent on an 
 		aborted.pi.slashCommands = [slashCommandInfo("skill:sprt-opsx-verify-deep", "skill")];
 		await aborted.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep"), aborted.ctx);
 		await aborted.pi.fire("agent_settled", makeSettledEvent(true), aborted.ctx);
-		expect(aborted.notices).toEqual([]);
-		expect(aborted.stderrLines).toEqual([]);
+		// The abort says nothing beyond the candidates the opening line already showed.
+		expect(aborted.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
+		expect(aborted.stderrLines.filter((line) => line === VERIFY_REPORT_UNPINNED_STDERR_NOTICE)).toEqual([]);
 		expect(aborted.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 	} finally {
 		await aborted.dispose();
@@ -413,7 +465,7 @@ test("a session start or tree move drops the window without the notice", async (
 		// Decision 10 again: the obligation is this runtime's fact about a run it watched, so a session
 		// change drops it in silence, and the leftover run's settle then has nothing to say either.
 		await s.pi.fire("session_start", { reason: "reload" }, s.ctx);
-		expect(s.notices).toEqual([]);
+		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
 		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
 
@@ -422,7 +474,7 @@ test("a session start or tree move drops the window without the notice", async (
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
 		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
-		expect(s.stderrLines).toEqual([]);
+		expect(s.stderrLines.filter((line) => line === VERIFY_REPORT_UNPINNED_STDERR_NOTICE)).toEqual([]);
 	} finally {
 		await s.dispose();
 	}
