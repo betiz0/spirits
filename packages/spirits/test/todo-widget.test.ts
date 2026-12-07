@@ -61,7 +61,8 @@ function renderWidget(content: unknown, width: number): readonly string[] {
 
 /**
  * The panel's contract is the host's `Component`, and the lines it renders belong to the host
- * (`readonly string[]` in pi-tui 1.6.0). Assignability alone would pass on 1.5.0 and on 1.6.0, so the case
+ * (`readonly string[]` in pi-tui 1.6.0 and still in the pinned 1.8.0). Assignability alone would pass on
+ * 1.5.0, 1.6.0 and 1.8.0, so the case
  * below checks the direction that differs: an in-place edit of the returned lines has to stay a `tsc`
  * failure (design D2 of `upgrade-pi-host-1-6-0`).
  */

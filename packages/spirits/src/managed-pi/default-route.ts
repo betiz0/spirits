@@ -8,10 +8,11 @@
  * Order matters, because every step here happens before a host process exists:
  *
  * 1. refuse a run that still selects the removed fork route through the environment;
- * 2. resolve the agent directory, so an explicit `SPIRITS_CODING_AGENT_DIR` keeps its meaning;
+ * 2. resolve the two agent directories: the one the launcher puts in the child environment, and the one
+ *    the host will open after reading `--agent-dir`, which is what the next two steps store under;
  * 3. make sure a set is present. A compiled launcher fetches the missing one from its own release;
  *    a source run has no release to fetch from and is pointed at the install command;
- * 4. take the one-time backup of the agent directory;
+ * 4. take the one-time backup of the directory the host will open;
  * 5. spawn.
  *
  * A step that fails prints the reason, `spirits managed-pi repair`, and the rollback lines, and
@@ -33,6 +34,7 @@ import {
 } from "../constants.ts";
 import { resolveAgentDir } from "../env-defaults.ts";
 import { backupAgentDirOnce } from "./agent-backup.ts";
+import { resolveLaunchAgentDir } from "./agent-dir-arg.ts";
 import type { ManagedEnv } from "./environment.ts";
 import { readCurrentSet } from "./layout.ts";
 import { spawnManagedSet, type ManagedSpawn } from "./launch.ts";
@@ -88,7 +90,10 @@ export interface DefaultManagedStartupOptions {
 	home: string;
 	/** Caller environment before the wrapper applied its defaults. */
 	env: ManagedEnv;
-	/** Pi arguments, forwarded unchanged. */
+	/**
+	 * Pi arguments, forwarded unchanged. They are also what names the agent directory: the host applies
+	 * `--agent-dir` by setting its own variable, so the directory it opens is decided here too.
+	 */
 	args: readonly string[];
 	/** Version embedded in the running binary; its release is where the set comes from. */
 	version: string;
@@ -112,7 +117,12 @@ export interface DefaultManagedStartupOptions {
 export interface DefaultManagedStartupResult {
 	exitCode: number;
 	launched: boolean;
-	/** Agent directory the child was told to use. */
+	/**
+	 * Agent directory this launch reports: the one the host will store under, taken from `--agent-dir`,
+	 * `SPIRITS_CODING_AGENT_DIR`, or `~/.spirits/agent` in that order. It is what the backup and the
+	 * failure guidance use, and it is not necessarily the value the child environment carries: a launch
+	 * whose `--agent-dir` has no value names no directory at all, and then this is the launcher's own.
+	 */
 	agentDir: string;
 }
 
@@ -158,14 +168,26 @@ async function requireCurrentSet(
 /**
  * Run the default managed launch.
  *
- * The agent directory comes from the fork's rule, the arguments are forwarded unchanged, and the
- * session directory is left to Pi so the existing per-project session layout stays readable.
+ * Two agent directories are held apart on purpose. `childAgentDir` is the environment and home rule the
+ * launcher has always applied, and it is the only one that reaches the child process. `agentDir` is the
+ * directory the host will really open once it has read `--agent-dir`, and it is used for nothing but the
+ * one-time backup and the failure guidance. Injecting it into the child instead would add a second source
+ * of truth that the host overwrites anyway, and would keep a host that changes the flag's meaning from
+ * ever disagreeing with spirits. The arguments themselves are forwarded unchanged, and the session
+ * directory is left to Pi so the existing per-project session layout stays readable.
  */
 export async function runDefaultManagedStartup(
 	options: DefaultManagedStartupOptions,
 ): Promise<DefaultManagedStartupResult> {
 	const io = options.io ?? DEFAULT_IO;
-	const agentDir = resolveAgentDir(options.env, options.home);
+	const childAgentDir = resolveAgentDir(options.env, options.home);
+	const selection = resolveLaunchAgentDir({
+		args: options.args,
+		env: options.env,
+		home: options.home,
+		...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+	});
+	const agentDir = selection.agentDir ?? childAgentDir;
 	const forkRefusal = forkRouteRefusal(options.env);
 	if (forkRefusal !== undefined) {
 		io.err(forkRefusal);
@@ -178,13 +200,17 @@ export async function runDefaultManagedStartup(
 			return { exitCode: 1, launched: false, agentDir };
 		}
 		await requireCurrentSet(options, setId);
-		await backupAgentDirOnce({
-			agentDir,
-			backupsDir: options.backupsDir ?? backupsDir(options.home),
-			statePath: agentBackupStatePath(options.root),
-			io,
-			now: options.now,
-		});
+		// A launch that names no directory stores nowhere: `--agent-dir` with no value ends in the host's
+		// own error, so neither a copy nor a record is made for a directory this launch never uses.
+		if (selection.agentDir !== undefined) {
+			await backupAgentDirOnce({
+				agentDir: selection.agentDir,
+				backupsDir: options.backupsDir ?? backupsDir(options.home),
+				statePath: agentBackupStatePath(options.root),
+				io,
+				now: options.now,
+			});
+		}
 	} catch (error) {
 		io.err(defaultManagedFailureMessage(error instanceof Error ? error.message : String(error)));
 		return { exitCode: 1, launched: false, agentDir };
@@ -193,7 +219,7 @@ export async function runDefaultManagedStartup(
 		root: options.root,
 		args: options.args,
 		env: options.env,
-		agentDir,
+		agentDir: childAgentDir,
 		cwd: options.cwd,
 		spawn: options.spawn,
 	});

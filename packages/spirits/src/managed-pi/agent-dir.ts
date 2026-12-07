@@ -14,6 +14,7 @@
 import { chmod, lstat, mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+	AGENT_DIR_ARG,
 	ENV_MANAGED_AGENT_DIR,
 	MANAGED_PI_AGENT_DIR_NAME,
 	SPIRITS_AGENT_DIR_NAME,
@@ -75,6 +76,14 @@ interface GuardedOption {
  * Pi options that carry a path or select a session outside the isolated store (Decision 5).
  * `--continue`, `--resume`, `--session-id`, and `--no-session` stay bounded by the pinned session
  * dir and are not listed here.
+ *
+ * {@link AGENT_DIR_ARG} is here because the host applies it over the environment: accepted, it would
+ * point the launch at another profile's settings, credentials and sessions. An explicit
+ * `SPIRITS_CODING_AGENT_DIR` that names the fixed managed agent dir is still accepted (see
+ * {@link assertExplicitAgentDir}), so the asymmetry is only with the flag, which is never needed to
+ * reach the fixed directory. The scan is the whole list handed to the dedicated Pi, before or after a
+ * `--`, so a prompt that merely mentions one of these words is refused too; that over-rejection is the
+ * rule for every option on this list.
  */
 const GUARDED_OPTIONS: readonly GuardedOption[] = [
 	{
@@ -87,6 +96,10 @@ const GUARDED_OPTIONS: readonly GuardedOption[] = [
 	},
 	{ name: "--session-dir", alternative: "drop the option; the managed session dir is pinned under the managed agent dir" },
 	{ name: "--export", alternative: "copy the saved session out of the managed session dir afterwards" },
+	{
+		name: AGENT_DIR_ARG,
+		alternative: `leave the option out; ${ENV_MANAGED_AGENT_DIR} naming the fixed managed agent dir is accepted, and another agent directory is the default \`spirits\` route's job`,
+	},
 ];
 
 /** Shared tail of every rejection: fixed dir, untouched existing dir, safe start, no fallback. */

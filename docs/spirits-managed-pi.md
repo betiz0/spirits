@@ -2,7 +2,7 @@
 
 公式 Pi の固定成果物と事前 bundle した spirits 拡張を 1 組として導入し、起動する仕組みが managed である。**既定の起動経路は managed** で、`spirits` を打つと agent dir を従来と同じ規則で選んでから専用 Pi が起動する。既定経路・バックアップ・前のリリースへの戻し方・修復は [spirits-default-launch.md](spirits-default-launch.md) を参照。ホストの版更新と Rollback は [spirits-host-upgrade.md](spirits-host-upgrade.md)。
 
-`spirits managed-pi` はその中でも**隔離経路**である。保存先を `<managed root>/agent`(既定は `~/.spirits/managed-pi/agent`)に固定し、既存の `~/.spirits/agent` を読み書きしない。既存 agent dir との一致・包含、symlink、managed root 外への解決、`--session` / `--fork` / `--session-dir` / `--export` を起動前に拒否するガードもここだけに効く。既定経路はこれらの拒否を受けけない(既定経路の目的は `~/.spirits/agent` を使うことだから)。隔離経路を残す理由は、互換性ランナーとテストが実データに触れずに専用 Pi を駆動できる足場が必要だからである。`~/.spirits/bin` の契約は変更しない。
+`spirits managed-pi` はその中でも**隔離経路**である。保存先を `<managed root>/agent`(既定は `~/.spirits/managed-pi/agent`)に固定し、既存の `~/.spirits/agent` を読み書きしない。既存 agent dir との一致・包含、symlink、managed root 外への解決、`--session` / `--fork` / `--session-dir` / `--export` / `--agent-dir` を起動前に拒否するガードもここだけに効く。既定経路はこれらの拒否を受けけない(既定経路の目的は `~/.spirits/agent` を使うことだから)。隔離経路を残す理由は、互換性ランナーとテストが実データに触れずに専用 Pi を駆動できる足場が必要だからである。`~/.spirits/bin` の契約は変更しない。
 
 ## コマンド
 
@@ -36,7 +36,7 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 - `overlay.version` / `overlay.sha256`: 生成する overlay `package.json` の版と SHA256。
 - `assets`: 追加アセットの `name`、`url`、`sha256`。
 
-現在の対応 set は Pi `1.6.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1`、overlay `1.6.0-spirits.1` (SHA256 `e0c6b589a26f3438c5b9224294b769a999fabee3eba06383fafceb68be031cd0`)。直前の set は Pi `1.5.0`、SHA256 `df870ba0e344cb7b3358d8d8f19397b8b8d225a8669784736ad68a5c2169d53b`。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
+現在の対応 set は Pi `1.8.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、overlay `1.8.0-spirits.1` (SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`)。直前の set は Pi `1.6.0`、SHA256 `ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1`。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
 
 ## 配置とロールバック
 
@@ -72,11 +72,13 @@ Pi を spawn する前に次を拒否し、理由・固定の隔離 agent dir・
 | 隔離 agent dir がディレクトリ以外の実体として存在する | `not a directory` |
 | 既存の隔離 agent dir が現在のユーザー所有でない(プラットフォームが所有権を公開する場合) | `owned by another user` |
 | `SPIRITS_CODING_AGENT_DIR` が固定の隔離 agent dir と異なる(相対パス・`~` 指定・managed root 外を含む) | `explicit agent directory is not the managed agent directory` |
-| 既存データや外部 session を指せる引数 | `unsupported managed-pi argument` と引数名 |
+| 既存データや外部 session、隔離 agent dir の外の設定・認証を指せる引数 | `unsupported managed-pi argument` と引数名 |
 
 明示指定は受理しない。`SPIRITS_CODING_AGENT_DIR` は正規化とパス安全性の検査の後、固定の隔離 agent dir と実体パスが一致する場合だけ受け付ける。wrapper が通常経路向けに注入する既定値は明示指定ではない。この区別のため、wrapper は `applyEnvDefaults()` より前に環境の独立コピーを取得し、managed コマンドへはそのコピーだけを渡す(通常経路は既定適用後の `process.env` を使う)。
 
-拒否する引数は `--session`、`--fork`、`--session-dir`、`--export`。これらは既存 session や隔離領域外の保存先を指せる。`--continue`、`--resume`、`--session-id`、`--no-session` は固定した隔離 session dir の範囲に収まるため許可する。引数の書き換えはしない。
+拒否する引数は `--session`、`--fork`、`--session-dir`、`--export`、`--agent-dir`。これらは既存 session や隔離領域外の保存先を指せる。`--agent-dir` は Pi 1.7.0 以降が読み、`SPIRITS_CODING_AGENT_DIR` を**上書きして**適用する。受理すると隔離 agent dir の外の設定・認証・session を使ってしまうため、固定の隔離 agent dir 自身を指定する形でも拒否する。環境変数の明示指定は上の表のとおり実体が一致すれば受理するので、flag だけが受理されないという非対称を残す (flag を省略すれば同じ保存先になる)。`--continue`、`--resume`、`--session-id`、`--no-session` は固定した隔離 session dir の範囲に収まるため許可する。引数の書き換えはしない。
+
+走査は**専用 Pi に渡す引数列全体**で、`--` の前後を問わない。だから `spirits managed-pi -- --agent-dir /tmp/agent` も、`--` より後ろの prompt の中にこれらの語が現れることも拒否する。既存の `--session-dir` などと同じ過剰拒否であり、`=` 形式 (`--agent-dir=/tmp/agent`) も同じ規則で拒否する。
 
 このガードは起動前のパス検査であり、OS レベルのサンドボックスではない。検査後のファイルシステム変化、`bash` / `read` / `write` / `edit`・拡張機能・`@file`・絶対パスによる任意のファイルアクセスは制限しない。保護の対象は agent dir と session dir の選択に限る。
 
@@ -157,7 +159,7 @@ host の実体を bundle に含めないのは、rlm の子セッションが親
 
 ## role / `/clear` / `/model` の限定互換モード
 
-公式 Pi 1.5.0 にも 1.6.0 にも `registerModelRoles` がない (1.6.0 の公式モード実測でも `roleApi` は偽)。spirits 拡張は API の有無を起動時に判定し、ある場合は既存の role 登録を使う。ない場合は仮想モデル `spirits/auto`、skill に基づく strong フェーズ、設定からの既定 role 読み取りを残したうえで、同じ状態に届く別コマンドを登録する。起動時に一度だけ制限内容を通知する。
+公式 Pi には 1.5.0 / 1.6.0 / 1.8.0 のどれにも `registerModelRoles` がない (1.8.0 の公式モード実測でも `roleApi` は偽)。spirits 拡張は API の有無を起動時に判定し、ある場合は既存の role 登録を使う。ない場合は仮想モデル `spirits/auto`、skill に基づく strong フェーズ、設定からの既定 role 読み取りを残したうえで、同じ状態に届く別コマンドを登録する。起動時に一度だけ制限内容を通知する。
 
 `/spirits-role` は「対象 項目 値」の 1 行でロールとステップの設定をする。既定の書き込み先はプロジェクトの `.spirits/settings.json` で、先頭語 `global`（`/spirits-role global <対象> ...`）を選んだときだけユーザーの global settings に書く。`global` は設定操作の書き込み先を切り替えるだけで、`global <role>` のロック挙動は従来どおりで既定ロールをユーザー設定へ書く。`global` 単独と `global status` は誤り入力。引数なしは対話端末なら設定一覧、RPC なら `status` と同じ実行報告を通知し、print では一覧も稼働状況も出さない。語の照合は大文字小文字を問わない。解釈できない行・項目の省略・空の参照では何も変えず、理由だけを出す。設定を書いたあとは `ctx.reload()` を呼ぶので、そのコマンドの `pi` ハンドルと context はそれ以降使わない。設定の書き込みだけが失敗したときは、session の変更を取り消さず、保存に失敗した旨を分けて伝え、reload はしない（読み直す既定値が変わっていないため）。
 

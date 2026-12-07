@@ -743,15 +743,15 @@ export const MANAGED_PI_PLATFORM = "linux-x64";
  */
 export const PINNED_PI = {
 	/** Host version the managed set installs. */
-	version: "1.6.0",
+	version: "1.8.0",
 	/** Release asset name of the host artifact for {@link MANAGED_PI_PLATFORM}. */
 	artifactName: "pi-linux-x64.tar.gz",
 	/** SHA256 of the host artifact. */
-	artifactSha256: "ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1",
+	artifactSha256: "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0",
 	/** Overlay version recorded in the manifest for this pinned Pi version. */
-	overlayVersion: "1.6.0-spirits.1",
+	overlayVersion: "1.8.0-spirits.1",
 	/** SHA256 of the overlay `package.json` generated from the pinned artifact. */
-	overlaySha256: "e0c6b589a26f3438c5b9224294b769a999fabee3eba06383fafceb68be031cd0",
+	overlaySha256: "ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd",
 } as const;
 
 /** Pinned Pi version, kept as a name for the manifest and the build scripts. */
@@ -792,6 +792,16 @@ export const ENV_MANAGED_AGENT_DIR = "SPIRITS_CODING_AGENT_DIR";
 
 /** Old agent-dir name that must not select the managed route's data. */
 export const ENV_OLD_AGENT_DIR = "PI_CODING_AGENT_DIR";
+
+/**
+ * Host launch flag that names the agent directory (`pi --agent-dir <dir>`, added in Pi 1.7.0).
+ *
+ * The host applies it by setting {@link ENV_MANAGED_AGENT_DIR}, so it beats the environment. The
+ * default route reads it with the host's own rule to pick the directory to back up
+ * (`managed-pi/agent-dir-arg.ts`) and passes it through unchanged; the isolated route refuses it
+ * (`managed-pi/agent-dir.ts`).
+ */
+export const AGENT_DIR_ARG = "--agent-dir";
 
 /** Session directory name under the isolated agent dir. */
 export const MANAGED_PI_SESSION_DIR_NAME = "sessions";

@@ -9,6 +9,11 @@
  * Rules the callers depend on:
  *
  * - once per agent directory, recorded in the managed root, never a second time;
+ * - the copy root is the directory's entity (`realpath`, or the resolved path when it does not exist
+ *   yet), which is also the key the record uses. A selection that is itself a symlink therefore copies
+ *   what the host will open instead of one link, and another selection of the same entity (another
+ *   link, or the entity itself) is the already-recorded case; entries *under* the directory keep being
+ *   stored as links, whichever way the directory was selected;
  * - symlinks stay symlinks. `~/.spirits/agent/skills -> ~/.pi/agent/skills` is copied as a link and
  *   reported with its target, because following it would copy data the agent directory does not own
  *   and would make the restore overwrite that data;
@@ -129,8 +134,14 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
-/** Entity path of an agent directory; resolved path when the directory does not exist yet. */
-async function agentDirKey(agentDir: string): Promise<string> {
+/**
+ * Entity path of an agent directory; resolved path when the directory does not exist yet.
+ *
+ * One value answers two questions on purpose: which entry of the record this launch has been handled
+ * in, and which tree to copy. Keeping them apart recorded a symlinked selection as handled while the
+ * data behind it was never copied.
+ */
+async function agentDirEntity(agentDir: string): Promise<string> {
 	try {
 		return await realpath(agentDir);
 	} catch {
@@ -189,7 +200,7 @@ async function readState(statePath: string): Promise<AgentBackupStateFile | unde
 	}
 	if (parsed.schemaVersion === 1) {
 		const legacy = asRecord(parsed, statePath);
-		const key = await agentDirKey(legacy.agentDir);
+		const key = await agentDirEntity(legacy.agentDir);
 		return { schemaVersion: 2, directories: { [key]: legacy } };
 	}
 	throw new Error(`The backup record at ${statePath} has an unknown schemaVersion or reason.`);
@@ -309,12 +320,14 @@ const DEFAULT_IO: ManagedIo = {
 export async function backupAgentDirOnce(options: BackupAgentDirOptions): Promise<AgentBackupResult> {
 	const io = options.io ?? DEFAULT_IO;
 	const now = options.now ?? new Date();
-	const key = await agentDirKey(options.agentDir);
+	// The record key and the copy root are the same entity, so a symlinked selection is handled as the
+	// directory the host opens.
+	const key = await agentDirEntity(options.agentDir);
 	const existing = (await readState(options.statePath)) ?? { schemaVersion: 2 as const, directories: {} };
 	if (existing.directories[key] !== undefined) {
 		return { reason: "already-recorded", byteSize: 0, fileCount: 0, links: [], skipped: [] };
 	}
-	if (!(await exists(options.agentDir))) {
+	if (!(await exists(key))) {
 		await writeState(options.statePath, {
 			schemaVersion: 2,
 			directories: {
@@ -333,7 +346,7 @@ export async function backupAgentDirOnce(options: BackupAgentDirOptions): Promis
 	try {
 		await mkdir(options.backupsDir, { recursive: true, mode: 0o700 });
 		await rm(tempPath, { recursive: true, force: true });
-		await copyEntry(options.agentDir, tempPath, options.agentDir, totals);
+		await copyEntry(key, tempPath, key, totals);
 		await rename(tempPath, finalPath);
 	} catch (error) {
 		await rm(tempPath, { recursive: true, force: true }).catch(() => {});

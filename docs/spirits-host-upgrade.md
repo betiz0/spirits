@@ -54,18 +54,20 @@ curl -fsS https://registry.npmjs.org/@earendil-works%2Fpi-tui | grep -o "\"<版>
  棄却した候補の SHA256 を `PINNED_PI` に書き写さない。門の判定は上の 3 コマンドの出力から行い、「新しいらしいから」で進めない。
 
 選定した版は 1 つの変更の中で固定する。実測中に新しい適格な stable が出ても、進行中の変更の対象版は動かさず、別の計画として選定し直す。
-**本次元の対象版: 1.6.0 (固定)**。
+**本次元の対象版: 1.8.0 (固定)**。
 
-本次元の実測 (2026-11-25T04:34Z、`api.github.com` と `registry.npmjs.org`):
+本次元の実測 (2026-12-07T04:13Z、`api.github.com` と `registry.npmjs.org`):
 
 | 記録する値 | 実測値 |
 | --- | --- |
-| リリース `v1.6.0` の公開日時 | `2026-11-20T11:35:03Z` |
-| `pi-linux-x64.tar.gz` | 58,977,130 バイト |
-| リリース `SHA256SUMS` の `pi-linux-x64.tar.gz` | `ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1` |
-| `@earendil-works/pi-coding-agent@1.6.0` 公開日時 | `2026-11-20T11:09:15.529Z` |
-| `@earendil-works/pi-tui@1.6.0` 公開日時 | `2026-11-20T11:04:11.247Z` |
-| 門の判定 (`minimumReleaseAge` 172800 秒) | 経過 約 113.4 時間 / 約 113.5 時間 → **門を過ぎている (真)** |
+| リリース `v1.8.0` の公開日時 | `2026-12-03T12:41:14Z` (`isPrerelease` 偽) |
+| `pi-linux-x64.tar.gz` | 59,026,468 バイト |
+| リリース `SHA256SUMS` の `pi-linux-x64.tar.gz` | `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0` |
+| `@earendil-works/pi-coding-agent@1.8.0` 公開日時 | `2026-12-03T12:40:45.354Z` |
+| `@earendil-works/pi-tui@1.8.0` 公開日時 | `2026-12-03T12:35:46.815Z` |
+| 門の判定 (`minimumReleaseAge` 172800 秒) | 経過 約 87.6 時間 / 約 87.6 時間 → **門を過ぎている (真)** |
+
+前回固定していた 1.6.0 (リリース `v1.6.0` 公開 `2026-11-20T11:35:03Z`、`pi-linux-x64.tar.gz` 58,977,130 バイト、SHA256 `ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1`) は**ここで観測した歴史的な基準**であり、現在の pin ではない。
 
 ### 2. 型の pin を更新する
 
@@ -184,6 +186,15 @@ env -i PATH=/usr/bin:/bin HOME=<iso> dist/spirits-linux-x64 -- --version   # →
 
 - **一式を隔離環境に据える**。実 HOME と実 `~/.spirits` は触らない。隔離 HOME (`/tmp/<iso>`) に `installManagedSet` を呼んで `<iso>/.spirits/managed-pi` を作り、`manifest.json` の `extension.artifact` と `installed.json` の digest が 5. の bundle を指るようにする。検証用版を実リリースから取りに行かせない (配信元がまだ無い版なら 404 で落ちる)。一時スクリプトで tarball と bundle を loopback HTTP で配信し、製品自身の導入手順 (取得・SHA256 検証・展開・overlay・記録) を通すこと。
 - **agent dir と session dir の引き継ぎを断つ**。`HOME` を隔離しても `SPIRITS_CODING_AGENT_DIR` などの指定が親から残るとそちらが勝つ。pane 内のコマンドは `env -i PATH=/usr/bin:/bin HOME=<iso> TERM=xterm-256color <起動役>` の形で環境を立て直す (tmux は pane にサーバ側の環境しか渡さないので、run を起動する側にも同じ `env -i` を掛ける)。
+- **`HOME` を空にしない**。`env -i … HOME=$iso` は `iso` がそのシェルで設定されていないと `HOME=` (空) になり、起動役が passwd の実 HOME を拾って**実 `~/.spirits` に session と退避記録を書く** (1.8.0 の実測で発生)。`HOME` を渡す測定は必ず次の 2 行を頭に置く。
+
+  ```sh
+  iso=/tmp/<iso>            # 隔離 HOME をこのコマンド内で明示する (前のコマンドのシェル変数は残らない)
+  : "${iso:?iso が未設定}"  # 空または未設定ならここで止める (実行しない)
+  test -d "$iso" || { echo "隔離 HOME が存在しない: $iso" >&2; exit 1; }
+  ```
+
+  実 HOME を触る測定 (Rollback など) では逆に `: "${HOME:?}"` を先に置いて、空の `HOME` で `~/...` が予期しない先へ展開されることを防ぐ。
 - **ネットワークを要求しない provider** を隔離環境の**実際の agent dir** (`<iso>/.spirits/agent`) の `models.json` に用意する。managed agent dir に置いても読まれない。ローカルの OpenAI 互換エンドポイント (リポジトリの `scripts/managed-pi-compat/fake-provider.ts` の `startFakeProvider` がそのまま使える) に `models.json` / `auth.json` / `settings.json` (`defaultProvider` / `defaultModel`) を組で置く。
 - **tmux の設定**は隔離 HOME の `~/.tmux.conf` に `set -g extended-keys on` と `set -g extended-keys-format csi-u` を書く。既定の `xterm` では `ctrl+alt+p` の修飾キーがホストに届かず、折りたたみキーが効いていないように見える。実 HOME の tmux 設定と既存サーバは触らないため、`TMUX_TMPDIR=<iso>/tmux` で別のサーバを立てる。
 - **待ち時間は上げる**。`run` の stage 1 の既定は 180 秒で、対話操作が間に合わないと session を kill して 124 で終わる。`<iso>/.config/spirits-verify/config` に `TIMEOUT_SECONDS=900` を書いてから `run` するか、`extend --session <name> --seconds <n>` で延ばす。
@@ -206,7 +217,7 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 
 1. `session=` が出たら待つ前に resize する: `tmux -S <iso>/tmux/tmux-$(id -u)/default resize-window -t <セッション名>:0 -x 200 -y 60`。 pane が 80x24 のままだとヘッダがスクロールして消える。
 2. 下の確認項目を **同じ pane で全て** 終える (`run` は pane の終了まで回収しないので、先に `check` を通すと同じ pane を使えない)。
-3. `/quit` で pane を終わらせる。ホストの終了コマンドは `/quit` で、`/exit` は 1.6.0 では model への入力として扱われる (実測: `/exit` がプロンプトとして送信され、セッションは生きたまま残った)。効かなければ `C-d`。
+3. `/quit` で pane を終わらせる。ホストの終了コマンドは `/quit` で、1.8.0 の全 run でこれにより pane が終わり `run` は 0 で回収できた。`/exit` は 1.6.0 で model への prompt として送信されることを観測している (1.8.0 では未再確認)。効かなければ `C-d`。pane を終えるのに tmux の session / server を kill しない (`kill-session` / `kill-server` は実 HOME のサーバーへ繋ぐ可能性がある)。
 4. `run` の回収を待つ (`run` は残留が無く正常終了なら何も出さず 0 で終わる。背景起動なので `echo run-exit=$?` を仕込んで終了コードを読む)。
 5. 回収の確認は `SPIRITS_VERIFY_STATE_DIR=$state bash "$repo/scripts/tmux-verify.sh" check --session <セッション名>` が `clean` (終了コード 0) であること。**`check` は tmux の session・プロセス・一時ディレクトリの残留の判定であり、画面内容の合否ではない**。画面の合否は 2. の各観測で取る。
 
@@ -219,17 +230,64 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 | 起動 art と版 | ヘッダのアートと `spirits v<検証用版>`。同じ一式で `spirits -- --version` が対象の host 版を返すこと (別コマンドで実測) |
 | 会話境界 | `/spirits-clear` で `conversation cleared from the model context`。前後の応答で、clear 前の語が後続のリクエストに乗っていないことを provider 側のリクエスト本文でも確認する (画面だけの合判定にしない) |
 | tsrepl のセル実行 | 会話から `tsrepl` が呼ばれ、`[value]` とセルの値が画面に出る |
-| role 一覧と badge | `/spirits-role` の一覧の行順 (`role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step / 末尾の `save to`。操作行も空の区行も無いこと)、既定保存の操作が一覧に無いこと (`/model` の候補で Ctrl+S、`/thinking` の候補で Ctrl+S が Pi 1.6.0 の既定保存。`save to` は role 設定の書き込み先の行で Pi の既定保存の操作ではない)、選択行の追従、role lock を変えたときに status line の badge (`[normal …]` ↔ `[strong …]`) が変わる。badge を見るのは routing が立っている状態で `/model` から `spirits/auto` を選んだあと |
+| role 一覧と badge | `/spirits-role` の一覧の行順 (1.8.0 実測: `→ role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step / 末尾の行番号 `(1/21)`。操作行も空の区行も無いこと)、選択行の追従、role lock を変えたときに status line の badge (`[normal …]` ↔ `[strong …]`) が変わる。badge を見るのは routing (`settings.json` の `models.normal` / `models.strong`) が立っている状態で `/model` から `auto [spirits]` を選んだあと。`save to` 行は 1.8.0 の一覧には出ない (1.6.0 の記録では role lock の直後に在った)。Ctrl+S の既定保存は `/model` / `/thinking` の候補側の操作で、Pi の role 一覧の操作ではない |
 | TODO と折りたたみ | `manage_todos` で追加した TODO の展開行 (`○ #1 …`) と、`ctrl+alt+p` (既定の `todo.toggleKey`) での集約行 (`1 pending`) と、もう一度押しての展開 |
+| 拡張コマンドの Enter | 引数補完を持つ拡張コマンド (`/spirits-clear`、`/spirits-role`) で Enter を 1 回押して送信・一覧表示されること。1.6.0 の記録では 1 回目 Enter が補完の確定に使われ 2 回目 Enter が要ったが、1.8.0 では 1 回で効く (host 側の変化。手順を 1.6.0 の記録どおりに読むと誤って 2 回押してしまい、2 回目は次の入力として扱う) |
+| CSI-u の入力が起動引数欄に届くこと | `/model son` のような初期値の入力欄で続けて打った文字が末尾に足される (#12676)。`/tree` 検索で CSI-u の `shift+a` (ESC [ 65 ; 2 u) が無視されず検索語へ入る (#12727)。`"` と `:` を含む平文もそのまま入力できる |
+| 終了時の復元案内 (program resume) | OSC による報告・終了時に印字される案内文・実際に復元されるかを分けて取る (`--agent-dir` と program resume の項を参照) |
+| `--agent-dir` を添えた起動 | 既定経路では agent dir が flag に従い、隔離経路 (`spirits managed-pi`) では拒否される。手順 7b の `--agent-dir` の項を参照 |
+| `--session-dir` を添えた起動 | `spirits -- --session-dir <dir>` で起動し、session を `/new` で置き換えても同じ `<dir>` へ書かれること、既定の session dir が増加しないこと |
 | モデル選択の警告 | 下記 3 点 |
 
 モデル警告は 3 通りを別々の起動で見る。
 
 - `spirits/auto` を既定 (`settings.json` の `defaultProvider=spirits` / `defaultModel=auto`、かつ `models.normal` が解決できる) にした起動では警告行が出ない。
 - `--models '<当たらないパターン>'` を添えた起動では `Warning: No models match pattern "…"` が **起動時に 1 回だけ** 出る。
-- その session で `/new` 置き換えても同じ警告が再掲されないこと (`✓ New session started` の後に警告行が現れない)。1.6.0 は診断を `takeUnreportedDiagnostics()` で起動時と session 置換後に 1 回ずつ報告し、`type` と `message` が既出のものは出さない。
+- その session で `/new` 置き換えても同じ警告が再掲されないこと (`✓ New session started` の後に警告行が現れない)。1.8.0 でも再掲しないことを実測した。1.6.0 で観測した `takeUnreportedDiagnostics()` による起動時と session 置換後の 1 回ずつ報告という仕組みは、1.8.0 の観測とも矛盾しない (歴史的な注記)。
 
- 既定を `spirits/auto` にして `models.normal` を置いていないと、badge は `[!]` になり context 表示は `0.0%/0` になる (pi 既定が仮想モデルなので normal が解決できない)。これは routing の未解決の表示で、ホストの警告行とは別物として読む。
+ 既定を `spirits/auto` にして `models.normal` を置いていないと、badge は `[!]` になり context 表示は `0.0%/0` になる (pi 既定が仮想モデルなので normal が解決できない)。これは routing の未解決の表示で、ホストの警告行とは別物として読む。**1.8.0 ではこれに加えて** `models` を置いていない一式で `spirits/auto` の session を開くと `Warning: default model is unavailable; continuing with <provider>/<model>` が stdout に出る (1.6.0 の記録には無い警告行)。host が既定モデルを解決できないときの継続案内なので、消す・握り潰すことはしない。
+
+#### 7 の確認項目: `--agent-dir` と program resume
+
+`--agent-dir` は 1.8.0 で追加された host の起動引数で、spirits では**既定経路が透過、隔離経路が拒否**である。両方を別コマンドで実測する (`--agent-dir=<dir>` の 1 語形は host 側でも `Unknown option` になる。flag と値を離して渡す)。
+
+正常系は次の 7 パターン (環境変数経由 3 通りを含む)。各パターンで「agent dir が期待どおりに作られること」と「既定の `<iso>/.spirits/agent` に session が残らないこと」を見る。
+
+| # | 与え方 | 期待 |
+| --- | --- | --- |
+| 1 | `spirits --agent-dir <絶対 path>` | `<絶対 path>` に `auth.json` / `models-store.json` / `bundled-skills` が出来、退避記録のキーも同じ dir |
+| 2 | `spirits --agent-dir <相対 path>` (作業ディレクトリを移して起動) | 起動時の cwd 基準で解決される |
+| 3 | `spirits --agent-dir '~/x'` | 隔離 HOME 基準で展開される |
+| 4 | `spirits --agent-dir 'file://<絶対 path>'` | 同じ dir へ解決される |
+| 5 | `SPIRITS_CODING_AGENT_DIR=<dir>` のみ | env の dir に従う (`~` と `file://` も同じ規則) |
+| 6 | env と flag の両方 | **flag が勝つ** |
+| 7 | `--agent-dir A --agent-dir B` | 最後の `B` が勝つ |
+
+異常系は次の 2 パターン。
+
+| # | 与え方 | 期待 |
+| --- | --- | --- |
+| 1 | `spirits --agent-dir` (値が無い) | 終了コード 1、`Error: --agent-dir requires a directory`。agent dir も退避記録も作らない |
+| 2 | `spirits managed-pi --agent-dir <dir>` | 終了コード 1、`Managed Pi launch refused: unsupported managed-pi argument.` / `Rejected: --agent-dir`。`<dir>` は作られない |
+
+program resume (OSC 7577) は 3 つに分けて取る。
+
+- **トークンの無い起動**: pane 内の shell で `!echo token=[${OSC7577_TOKEN:-unset}]` と打つと ` token=[unset]` が返り、host が子プロセス環境からトークンを消していることが分かる。raw capture に `ESC ] 7577` は出ない。
+- **トークンを付けた起動**: `OSC7577_TOKEN=<token>` を渡すと raw capture に OSC 報告が 1 本と終了時の `clear=1` が出る。報告の `argv` を base64 から復元すると `spirits` / `--agent-dir <managed agent dir>` / `--session <id>` / `-e <bundle>` / cwd / terminal が入る。`--agent-dir` は managed agent dir が host 既定 (`~/.pi/agent`) と違うため必ず入り、spirits の bundle 指定 `-e` も再現される。
+- **実際に復元されるか**: 終了時に stdout へ `To resume this session:` と `spirits --agent-dir <dir> --session <id>` が印字される。このコマンドを PATH 上に `spirits` の symlink を作って実行すると終了コード 0 で、同じ session file に行が足される。**印字されるコマンドには `-e <bundle>` が付かない** (OSC の方だけ付く) ため、拡張込みで復元したい場合は `-e` を補う必要がある。
+
+`--session-dir` は `spirits -- --session-dir <dir>` でhost へ透過する。`/new` で session を置き換えても同じ `<dir>` に書かれ、既定の session dir のファイル数は増えない (`--session-dir` は env より host が優先する)。
+
+これらの起動は必ず隔離 HOME を明示して行う (上の前提条件の 2 行を頭に置く):
+
+```sh
+iso=/tmp/<iso>; repo=<repo>; work=<iso>/workdir
+: "${iso:?iso が未設定}"
+mkdir -p "$work"
+(cd "$work" && env -i PATH=/usr/bin:/bin HOME="$iso" TERM=xterm-256color \
+  "$repo/dist/spirits-linux-x64" --agent-dir "$iso/agent" -- --print 'hello')
+# 確認: $iso/agent に auth.json 等が作られ、$iso/.spirits/agent/sessions は増えない
+```
 
 ### 7b. `commandWords` を新しい版の実際の CLI と照合する
 
@@ -248,6 +306,73 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 理由: 語を**足し忘れる**と正当な model への入力を拒否し、**忘れる**と `spirits <word>` が `-e <bundle> <word>` として host に渡り、model turn と session が残る (Pi 1.5.0 で実測)。`update` はこの一覧に含めない。起動役自身が自己更新か拒否かを分類するため (`src/update/classify.ts`)、host の `update` は host 実行ファイルで打つ。
 
 語ごとの実測は network に触れない形で取る。`<host> <word>` は引数なしでは usage か対話画面で止まるので、`</dev/null` と `timeout` を付け、出力の先頭数行と終了コードを記録する (command として dispatch さえていればよい。model への prompt になるのは不一致)。`config` のように対話 UI を開く語は、usage 行が出ない代わりに TUI の escape sequence が並ぶので、「コマンドとして dispatch された」根拠として usage 行か画面出力かを区別して書く。
+
+```sh
+iso=/tmp/<iso>; host=<iso>/.spirits/managed-pi/current/pi/pi
+: "${iso:?iso が未設定}"            # 空の iso で HOME が空になり実 ~/.spirits を触る事故を防ぐ
+for word in install remove uninstall list config auth mcp; do
+  HOME="$iso" timeout 25 spirits "$word" </dev/null >"/tmp/word-$word.log" 2>&1
+  echo "spirits $word -> exit $?"
+  HOME="$iso" timeout 25 "$host" "$word" </dev/null >>"/tmp/word-$word.log" 2>&1
+  echo "host $word -> exit $?"
+done
+```
+
+`update` はこの一覧に入れない (検証用版番号の起動役で打つと一式が本番版へ入れ替わる)。host 実行ファイルの版も `HOME="$iso" "$host" --version` で先に実測し、対象版であることを確認してから測る。
+
+#### 7b の起動引数の照合
+
+`--help` はコマンド語と同じ実行ファイルから取る。照合の対象は **2 つの語彙だけ**である: `commandWords` (上の節) と `GUARDED_OPTIONS` (`managed-pi` 起動で拒否する起動引数の一覧)。host が自分の agent dir を決める語は既定経路の agent dir 解決規則 (`src/managed-pi/agent-dir-arg.ts`) にも効く。この照合は**各 bump の実測記録**であり、次回の bump への恒久契約ではない (次回は次の差分を取り直す)。
+
+一覧の写し (Options 節の long オプション。`--help` の本文は network を触らないよう隔離 HOME で取る):
+
+```text
+# Pi 1.8.0 (本次元の実測。evidence/host-1.8.0-help.txt の Options 節)
+--provider --model --api-key --system-prompt --append-system-prompt --mode --print
+--continue --resume --session --session-id --fork --session-dir --agent-dir --no-session
+--name --models --no-tools --no-builtin-tools --tools --exclude-tools --thinking
+--extension --no-extensions --no-mcp --skill --no-skills --prompt-template
+--no-prompt-templates --theme --use-theme --no-themes --no-context-files --export
+--list-models --verbose --tui-mode --approve --no-approve --offline --help --version
+```
+
+```text
+# Pi 1.6.0 で観測した歴史的な基準 (差分の基準として残す一覧。1.8.0 から --agent-dir を除いた 41 語)
+--provider --model --api-key --system-prompt --append-system-prompt --mode --print
+--continue --resume --session --session-id --fork --session-dir --no-session
+--name --models --no-tools --no-builtin-tools --tools --exclude-tools --thinking
+--extension --no-extensions --no-mcp --skill --no-skills --prompt-template
+--no-prompt-templates --theme --use-theme --no-themes --no-context-files --export
+--list-models --verbose --tui-mode --approve --no-approve --offline --help --version
+```
+
+差分の 3 分類 (1.6.0 → 1.8.0 の実測):
+
+| 分類 | 件数 | 内容 |
+| --- | --- | --- |
+| 追加 | 1 | `--agent-dir <dir>` = 「Config directory for settings, auth, and resources (overrides SPIRITS_CODING_AGENT_DIR)」 |
+| 削除 | 0 | Options に削除は無い |
+| 表記・意味の変更 | 3 | `--session-dir` の説明が 「… **(overrides SPIRITS_CODING_AGENT_SESSION_DIR and the sessionDir setting)**」 へ拡張、`SPIRITS_CODING_AGENT_DIR` の説明が 「…**, overridden by --agent-dir**」 へ拡張、Environment Variables から `PI_TELEMETRY` が消えた |
+
+判定表 (対象語ごとに「host の help の表記」「既定経路の agent dir 解決への影響」「`GUARDED_OPTIONS` への影響」「`commandWords` への影響」「変更要否と根拠」を並べる):
+
+| 語 | host の help の表記 | 既定経路の agent dir 解決 | `GUARDED_OPTIONS` | `commandWords` | 変更要否と根拠 |
+| --- | --- | --- | --- | --- | --- |
+| `--agent-dir` | Config directory for settings, auth, and resources (overrides SPIRITS_CODING_AGENT_DIR) | 解決規則で読む (最後勝ち、`--` で停止、`~` / `file://` / 相対は cwd 基準) | 隔離経路では拒否 | 影響なし | **要** (解決規則と拒否一覧の両方に入れる) |
+| `--session-dir` | Directory for session storage and lookup (overrides … and the sessionDir setting) | 無い (session dir のみ) | 引き続き拒否 | 影響なし | 不要 (表記の拡張のみ) |
+| `--session` / `--fork` / `--export` | 1.6.0 と同一 | 無い | 引き続き拒否 | 影響なし | 不要 |
+| `--models` | 1.6.0 と同一 | 無い | 対象外 | 影響なし | 不要 |
+| `-e` / `--extension` | 1.6.0 と同一 (起動役が必ず先に 1 個付ける) | 無い | 対象外 | 影響なし | 不要 |
+| `--no-extensions` / `--tools` / `--system-prompt` | 1.6.0 と同一 | 無い | 対象外 | 影響なし | 不要 |
+
+判定は 2 つ分けて書く。**照合漏れ**は追加・変更の語が判定表に一行も無いことで、一覧の件数と表の行数を突き合わせる。**反映漏れ**は変更要否が要なのに解決規則・`GUARDED_OPTIONS`・`commandWords` のどれも変えていないこと。
+
+再ビルドは**変更した箇所だけ**行う。語表・拒否一覧・解決規則を変えたら 5. と 7. の再生成 (bundle / 起動役) と、その語に限った `spirits <語>` / `<host> <語>` の実測をやり直す。変えていない語を全部測り直す必要は無い。`--agent-dir` の透過と拒否は上の 7 の確認項目と同じ一式で測る。
+
+教訓として残す 2 点 (1.8.0 の実測で発生した事故):
+
+- 検証用の版番号 (例 `0.0.0-verify`) の起動役で `spirits update` を打つと、直近リリースが大きいので**起動役と一式が本番版へ入れ替わる**。語表の実測で `update` を起動役から実行しないこと。差し替わったら `bun scripts/build-binaries.ts --version <検証用版>` で再現ビルドし、隔離 HOME も作り直して取り直す。
+- 隔離コマンドは `HOME=<iso>` をリテラルで書く。シェル側で展開して `HOME` が空になると起動役が実 HOME を拾い、実 `~/.spirits` へ session と退避記録を書く。
 
 ### 7c. 自己更新経路を検証する (python3 と network を要求する)
 
@@ -272,6 +397,16 @@ bash scripts/test-clean-env.sh
 ```
 
 `bun run check` は biome、`scripts/` の tsc、`packages/spirits` の tsc を**書き換えずに**通す。書き換えは `bun run fix` でする。`scripts/test-clean-env.sh` は CI と同じく `PI_*` / `SPIRITS_*` の無い環境で check / test / install / tmux-verify の 4 suite を順に走らせる。install と tmux-verify の suite は `python3 -m http.server` を要求するので、python を実行できる環境でしか走らない。走らなかった範囲はスキップとして列挙し、成功に数えない。
+
+tmux-verify の suite を `env -i` で隔离して走らせる場合、**`$TMUX` は消すが `XDG_RUNTIME_DIR` と `DBUS_SESSION_BUS_ADDRESS` は残す**。この 2 つが無いと tmux が pane を per-pane の systemd scope (`tmux-spawn-*.scope`) へ移せず、`tmux-verify.sh` の scope 待ち (`SCOPE_WAIT_SECONDS=3`) が毎回満走して待ち時計の開始が約 3.4 秒遅れ、`timeout-stage1-notice` (境界 1500..4000 ms) と `timeout-no-extension` (3500..7500 ms) が落ちる (1.8.0 の実測で 5.5 秒 / 8.5 秒。`tmux new-session` 自体は 11 ms で、runner 自身の通知は `elapsed=2` を保つ)。次の形で実行する。
+
+```sh
+env -i PATH=/usr/bin:/bin:<bun の PATH> HOME=<実 HOME> \
+  XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+  bash scripts/test-clean-env.sh install tmux-verify
+```
+
+壁時計の境界を検証している case が数個あり、マシンが混むと境界落ちすることがある (`kill-session-during-wait` で 2067 ms / 境界 2000 ms の実測)。両 suite は pane コマンドに `sleep` などを使って走るだけで起動役を起動しないため、その種の失敗は host の版とは無関係ですぐに再実行して切り分ける。
 
 ### 9. 固定値と文書を更新する
 
@@ -440,52 +575,71 @@ bun scripts/build-binaries.ts --version 0.7.2-fork
 - **`SPIRITS_ROUTE=fork`**: 廃止した。設定してもフォークは起動しない。単一の managed 経路のみである。
 - **ホスト型の書き写し**: 手写しの `.d.ts` とその検査スクリプトは廃止した。型検査は devDependencies の公式パッケージの宣言に対する `tsc --noEmit` に一本化した。
 
-## 実測の記録 (Pi 1.6.0)
+## 実測の記録 (Pi 1.8.0)
 
 固定した値:
 
 | 値 | 実測 |
 | --- | --- |
-| ホストの版 | `1.6.0` (リリース `v1.6.0` 公開 `2026-11-20T11:35:03Z`) |
-| 型の pin | `@earendil-works/pi-coding-agent@1.6.0` (公開 `2026-11-20T11:09:15.529Z`)、`@earendil-works/pi-tui@1.6.0` (公開 `2026-11-20T11:04:11.247Z`)。`minimumReleaseAge` 172800 秒の門は約 113.4 時間経過で真 |
-| 公式配布物 | `pi-linux-x64.tar.gz` 58,977,130 バイト、SHA256 `ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1` (リリースの `SHA256SUMS` と一致) |
-| overlay | `1.6.0-spirits.1`、SHA256 `e0c6b589a26f3438c5b9224294b769a999fabee3eba06383fafceb68be031cd0` (照合済み tarball を展開し overlay を適用した実体から実測) |
+| ホストの版 | `1.8.0` (リリース `v1.8.0` 公開 `2026-12-03T12:41:14Z`、`isPrerelease` 偽) |
+| 型の pin | `@earendil-works/pi-coding-agent@1.8.0` (公開 `2026-12-03T12:40:45.354Z`)、`@earendil-works/pi-tui@1.8.0` (公開 `2026-12-03T12:35:46.815Z`)。`minimumReleaseAge` 172800 秒の門は約 87.6 時間経過で真 |
+| 公式配布物 | `pi-linux-x64.tar.gz` 59,026,468 バイト、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0` (リリースの `SHA256SUMS` と一致)。展開後の `pi/pi` は 123,492,528 バイト・mode 755・SHA256 `72aa83c6fbfb1ff3bf40a61251180f346cecd2ddff0f89e1da838aed679699bd` |
+| overlay | `1.8.0-spirits.1`、SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd` (照合済み tarball を展開し `readAndCreateOverlay` の実関数で生成した本文から実測。identity のみで版の `n` は上げない) |
+| 拡張 bundle | `spirits-managed-pi-extension.js` 578,827 バイト、SHA256 `4628cfa37a35eae07c972f888ccb408dbf42a512f669ba6803d9c119d97fa766` (検証用版 0.0.0-verify) |
+| 起動役 | `spirits-linux-x64` 81,397,216 バイト、sha256 先頭 16 桁 `6ef568f50fbb71da` (検証用版 0.0.0-verify) |
 
 導入 (隔離 HOME、loopback 配信):
 
-- 導入後の容量: **182 MB** (`du -sb` で 190,287,149 バイト。set ディレクトリ = 展開した `pi/` + 置きっぱなしの `pi.tar.gz` (58,977,130 B) + `manifest.json` + `installed.json` + `spirits-extension.js`)。1.5.0 の記録と同じ 182 MB で、D8 の撤回条件の 2 割超過は無い。
-- 導入時間: **2,202 ms**。測定範囲は `installManagedSet` 全体 (loopback HTTP からの取得 → SHA256 検証 → 展開 → overlay → 記録) で、実 network 経由の初回起動は含まない。
-- `spirits -- --version` は **`1.6.0`** を返す。
+- 導入後の容量: **182 MB** (`du -sb` で 190,723,286 バイト。set ディレクトリ = 展開した `pi/` + 置きっぱなしの `pi.tar.gz` (59,026,468 B) + `manifest.json` + `installed.json` + `spirits-extension.js`)。前回 (1.6.0 で観測した 190,287,149 バイト) から **+436,137 バイト (+0.229%)** で、撤回条件の 2 割超過は無い。
+- 導入時間: **698 ms**。測定範囲は `installManagedSet` 全体 (loopback HTTP からの取得 → SHA256 検証 → 展開 → overlay → 記録) で、実 network 経由の初回起動は含まない。前回の 2,202 ms との差は tarball のページキャッシュと bundle 差を含むため**記録のみ**で採用の条件にしない。
+- `spirits -- --version` は **`1.8.0`** を返す (`env -i PATH=/usr/bin:/bin HOME=<iso> dist/spirits-linux-x64 -- --version`)。
 
 互換性ランナー (公式モード):
 
-- 一次 (作業ツリー、bundle 0.8.99): `confirmed=38`、`limited=0`、`unavailable=0`、`not-run=3`、`failed=0`、`Compatibility met` 真。結果は `/tmp/compat/primary/result.json` と `/tmp/compat/primary/managed-pi-compat-result.md`。
-- 正式 (承認済み commit `cd94aeb6e9b55620a330d06790498632e001e279` から再生成した bundle と起動役): `confirmed=38`、`limited=0`、`unavailable=0`、`not-run=3`、`failed=0`、`Compatibility met` 真、ランタイム版 `1.6.0`、`workingTreeClean` 真。結果は `/tmp/compat/final/result.json` (一次 `/tmp/compat/primary/result.json` と同じ内訳)。両者のパスが揃うまで本更新は未完了扱いだった。
-- `not-run` 3 件は 1.5.0 と同じ「観測できないもの」 (既存 agent dir への書き戻し互換、永続 settings 書き込み API、別の拡張の tool 定義を要する直接実行 probe) で、必須観測ではない。`## Required observations not confirmed` は `none`。
-- role / `/clear` / model のマトリクスは **13 目的中 11 を観測**。`registerModelRoles` は 1.6.0 にも無い (`roleApi` 偽) ため、role の限定互換 (`/spirits-role` と仮想モデル `spirits/auto`) はそのまま残る。
+- 一次 (作業ツリー、bundle 0.0.0-verify、sha256 `4628cfa3…fa766`): `confirmed=46`、`limited=0`、`unavailable=0`、`not-run=3`、`failed=0`、`Compatibility met` 真。結果 JSON は `openspec/changes/upgrade-pi-host-1-8-0/evidence/primary-result.json` (リポジトリ内。`runnerProvenance.clean` は偽で、untracked は `--agent-dir` の実装 2 ファイルと redacted fixture の `models.json`。`targetCommit` と `runnerProvenance.commit` は基点 commit)。
+- **正式測定待ち**: 承認済み commit から再生成した bundle と起動役での再測定 (`--commit <その SHA>`) は未実施。実施したら同じ記録へ正式の結果 JSON のパスを追記する。
+- 初回の一次実行では `auth read compatibility` が `limited` になった (detail: `the dedicated Pi did not resolve the credential copied into the isolated agent dir`、`stored = { configured: false, source: "stored" }`)。1.8.0 は保存済みの鍵を **provider の解決経由でないと** configured にしない。`ModelRuntime.getProviderAuthStatus` は `snapshot.storedProviders` に載った id へ `{ configured: <snapshot.configuredProviders に載っているか>, source: "stored" }` を返し、`configuredProviders` は `runAvailabilityRefresh` が既知 provider 一覧 (`models.getProviders()`) へ `checkAuth()` を走らせて埋める (pi 1.8.0 `dist/core/model-runtime.js` の `getProviderAuthStatus` と `runAvailabilityRefresh`。上流 CHANGELOG の 1.6.1 Fixed、`getProviderAuthStatus()` returns `{ configured: false, source: "stored" }` = #12164)。したがって **どの provider 定義にも属さない id は解決されえない**。runner の fixture は実在しない id `compat-redacted` に `auth.json` の鍵だけ置いていたので、1.8.0 では測定の意図 (コピーした鍵が専用 Pi で読めるか) を証明できなくなっていた。対策は runner 側で、`scripts/managed-pi-compat/fixtures/redacted-agent/models.json` に `compat-redacted` を定義し (openai-completions・`apiKey` は書かない・`models` 1 個)、鍵は `auth.json` だけから解決させる。対照の `compat-absent` は定義も鍵も置かない。修正後は `stored = { configured: true, source: "stored" }` / `control = { configured: false }` で `confirmed`、内訳の差分はこの 1 件のみ (`limited` 1 → 0)。判定関数 `classifyAuthRead` は変えていない。
+- マトリクスは **13 目的中 11 を観測** (`roleApi` は 1.8.0 でも偽)。`not-run` 3 件は 1.6.0 の記録と同じ観測不能な 3 件 (既存 agent dir への write-back、永続 settings 書き込み API、別の拡張の tool 定義を要する direct execute probe)。
+- 必須観測 32 件はすべて `confirmed` (`## Required observations not confirmed` は `none`)。
+- 観測の内訳が 1.6.0 の記録 (confirmed 38) から増えているのは、1.8.0 で追加された観測項目 (program resume・`--agent-dir`・MCP 起動引数など) をランナーが読むためで、失敗の増減ではない。
 - 互換性の成功判定は design D12 で `confirmed` 一本へ揃えた。`Compatibility met` は公式モードで**必須観測がすべて `confirmed`** のときだけ真 (ランナーの `COMPATIBILITY_MET_DEFINITION`)。`limited` / `unavailable` / `not-run` は必須観測に 1 件でもある限り偽で、代替手段で部分成功した行を `limited` として成功に数えることもない。`host-upgrade` の本仕様側 (`confirmed` または `limited`) との同期は archive 前の spec sync で行う。
 - マトリクス行は 1 つでも目的が観測できれば `confirmed` になるため、成功の根拠には 13 中何個を観測したかを併記する (本次元は 11)。
+- `models.json` の diagnostics: 公式モードの結果 JSON には警告行が 0 件 (`Warning` / `warn` / `invalid` / `diagnostic` の全文検索で 0 件)。spirits 側の fixture は有効な `providers` しか書かない (`scripts/managed-pi-compat/rlm.ts`)。1.7.0 で追加された diagnostics の経路自体は生きていて、無効な `models.json` を置いた RPC 起動では `Warning: models.json error: Invalid models.json schema:` と required `providers` の診断が stderr に出ることを隔離 HOME で確認した。
 
-tmux 対話検証 (起動役 0.8.99 + Pi 1.6.0 の一式、隔離 HOME、ローカル provider):
+### tmux 対話検証 (Pi 1.8.0 の実測)
 
-- 起動 art と `spirits v0.8.99`、`[Extensions] spirits-extension.js` が画面に出る。
+起動役 0.0.0-verify + Pi 1.8.0 の一式、隔離 HOME、固定ポートのローカル provider (`TMUX_TMPDIR` と `SPIRITS_VERIFY_STATE_DIR` は隔離先):
+
+- 起動 art と `spirits v0.0.0-verify`、`[Extensions] spirits-extension.js`、`(compat-fake) fake-model • medium` が画面に出る。初回起動は `Trust project folder?` ダイアログが先に出て、それに答えたあとヘッダが描かれる。
 - `/spirits-clear` → `conversation cleared from the model context`。clear 前に送った語は clear 後のリクエスト本文から消える (provider 側のリクエストで `marker absent` を確認)。
 - `tsrepl` が会話から呼ばれ `[value] 42` が画面に出る。
-- `/spirits-role` の一覧は `save` / 空行 / `role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step の行順で、role lock の選択で status line の badge が `[normal medium] fake-model` ↔ `[strong medium] fake-model` と追従する。
-- `manage_todos` の TODO が `○ #1 …` として展開され、`ctrl+alt+p` (csi-u) で `1 pending` に集約、もう一度で展開に戻る。
-- `/spirits-role` など引数補完を持つ拡張コマンドは、入力直後の 1 回目 Enter が補完の確定に使われて送信されない。2 回目 Enter で実行される。
-- 終了は `/quit`。`/exit` は 1.6.0 では model への prompt として送信される。
+- `/spirits-role` の一覧は `→ role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step / `(1/21)` の行順で (`save to` 行はこの一覧には出ない)、role lock の選択で status line の badge が `[strong medium] fake-model` ↔ `[normal medium] fake-model` と追従する (routing は `settings.json` の `models.normal` / `models.strong` を置いた run で確認。1 ターン送信後は `(spirits) auto • medium → fake-model • medium`)。
+- `manage_todos` の TODO が `○ #1 …` として展開され、CSI-u の `ctrl+alt+p` (`ESC [ 112 ; 7 u`) で `2 pending` に集約、もう一度で展開に戻る。
+- `/spirits-clear`、`/spirits-ro` など引数補完を持つ拡張コマンドは Enter **1 回**で送信・一覧表示される。1.6.0 では 1 回目 Enter が補完の確定に使われて 2 回目 Enter が要ったが、1.8.0 で変わった (手順 7 の確認項目も 1 回に更新した)。
+- CSI-u の直接入力は spirits の入力欄に届く: `ABC"def:ghi JKL` はそのまま入り、`ESC [ 65 ; 2 u` / `ESC [ 66 ; 2 u` はシフト文字 `AB` になった。`/model son` の初期値欄で `a` を足すと `> sona` (末尾への追記。#12676)。`/tree` 検索では `manage` で `(0/0)`、backspace で `(3/15)`、`assistant` で `(1/6)`、CSI-u の shift+A で `(0/0)` (検索欄が CSI-u を受ける。#12727)。
+- program resume (OSC 7577): トークン待ち受けの無い起動では報告が無く、pane 内の shell で `!echo token=[${OSC7577_TOKEN:-unset}]` は ` token=[unset]` を返す。`OSC7577_TOKEN` を付けた起動では報告 1 本と終了時の `clear=1` が出て、argv には `spirits` / `--agent-dir <managed agent dir>` / `--session <id>` / `-e <bundle>` / cwd / terminal が入る。終了時には `To resume this session:` と `spirits --agent-dir <dir> --session <id>` が印字され、このコマンド (PATH に symlink) で exit 0・同じ session file に行が足される。印字文には `-e <bundle>` が付かない。
+- 終了は `/quit` (`C-d` でも可)。pane を終えるために tmux の session / server を kill しない。
 - `run` は `/quit` 後の回収で 0 で終わり、`tmux-verify.sh check --session <session>` は `clean` (終了コード 0)。`check` は残留の判定で、画面内容の合否は別の観測である。
-- 回収の証拠は次の 3 件で取った (`SPIRITS_VERIFY_STATE_DIR` は隔離先に固定)。
-  - `run --port 8931` で `spirits` を対話起動し、`/quit` → `run` 終了コード 0 → `check --session <session>` が `clean` (終了コード 0)。`ss -ltn sport = :8931` は起動中・回収後の両方で該当行 0 件。
-  - 検査に歯があることの確認: 同じく `--port 8933` で予約したセッションに対し、ポートを listen させたまま `check --session <session>` を実行すると `residue session=… kind=port id=8933 reason=listen` (終了コード 1)、listener を kill すると `clean` (終了コード 0)。つまり予約したポートの `clean` は実際にポートを検査した結果である。
-  - `--port` を渡していない `run` では `check` はポートを検査せず、`--session` 無しで記録が空の場合も `clean` を返す (両方終了コード 0)。したがって予約なしの `clean` をポートの証拠にはしない。
+- 回収の証拠 (1.8.0 では 7 run を回し、すべて `--port` 付きで起動して `/quit` で終え、同じ `SPIRITS_VERIFY_STATE_DIR` で `check --session <name>` を実行した)。
+
+  | run | 目的 | run 終了コード | `check` |
+  | --- | --- | --- | --- |
+  | `host180b-60cc5b7b` | 会話境界 / tsrepl / role 一覧 / TODO / CSI-u | 0 | `clean` |
+  | `host180c-b923e505` | badge と status line の追従 | 0 | `clean` |
+  | `host180d-e579fddf` | program resume (トークン無し) | 0 | `clean` |
+  | `host180e-63bbf81c` | program resume (トークン有り) | 0 | `clean` |
+  | `f-9648de34` | 既定 `spirits/auto` で警告 0 件 | 0 | `clean` |
+  | `g-1e18e180` | `--models 'nomatch*/*'` と `/new` | 0 | `clean` |
+  | `h-7573df49` | `--session-dir` の置き換え後の書き込み先 | 0 | `clean` |
+
+  予約ポート 8932〜8938 は回収後に `ss -ltn | rg '893[0-9]'` が 0 件。検査に歯があることの確認 (`--port` を予約したまま listener を残すと `residue … reason=listen` で exit 1、消すと `clean`) と、`--port` 無し / 記録無しの `clean` は証拠にならないことは 1.6.0 の実測で確認済みで、手順は変わらない。
 
 モデル選択の警告:
 
 - 既定を `spirits/auto` (`defaultProvider=spirits` / `defaultModel=auto` かつ `models.normal` が解決できる) にした起動では警告行が出ない。
-- `--models 'nomatch*/*'` を添えた起動では `Warning: No models match pattern "nomatch*/*"` が **起動時に 1 回だけ** 出る。同じ session で `/new` (`✓ New session started`) をしても再掲されない (warning 行 0 件)。1.6.0 は診断を `takeUnreportedDiagnostics()` で起動時と session 置換後に 1 回ずつ出し、`type` と `message` が既出のものは出さない。
+- `--models 'nomatch*/*'` を添えた起動では `Warning: No models match pattern "nomatch*/*"` が **起動時に 1 回だけ** 出る。同じ session で `/new` (`✓ New session started`) をしても再掲されない (warning 行 0 件)。
 - 既定を `spirits/auto` にして `models.normal` を置いていないと badge は `[!]`、context 表示は `0.0%/0` になる (pi 既定が仮想モデルなので normal が解決できない)。設計上この挙動で、ホストの警告行とは別物。
+- **1.8.0 で増えた警告**: `models` を置いていない一式で `spirits/auto` の session を開くと `Warning: default model is unavailable; continuing with compat-fake/fake-model` が出る。1.6.0 の記録にはこの警告行が無く、badge `[!]` と context `0.0%/0` だけだった。routing 未解決の表示と host の警告行が分かれて出るようになり、実 network を触らない設定では無害だが、設定を置かない利用者には毎回見える行である。
 - `enabledModels` / `--models` のパターンは `provider/modelId` か bare id に minimatch する。`find` のパスパターンが検索ディレクトリ基準に変わったことと、`openai` / `azure` / `openai-codex` の既定モデルが `gpt-6.2-sol` になったことは上流の挙動変更で、spirits 側のコードは変えない。tmux 検証では壊れが出なかったが、これらの経路を使う利用者には効く。
 
 host コマンド語の照合:
@@ -495,7 +649,7 @@ host コマンド語の照合:
 | `pi/pi --help` が並べる語 | `install`、`remove`、`uninstall`、`update`、`list`、`config`、`auth`、`mcp` |
 | 除いた語 | `update` (起動役が先に分類する) |
 | `OFFICIAL_PI_HOST.commandWords` | `install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp` |
-| 追加漏れ / 削除漏れ | **0 件 / 0 件** (1.5.0 と同じ集合で、語表は変えていない) |
+| 追加漏れ / 削除漏れ | **0 件 / 0 件** (前回固定の 1.6.0 と同じ集合で、語表は変えていない) |
 
 語ごとの実測 (`spirits <word>` と `<host> <word>`、隔離 HOME、`</dev/null` + `timeout`)。
 
@@ -508,26 +662,52 @@ host コマンド語の照合:
 | `config` | 拒否 | 対話 UI を開く (TUI の escape sequence、exit 0。model prompt ではない) |
 | `auth` | 拒否 | `Usage: pi auth login <provider> …` (exit 0) |
 | `mcp` | 拒否 | `Usage: spirits mcp add <server> …` (exit 0) |
-| `update` (除いた語) | 起動役自身の自己更新経路が走る (検証用版 0.8.99 は未発行なので manifest 取得が 404 で非ゼロ) | host 自身の `update` が走り `spirits is already up to date (v1.6.0)` (exit 0) |
+| `update` (除いた語) | 起動役自身の自己更新経路が走る。**検証用版番号 (0.0.0-verify など) は直近リリースより小さいため、打つと `dist/spirits-linux-x64` が本番実体へ入れ替わる** (1.8.0 実測で発生。取り直しは 7b の教訓に書いた) | host 自身の `update` が走り `spirits is already up to date (v1.8.0)` (exit 0)。model への prompt になった語は 0 件 |
+
+host 起動引数の照合 (Pi 1.8.0。一覧の写し・3 分類・判定表は手順 7b の「起動引数の照合」の節に並べ、ここには差分の実測値と 2 つの判定だけ書く):
+
+| 項目 | 実測 |
+| --- | --- |
+| Options 節の long オプション数 | 41 (Pi 1.6.0) → 42 (Pi 1.8.0) |
+| 追加 | `--agent-dir <dir>` (Config directory for settings, auth, and resources (overrides SPIRITS_CODING_AGENT_DIR)) |
+| 削除 | 0 件 |
+| 表記・意味の変更 | `--session-dir` の説明に 「(overrides SPIRITS_CODING_AGENT_SESSION_DIR and the sessionDir setting)」、`SPIRITS_CODING_AGENT_DIR` の説明に 「overridden by --agent-dir」、Environment Variables から `PI_TELEMETRY` が削除 |
+| `GUARDED_OPTIONS` | `--agent-dir` を追加 (既存の `--session` / `--fork` / `--session-dir` / `--export` はそのまま) |
+| `commandWords` | 変更なし |
+| 照合漏れ / 反映漏れ | **0 件 / 0 件** (追加・変更の 4 件をすべて判定表に載せ、変更要の `--agent-dir` は解決規則と `GUARDED_OPTIONS` の両方へ反映して実測した) |
+
+`--agent-dir` の実測 (隔離 HOME `/tmp/h180-63`、`current` = `pi-1.8.0`):
+
+| 実測 | 結果 |
+| --- | --- |
+| `spirits --agent-dir /tmp/h180-63/pass-agent` | exit 0。`pass-agent` に `auth.json` / `bundled-skills` / `models-store.json` が出来、`managed-pi/agent-backup.json` のキーも `/tmp/h180-63/pass-agent`。既定の `<iso>/.spirits/agent/sessions` は 0 件 |
+| `spirits managed-pi --agent-dir /tmp/h180-63/guard-agent` | exit 1。`Managed Pi launch refused: unsupported managed-pi argument.` / `Rejected: --agent-dir`。`guard-agent` は作られない |
+| 正常系 7 パターン | 絶対 path / 相対 path (cwd 基準) / `~` (HOME 基準) / `file://` / `SPIRITS_CODING_AGENT_DIR` 単独 / env と flag の併用 (flag 勝ち) / 2 回指定 (最後勝ち)。いずれも意図どおり |
+| 異常系 2 パターン | 値無しは exit 1 と `Error: --agent-dir requires a directory` (dir も退避も作らない)。`--agent-dir=<dir>` の 1 語形は host 側で `Unknown option: --agent-dir` |
 
 推移依存の移動 (`bun.lock`):
 
-- host 直下から `grok-mermaid@0.2.3` を除去、`lovely-mermaid@0.3.3` を追加。
+- 1.8.0 での移動: host pin 8 件 (`pi-coding-agent` / `pi-tui` / `pi-ai` / `pi-agent-core` / `pi-mcp` / `pi-codemode` / `pi-schema` / `pi-telemetry`) が 1.6.0 → 1.8.0、宣言済みの移動 3 件 (`minimatch` 11.0.3 → 11.0.9、`cross-spawn` 7.0.6 → 7.1.2、`@google/genai` 2.32.0 → 3.6.1)、`pi-ai` 直下への `@aws-sdk/credential-provider-node@3.972.82` の追加 (top-level が 3.972.97 → 3.972.82 へ下がり、旧値は `@aws-sdk/client-bedrock-runtime/…` の入れ解像として残る)。`typebox` は 1.3.27 のまま。上記以外の移動 0 件、削除 0 件。
+- (1.6.0 で観測した移動) host 直下から `grok-mermaid@0.2.3` を除去、`lovely-mermaid@0.3.3` を追加。
 - `undici` 8.12.3 → 8.12.4、`pi-ai` 配下の `openai` 7.19.0 → 7.59.0 と `@google/genai` 2.21.0 → 2.32.0、`openai@7.59.0` の optional peer `google-auth-library` の追加。
-- `@earendil-works/pi-agent-core` / `pi-ai` / `pi-codemode` / `pi-mcp` / `pi-schema` / `pi-telemetry` / `pi-tui` と `typebox` は 1.5.0 から在り、版のみ追随。
+- `@earendil-works/pi-agent-core` / `pi-ai` / `pi-codemode` / `pi-mcp` / `pi-schema` / `pi-telemetry` / `pi-tui` は前回から在り、版のみ追随。
 - spirits は `lovely-mermaid` を import しない (host が自分の mermaid 描画で使う)。除外・追加 pin・ラッパーは入れていない。
-- 撤回条件: 公式 Linux x64 配布物の導入または起動が失敗する、導入後の容量が記録から 2 割を超える、公式モードに `failed` が出る、tmux 検証で描画・対話の壊れが出る。該当時は `package.json`・`PINNED_PI`・`bun.lock` を 1.5.0 へ戻す。
+- 撤回条件: 公式 Linux x64 配布物の導入または起動が失敗する、導入後の容量が記録から 2 割を超える、公式モードに `failed` が出る、tmux 検証で描画・対話の壊れが出る。今回の実測ではいずれも該当しない (導入は成功、容量 +0.229%、`failed` 0 件、tmux 検証 7 run で壊れ無し)。該当時は `package.json`・`PINNED_PI`・`bun.lock` を前回の固定版へ戻す。
 
 テストと自己更新:
 
-- `bun run check` は biome / `tsc -p tsconfig.scripts.json` / `packages/spirits` の型検査が 0 件。`cd packages/spirits && bun test` は失敗 0 件。
-- `bash scripts/test-clean-env.sh` は check / test / install / tmux-verify の 4 suite が完走した (実行環境は `python3` が在るため、install の 97 assertions と tmux-verify の 125 assertions もスキップされずに走っている)。python3 の無い環境ではこの 2 suite が走らないので、そちらでは未実行として扱う。
-- 自己更新 smoke (利用者の許可を得て実行。Linux x64、Bun 1.4.2、GitHub への network あり、smoke 本体の待ち受けに `python3 -m http.server` を使用): 旧 `spirits 0.8.2` → 検証用 0.8.99 へ `spirits update` して **終了コード 0**。
+- `bun run check` は biome / `tsc -p tsconfig.scripts.json` / `packages/spirits` の型検査が 0 件。`cd packages/spirits && bun test` は **1852 pass / 0 fail** (8,179 expect() calls、136 files)。`bash scripts/test-clean-env.sh check test` も `ok - all suites passed with no spirits or pi variables in the environment` (終了コード 0)。
+- `bash scripts/test-clean-env.sh install tmux-verify` は **実行済み・suite_exit 0** (利用者が python3 を使う検査を明示許可)。**install 97 passed / 0 failed**、**tmux-verify 125 passed / 0 failed**、最終行 `ok - all suites passed with no spirits or pi variables in the environment`。実行は手順 8 のとおり `env -i` で `$TMUX` を消し、`XDG_RUNTIME_DIR` と `DBUS_SESSION_BUS_ADDRESS` は残した形 (`python3` は `/usr/bin/python3`)。同じ環境で 3 回実行し、内の 1 回で `kill-session-during-wait` が 2067 ms (境界 2000 ms) と `timeout-*` の 2 case が境界を越えて落ちた (8 節の手順どおり systemd の変数を消した実行では 5.5 秒 / 8.5 秒で確実に落ちる)。いずれも検証ランナー自身の壁時計境界で、host 1.8.0 の破損は示さない。
+- 自己更新 smoke は **実行済み・終了コード 0** (直前のリリースは `gh release list` の実測で `spirits-v0.8.14` = 2026-12-06T17:08:43Z の `Latest`)。旧実体は 81,397,216 バイト (sha256 先頭 16 文字 `fe4260724433263a`)、検証用 0.8.99 の manifest は `setId` = `pi-1.8.0` で bundle 578,821 バイト / sha256 `62d3392e…836af3d` (一次測定の bundle を壊さないよう `/tmp/smoke-dist` に別に組んだ)。smoke の最終行は `Self-update smoke passed: spirits 0.8.99 (Bun 1.4.2)` で、`Managed set verified [after-update]: current -> releases/pi-1.8.0` と `Managed set verified [after-current-version-run]: current -> releases/pi-1.8.0` を通った (ログ `/tmp/h180-smoke.log`)。実 HOME の `~/.spirits/managed-pi` は `current` -> `releases/pi-1.6.0` のまま。host 版 `1.8.0` の実出力は smoke から取らず、隔離一式の `-- --version` 実測 (`1.8.0`) を使う。必要な成果物と期待する出力の形は次のとおり (実行前のメモ)。
 
   ```sh
-  gh release download spirits-v0.8.2 --repo betiz0/spirits --pattern 'spirits-linux-x64' --dir /tmp/smoke-old
-  sh scripts/self-update-smoke.sh /tmp/smoke-old/spirits-linux-x64 dist/spirits-linux-x64 0.8.99 \
+  # 直前のリリースの起動役を旧実体として取得する
+  gh release download spirits-v<直前版> --repo betiz0/spirits --pattern 'spirits-linux-x64' --dir /tmp/smoke-old
+  # 本次元から検証用版の起動役・bundle・manifest を組で揃える (直前版より大きい版番号にする)
+  bun scripts/build-binaries.ts --version <検証用版>
+  bun scripts/build-managed-pi-inputs.ts --version <検証用版> --out dist
+  sh scripts/self-update-smoke.sh /tmp/smoke-old/spirits-linux-x64 dist/spirits-linux-x64 <検証用版> \
     dist/spirits-managed-pi-manifest.json dist/spirits-managed-pi-extension.js
   ```
 
-  出力は `Managed set verified [after-update]: current -> releases/pi-1.6.0`、2 回目の現版実行は `already up to date`、`Self-update smoke passed: spirits 0.8.99 (Bun 1.4.2)`。smoke はホストのランタイム版の文字列を比較しないため、同じ 0.8.99 起動役・同じ manifest を隔離 HOME へ導入して `spirits managed-pi -- --version` の実出力 **`1.6.0`** を別途確認し、導入された bundle が `dist` のものと `cmp` で一致することを見た。
+  期待する出力は `Managed set verified [after-update]: current -> releases/pi-1.8.0`、2 回目の現版実行は `already up to date`、`Self-update smoke passed: spirits <検証用版> (Bun <bun 版>)`、終了コード 0。smoke は host のランタイム版の文字列を比較せず、検証用配信元の一時領域を正常終了時に消すため、**host 版 `1.8.0` の実出力は smoke に依存しない**。同じ起動役・同じ manifest を別の隔離 HOME へ導入し直して `spirits managed-pi -- --version` の実出力 **`1.8.0`** を別に取る (本次元では `/tmp/h180-63` で `1.8.0` を実測ずみ)。

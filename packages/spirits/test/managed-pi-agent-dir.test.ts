@@ -197,6 +197,76 @@ test("rejects path-bearing session arguments", () => {
 	}
 });
 
+test("rejects --agent-dir wherever it sits in the list handed to the host", () => {
+	const value = {
+		root: "/managed",
+		agentDir: "/managed/agent",
+		sessionDir: "/managed/agent/sessions",
+		existingAgentDir: "/home/.spirits/agent",
+	};
+	for (const args of [
+		["--agent-dir", "/tmp/agent"],
+		// The fixed managed agent dir is refused too: accepting the flag would mean re-running the host's
+		// expansion inside the guard.
+		["--agent-dir", "/managed/agent"],
+		["--agent-dir=/managed/agent"],
+		["--model", "spirits/auto", "--agent-dir", "/tmp/agent"],
+		// Behind the separator the words are a prompt to the model, and the scan does not stop there.
+		["--", "--agent-dir", "/tmp/agent"],
+	]) {
+		expect(() => assertManagedLaunchArgs(args, value)).toThrow(ManagedAgentGuardError);
+	}
+});
+
+test("--agent-dir rejection names the fixed directory and the safe start", () => {
+	const value = {
+		root: "/managed",
+		agentDir: "/managed/agent",
+		sessionDir: "/managed/agent/sessions",
+		existingAgentDir: "/home/.spirits/agent",
+	};
+	let error: unknown;
+	try {
+		assertManagedLaunchArgs(["--agent-dir", "/tmp/agent"], value);
+	} catch (thrown) {
+		error = thrown;
+	}
+	const message = (error as Error).message;
+	expect(message).toContain("--agent-dir");
+	expect(message).toContain("unsupported managed-pi argument");
+	expect(message).toContain("Rejected: --agent-dir");
+	expect(message).toContain("Fixed managed agent directory: /managed/agent");
+	expect(message).toContain("Safe alternative");
+	// The start procedure is the environment variable, which the guard accepts when it names the fixed dir.
+	expect(message).toContain("Safe start: leave SPIRITS_CODING_AGENT_DIR unset (or set it to /managed/agent)");
+	expect(message).toContain("The existing agent directory /home/.spirits/agent was not changed.");
+	expect(message).toContain("no fallback");
+});
+
+test("the four session rejections keep the wording they had", () => {
+	const value = {
+		root: "/managed",
+		agentDir: "/managed/agent",
+		sessionDir: "/managed/agent/sessions",
+		existingAgentDir: "/home/.spirits/agent",
+	};
+	const alternatives: Array<[string[], string]> = [
+		[["--session", "abc"], "use --session-id <id>, --continue, or --resume, which stay inside the managed session dir"],
+		[["--fork", "abc"], "start a new session; --continue and --resume stay inside the managed session dir"],
+		[["--session-dir", "/tmp/s"], "drop the option; the managed session dir is pinned under the managed agent dir"],
+		[["--export", "/tmp/s"], "copy the saved session out of the managed session dir afterwards"],
+	];
+	for (const [args, alternative] of alternatives) {
+		let message = "";
+		try {
+			assertManagedLaunchArgs(args, value);
+		} catch (thrown) {
+			message = (thrown as Error).message;
+		}
+		expect(message).toContain(`Safe alternative: ${alternative}`);
+	}
+});
+
 test("allows session arguments bounded by the managed session dir", () => {
 	const value = {
 		root: "/managed",

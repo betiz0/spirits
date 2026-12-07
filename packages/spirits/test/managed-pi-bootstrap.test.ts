@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { planLauncherArgs } from "../bin/bootstrap.ts";
 import { computeEnvDefaults } from "../bin/env-defaults.ts";
 import { copyCallerEnv, installManagedSetAfterUpdate, runDefaultManaged, runManagedStartup } from "../bin/startup.ts";
+import { resolveLaunchAgentDir } from "../src/managed-pi/agent-dir-arg.ts";
 import { installManagedSet } from "../src/managed-pi/install.ts";
 import type { ManagedSpawnRequest } from "../src/managed-pi/launch.ts";
 import { cleanupManagedFixture, directoryExists, makeManagedFixture, type ManagedFixture } from "./managed-pi-fixtures.ts";
@@ -175,6 +176,43 @@ test("arguments after the separator reach the host without it", () => {
 		kind: "host",
 		args: ["--session", "s.jsonl"],
 	});
+});
+
+test("one leading separator is dropped and the host still reads --agent-dir", () => {
+	// The launcher removes only its own separator, so the host receives the flag and applies it, and the
+	// default route resolves the same directory from the list it hands over.
+	const passed = planLauncherArgs(["--", "--agent-dir", "/tmp/passed-agent"]);
+	expect(passed).toEqual({ kind: "host", args: ["--agent-dir", "/tmp/passed-agent"] });
+	if (passed.kind !== "host") throw new Error("expected a host launch");
+	expect(
+		resolveLaunchAgentDir({ args: passed.args, env: {}, home: "/home/tester", cwd: "/work/project" }).agentDir,
+	).toBe("/tmp/passed-agent");
+});
+
+test("a doubled separator keeps --agent-dir out of both option parsers", () => {
+	const doubled = planLauncherArgs(["--", "--", "--agent-dir", "/tmp/not-an-option"]);
+	expect(doubled).toEqual({ kind: "host", args: ["--", "--agent-dir", "/tmp/not-an-option"] });
+	if (doubled.kind !== "host") throw new Error("expected a host launch");
+	// The host stops at the first `--` of the list it receives and reads the rest as a prompt, and the
+	// default route stops there too, so neither side stores under the name.
+	expect(
+		resolveLaunchAgentDir({ args: doubled.args, env: {}, home: "/home/tester", cwd: "/work/project" }),
+	).toEqual({ source: "default", agentDir: "/home/tester/.spirits/agent" });
+	expect(
+		resolveLaunchAgentDir({
+			args: doubled.args,
+			env: { SPIRITS_CODING_AGENT_DIR: "/tmp/from-env" },
+			home: "/home/tester",
+			cwd: "/work/project",
+		}).agentDir,
+	).toBe("/tmp/from-env");
+});
+
+test("--version behind the separator is the host's, not the launcher's", () => {
+	expect(planLauncherArgs(["--", "--help"])).toEqual({ kind: "host", args: ["--help"] });
+	expect(planLauncherArgs(["--", "--version"])).toEqual({ kind: "host", args: ["--version"] });
+	// In front of the separator the launcher answers with the spirits version.
+	expect(planLauncherArgs(["--version"])).toEqual({ kind: "version" });
 });
 
 test("spirits subcommands are decided before any host launch", () => {

@@ -85,14 +85,27 @@ test("reads a redacted existing agent fixture", async () => {
 	try {
 		const seeded = await seedRedactedAgentFixture(runner.agentDir);
 		const relative = seeded.map((path) => path.slice(runner.agentDir.length + 1));
-		// Settings, auth, sessions, and an external extension: the four kinds the spec lists.
-		for (const expected of ["settings.json", "auth.json", "sessions/session.jsonl", "extensions/redacted.ts"]) {
+		// Settings, auth, models, sessions, and an external extension: the kinds the spec lists.
+		for (const expected of [
+			"settings.json",
+			"auth.json",
+			"models.json",
+			"sessions/session.jsonl",
+			"extensions/redacted.ts",
+		]) {
 			expect(relative).toContain(expected);
 		}
 		const settings = (await Bun.file(join(runner.agentDir, "settings.json")).json()) as Record<string, unknown>;
 		expect(settings).toMatchObject({ defaultProvider: "compat-fake", defaultModel: "fake-model" });
 		const auth = await Bun.file(join(runner.agentDir, "auth.json")).json();
 		expect(auth).toMatchObject({ "compat-redacted": { key: "redacted" } });
+		// Pi 1.8.0 reports a stored credential as configured only when the provider resolves through the
+		// runtime, so the fixture defines the provider whose key it copies (pi CHANGELOG 1.6.1, #12164).
+		// The control provider stays undefined: a configured status there would mean the read leaked.
+		const models = (await Bun.file(join(runner.agentDir, "models.json")).json()) as {
+			providers?: Record<string, unknown>;
+		};
+		expect(Object.keys(models.providers ?? {})).toEqual(["compat-redacted"]);
 		expect(await Bun.file(join(runner.agentDir, "sessions", "session.jsonl")).exists()).toBe(true);
 		expect(await Bun.file(join(runner.agentDir, "extensions", "redacted.ts")).exists()).toBe(true);
 		// Seeding again must not replace what an earlier item already wrote.
@@ -127,7 +140,7 @@ test("existing agent fixture is unchanged", async () => {
 		await mkdir(packageDir, { recursive: true });
 		await writeFile(
 			join(packageDir, "package.json"),
-			`${JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "1.6.0", piConfig: { name: "spirits", configDir: ".pi" } }, null, "\t")}\n`,
+			`${JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "1.8.0", piConfig: { name: "spirits", configDir: ".pi" } }, null, "\t")}\n`,
 		);
 		const statePath = join(runner.workRoot, "probe-state.json");
 		const env = computeManagedEnv({

@@ -142,7 +142,15 @@ export function classifyWriteBackCompatibility(observation: { proven: boolean; d
 	};
 }
 
-/** Agent dir copied from the redacted fixture, shipped next to this module. */
+/**
+ * Agent dir copied from the redacted fixture, shipped next to this module.
+ *
+ * The fixture carries `auth.json` and the `models.json` that defines that provider. Pi 1.8.0 reports
+ * a stored credential as configured only when the provider resolves through the runtime
+ * (`ModelRuntime.getProviderAuthStatus` reads `snapshot.configuredProviders`, filled by
+ * `models.checkAuth()` over the known providers; pi CHANGELOG 1.6.1 for #12164), so a stored key for
+ * an undefined provider reads `configured: false` and says nothing about the credential read.
+ */
 export const REDACTED_AGENT_FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "redacted-agent");
 
 /**

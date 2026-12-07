@@ -1,14 +1,14 @@
 # 既定の起動経路 (managed)
 
-`spirits` を打つと **managed** が起動する。managed は公式 Pi の固定成果物に spirits 拡張 bundle を `-e` で読み込ませた経路で、保存先は `~/.spirits/agent` である。設定・セッション・認証・外部拡張はそのまま読む。Pi 内蔵経路は削除済みで、`~/.spirits/bin` には起動役しか入らない。
+`spirits` を打つと **managed** が起動する。managed は公式 Pi の固定成果物に spirits 拡張 bundle を `-e` で読み込ませた経路で、既定の保存先は `~/.spirits/agent` である (`--agent-dir` と `SPIRITS_CODING_AGENT_DIR` で変えられる。下の「保存先を決める規則」)。設定・セッション・認証・外部拡張はそのまま読む。Pi 内蔵経路は削除済みで、`~/.spirits/bin` には起動役しか入らない。
 
 ## 何が動くか
 
 | 項目 | 挙動 |
 |---|---|
 | 起動するもの | `~/.spirits/managed-pi/current/pi/pi` + `current/spirits-extension.js` |
-| agent dir | `SPIRITS_CODING_AGENT_DIR` が無ければ `~/.spirits/agent` |
-| CLI 引数 | そのままホストへ (`--continue`、`--resume`、`--session`、`--session-dir`、`--export` など) |
+| agent dir | `--agent-dir <dir>` > `SPIRITS_CODING_AGENT_DIR` > `~/.spirits/agent` の順 (下記の「保存先を決める規則」) |
+| CLI 引数 | そのままホストへ (`--continue`、`--resume`、`--session`、`--session-dir`、`--export`、`--agent-dir` など)。読み取りだけで書き換えない |
 | サブコマンド | `spirits update`、`spirits managed-pi`、`--version` / `-v` |
 | 初回起動 | agent dir のバックアップを 1 回だけ取ってから起動 |
 | 起動ヘッダー | 拡張がホストの header API で描く。アート・`spirits v<版>`・キーヒント |
@@ -18,6 +18,19 @@
 
 `SPIRITS_CODING_AGENT_SESSION_DIR` は既定経路では固定しない。Pi はこの変数を「session ディレクトリそのもの」として扱い、既定値の `<agent dir>/sessions/<エンコードした cwd>/` を使わなくなるため、既定経路で固定すると既存のセッション配置が変わってしまう。継承値があればそのまま子に渡る（fork と同じ）。
 
+## 保存先を決める規則
+
+専用 Pi は `--agent-dir <dir>` を「後から `SPIRITS_CODING_AGENT_DIR` を上書きする」形で適用する (Pi 1.7.0 で追加され、固定している 1.8.0 で実測。1.6.0 には無い語)。そのまま放置すると、初回バックアップがコピーする dir と host が実際に開く dir が食い違う。既定経路は host と**同じ規則**で保存先を決める。引数は読み取りだけで、削除も複製も並び替えもせずにそのまま host へ渡す。
+
+- **優先**: `--agent-dir <dir>` > `SPIRITS_CODING_AGENT_DIR` > `~/.spirits/agent`。
+- **読む列**: 専用 Pi に渡す引数列、つまり起動役が自分の先頭で受け取る `--` を除いたうしろの列。`spirits -- --agent-dir <dir>` は効く (先頭の `--` は除かれて host にも届く)。列の中の最初の `--` で走査を止めるので、`spirits -- -- --agent-dir <dir>` は効かず、host 側でも prompt として扱われる。
+- **複数指定**: 最後の値が勝つ。
+- **展開**: `~` と `~/...` は home、`file://...` はパスへ変換し、相対は起動時の作業ディレクトリから絶対化する。`SPIRITS_CODING_AGENT_DIR` の値も `~`・`~/...`・`file://` は同じ展開をするが、相対は絶対化しない (host の `getAgentDir()` も絶対化しないため、実体は host と一致する)。
+- **読まない形**: 値を伴わない `--agent-dir` と `--agent-dir=<dir>` は保存先として読まない。前者は host が `Error: --agent-dir requires a directory` で終了するため**バックアップも実行済み記録も増えない** (使われない dir を退避しない)。後者は「指定の無い起動」と同じなので既定 dir に対する通常の初回退避が起きる。起動役が host のエラー文を再現することはない。
+- **子プロセスへの先行注入はしない**: 解決した値は初回バックアップの対象と失敗時の案内にだけ使い、child env に入れる agent dir は環境変数か `~/.spirits/agent` のままである。保存先はその引数から host が決める。
+
+`old name` の `PI_CODING_AGENT_DIR` は従来どおり保存先の指定として読まない。
+
 ## 一式の導入
 
 managed の一式（公式 Pi と拡張 bundle）は、**起動役のバイナリと同じリリース**から入る。最新リリースではない。
@@ -26,13 +39,13 @@ managed の一式（公式 Pi と拡張 bundle）は、**起動役のバイナ�
 - `scripts/install.sh` … 実行ファイルを配置した後、同じタグの manifest URL を指定して導入する
 - 初回の `spirits` 起動 … 一式が無ければ、そのバイナリのリリースから取得して導入する
 
-初回起動が落とするもの (Pi 1.6.0 の実測、`docs/spirits-host-upgrade.md` の「実測の記録」から写した値): ホストの tarball **58,977,130 バイト** と spirits の拡張 bundle。導入後の一式は **182 MB**（展開した `pi/` と取得した tarball を置きっぱなしにする内訳）。導入時間の実測は 2,202 ms（loopback 配信・`installManagedSet` 全体）。後の起動は一式をローカルで検証するだけ。
+初回起動が落とするもの (Pi 1.8.0 の実測、`docs/spirits-host-upgrade.md` の「実測の記録」から写した値): ホストの tarball **59,026,468 バイト** と spirits の拡張 bundle。導入後の一式は **182 MB**（展開した `pi/` と取得した tarball を置きっぱなしにする内訳）。導入時間の実測は 698 ms（loopback 配信・`installManagedSet` 全体）。後の起動は一式をローカルで検証するだけ。
 
 一式が無く、取得もできなかった場合は黙って別のホストを起動しない。理由、`spirits managed-pi repair`、取得元を表示して非ゼロで終わる。
 
 ## バックアップ
 
-既定経路で managed を**初めて起動する前**に、agent dir を `~/.spirits/backups/agent-<UTC 時刻>/` へコピーする。実行した事実は `~/.spirits/managed-pi/agent-backup.json` に** agent dir ごと**に記録され（実体パスで識別）、同じ dir に対しては 2 回目以降取らない。`SPIRITS_CODING_AGENT_DIR` で別の dir を指したときは、その dir の初回としてバックアップが取られる。導入前の single-dir 記録は自動で引き継がれる。
+既定経路で managed を**初めて起動する前**に、**その起動で host が実際に使う agent dir** を `~/.spirits/backups/agent-<UTC 時刻>/` へコピーする。実行した事実は `~/.spirits/managed-pi/agent-backup.json` に** agent dir ごと**に記録され（実体パスで識別）、同じ dir に対しては 2 回目以降取らない。`--agent-dir` や `SPIRITS_CODING_AGENT_DIR` で別の dir を指したときは、その dir の初回としてバックアップが取られ、`~/.spirits/agent` はコピーされない。コピーするルートは実行済み記録のキーと同じ**実体** (`realpath`、存在しなければ resolve した path) なので、選択先そのものが symlink のときはその実体を退避する (実体へ至る別の指定では 2 回目は取らない)。導入前の single-dir 記録は自動で引き継がれる。
 
 - ファイルとディレクトリのパーミッションは保存される。
 - シンボリックリンクは**たどらずリンクのまま**保存し、見つけたリンクと参照先を一覧で表示する（例: `skills -> /home/me/.pi/agent/skills`）。参照先のファイルはコピーされない。
@@ -110,7 +123,7 @@ spirits managed-pi update        # 起動役バイナリのリリースの組を
 
 ## 隔離経路 `spirits managed-pi`
 
-`spirits managed-pi` は残っている。保存先を `~/.spirits/managed-pi/agent` に固定し、既存 agent dir との一致・symlink・`--session` / `--fork` / `--session-dir` / `--export` を起動前に拒否するガードもそのままだ。
+`spirits managed-pi` は残っている。保存先を `~/.spirits/managed-pi/agent` に固定し、既存 agent dir との一致・symlink・`--session` / `--fork` / `--session-dir` / `--export` / `--agent-dir` を起動前に拒否するガードもそのままだ。
 
 ただしガードが効くのは**この隔離経路だけ**である。既定経路は `~/.spirits/agent` を使うことが目的なので、これらの拒否を適用しない。隔離経路は互換性ランナーとテストの土台として置いてあり、通常の利用は既定経路を使う。詳細は [spirits-managed-pi.md](spirits-managed-pi.md)。
 

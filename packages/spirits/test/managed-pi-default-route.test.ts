@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmod, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ENV_AGENT_DIR, MANAGED_PI_MANIFEST_ASSET_NAME } from "../src/constants.ts";
 import { runDefaultManagedStartup, type DefaultManagedStartupOptions } from "../src/managed-pi/default-route.ts";
@@ -316,6 +316,114 @@ test("SPIRITS_ROUTE=fork is refused before the host starts", async () => {
 	const other = await kept.run({ env: { SPIRITS_ROUTE: "FORK" } });
 	expect(other.exitCode).toBe(0);
 	expect(other.launched).toBe(true);
+}, 60_000);
+
+test("--agent-dir is forwarded to the dedicated Pi unchanged", async () => {
+	// The launcher reads the flag to decide what to back up and never rewrites it: the host applies it.
+	const harness = await makeHarness(await makeReleaseFixture(), true);
+	const named = join(harness.home, "other-agent");
+	const result = await harness.run({ args: ["--model", "spirits/auto", "--agent-dir", named, "hello"] });
+	expect(result.exitCode).toBe(0);
+	const received = (await harness.argsOf()).trim();
+	expect(received).toBe(`-e ${join(harness.root, "current", "spirits-extension.js")} --model spirits/auto --agent-dir ${named} hello`);
+	// No duplicate and no removal, whatever the launcher resolved.
+	expect(received.match(/--agent-dir/g)?.length).toBe(1);
+}, 60_000);
+
+test("the backup takes the directory named by --agent-dir in the list handed over the separator", async () => {
+	// `planLauncherArgs` drops the launcher's own leading `--`, so the default route receives exactly the
+	// list `spirits -- --agent-dir <dir>` hands to the host.
+	const harness = await makeHarness(await makeReleaseFixture(), true);
+	await mkdir(harness.agentDir, { recursive: true });
+	await writeFile(join(harness.agentDir, "settings.json"), '{"which":"default"}\n');
+	const named = join(harness.home, "passed-agent");
+	await mkdir(named, { recursive: true });
+	await writeFile(join(named, "settings.json"), '{"which":"passed"}\n');
+
+	const result = await harness.run({
+		args: ["--agent-dir", named],
+		now: new Date("2026-12-07T09:00:00.000Z"),
+	});
+	expect(result.exitCode).toBe(0);
+	const backups = await entries(harness.backupsDir);
+	expect(backups).toEqual(["agent-2026-12-07T09-00-00Z"]);
+	// The copy is the named directory's content, and `~/.spirits/agent` was never read.
+	expect(await entries(join(harness.backupsDir, backups[0] as string))).toEqual(["settings.json"]);
+	expect(await readFile(join(harness.backupsDir, backups[0] as string, "settings.json"), "utf8")).toContain("passed");
+	expect(harness.out.join("\n")).toContain(`Backup: ${join(harness.backupsDir, backups[0] as string)}`);
+}, 60_000);
+
+test("the child environment keeps the launcher's agent directory", async () => {
+	// Reading the flag is one-way. The child still gets the environment and home rule, so the host is the
+	// only writer of the value the flag names.
+	const harness = await makeHarness(await makeReleaseFixture(), true);
+	const named = join(harness.home, "other-agent");
+	expect((await harness.run({ args: ["--agent-dir", named] })).exitCode).toBe(0);
+	expect((await harness.envOf())[ENV_AGENT_DIR]).toBe(harness.agentDir);
+
+	// With both an environment value and the flag, the child sees the environment value: the flag wins for
+	// the host and for the backup, and nothing is injected here.
+	const fromEnv = join(harness.home, "from-env-agent");
+	const both = await harness.run({
+		args: ["--agent-dir", named],
+		env: {
+			PATH: "/usr/bin:/bin",
+			[ENV_AGENT_DIR]: fromEnv,
+			PI_ARGS_FILE: harness.argsFile,
+			PI_ENV_FILE: harness.envFile,
+		},
+	});
+	expect(both.exitCode).toBe(0);
+	expect((await harness.envOf())[ENV_AGENT_DIR]).toBe(fromEnv);
+	expect((await harness.envOf())[ENV_AGENT_DIR]).not.toBe(named);
+}, 60_000);
+
+test("a refused launch reports the agent directory the flag named", async () => {
+	const harness = await makeHarness(await makeReleaseFixture(), true);
+	await writeFile(join(harness.root, "current", "spirits-extension.js"), "tampered\n");
+	const named = join(harness.home, "named-agent");
+	const result = await harness.run({ args: ["--agent-dir", named] });
+	expect(result.launched).toBe(false);
+	expect(result.exitCode).toBe(1);
+	expect(result.agentDir).toBe(named);
+	// Nothing was stored under the named directory and no backup was taken for the default one.
+	expect(await entries(harness.backupsDir)).toEqual([]);
+}, 60_000);
+
+test("a launch whose --agent-dir has no value backs up nothing and records nothing", async () => {
+	// The host stops this launch with `--agent-dir requires a directory`, so no directory is in use. The
+	// launcher must not copy the directory it would have used, and must not mark one handled.
+	const harness = await makeHarness(await makeReleaseFixture(), true);
+	await mkdir(harness.agentDir, { recursive: true });
+	await writeFile(join(harness.agentDir, "settings.json"), '{"which":"default"}\n');
+
+	const result = await harness.run({ args: ["--agent-dir"], now: new Date("2026-12-07T09:30:00.000Z") });
+	expect(result.exitCode).toBe(0);
+	expect(result.launched).toBe(true);
+	expect(await entries(harness.backupsDir)).toEqual([]);
+	expect(await Bun.file(join(harness.root, "agent-backup.json")).exists()).toBe(false);
+	expect(harness.out.join("\n")).not.toContain("Backed up the agent directory");
+});
+
+test("a launch without --agent-dir backs up the default directory beside a recorded one", async () => {
+	// The record is per directory: a named directory that is already handled does not silence the
+	// default one.
+	const harness = await makeHarness(await makeReleaseFixture(), true);
+	const named = join(harness.home, "other-agent");
+	await mkdir(named, { recursive: true });
+	await writeFile(join(named, "settings.json"), '{"which":"other"}\n');
+	await mkdir(harness.agentDir, { recursive: true });
+	await writeFile(join(harness.agentDir, "settings.json"), '{"which":"default"}\n');
+
+	expect((await harness.run({ args: ["--agent-dir", named], now: new Date("2026-12-07T10:00:00.000Z") })).exitCode).toBe(0);
+	expect(await entries(harness.backupsDir)).toHaveLength(1);
+
+	expect((await harness.run({ now: new Date("2026-12-07T10:00:01.000Z") })).exitCode).toBe(0);
+	const backups = await entries(harness.backupsDir);
+	expect(backups).toEqual(["agent-2026-12-07T10-00-00Z", "agent-2026-12-07T10-00-01Z"]);
+	expect(await readFile(join(harness.backupsDir, backups[1] as string, "settings.json"), "utf8")).toContain("default");
+	const state = JSON.parse(await readFile(join(harness.root, "agent-backup.json"), "utf8"));
+	expect(Object.keys(state.directories).sort()).toEqual([await realpath(harness.agentDir), await realpath(named)].sort());
 }, 60_000);
 
 test("a fetch failure and a corrupt set both refuse to launch", async () => {

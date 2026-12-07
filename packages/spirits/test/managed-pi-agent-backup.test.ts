@@ -309,6 +309,71 @@ test("migrates the single-agent-directory record", async () => {
 	expect(state.directories[await realpath(secondDir)]).toMatchObject({ reason: "backed-up" });
 });
 
+test("a symlinked selection backs up the entity and keys the record by it", async () => {
+	// The host opens the entity, so the entity is what the way back has to hold. The key is the same
+	// path, and a link *inside* the directory keeps being a link.
+	const fixture = await makeBackupFixture();
+	const real = join(fixture.agentDir, "..", "real-agent");
+	await mkdir(real, { recursive: true });
+	await writeFile(join(real, "settings.json"), '{"which":"entity"}\n');
+	const outside = join(fixture.agentDir, "..", "pi-skills");
+	await mkdir(outside, { recursive: true });
+	await writeFile(join(outside, "SKILL.md"), "outside body\n");
+	await symlink(outside, join(real, "skills"));
+	const link = join(fixture.agentDir, "..", "link-agent");
+	await symlink(real, link);
+
+	const runFor = (agentDir: string, now = NOW) =>
+		backupAgentDirOnce({
+			agentDir,
+			backupsDir: fixture.backupsDir,
+			statePath: fixture.statePath,
+			now,
+			pid: 4242,
+			io: { out: (line) => fixture.out.push(line), err: (line) => fixture.err.push(line) },
+		});
+
+	const result = await runFor(link);
+	expect(result.reason).toBe("backed-up");
+	const backup = result.destination as string;
+	expect((await readdir(backup)).sort()).toEqual(["settings.json", "skills"]);
+	expect(await readFile(join(backup, "settings.json"), "utf8")).toContain("entity");
+	// The selection was a link, and the rule for the entries below it did not change: still a link, and
+	// the target's content is not duplicated into the backup.
+	expect((await lstat(join(backup, "skills"))).isSymbolicLink()).toBe(true);
+	expect(await readdir(join(backup, "skills"))).toEqual(["SKILL.md"]);
+
+	const state = JSON.parse(await readFile(fixture.statePath, "utf8"));
+	expect(Object.keys(state.directories)).toEqual([await realpath(real)]);
+
+	// (b) A second selection of the same entity, here a different link, is the already-recorded case.
+	const otherLink = join(fixture.agentDir, "..", "second-link-agent");
+	await symlink(real, otherLink);
+	expect((await runFor(otherLink, new Date("2026-11-11T00:00:00.000Z"))).reason).toBe("already-recorded");
+	await expect(fixture.backups()).resolves.toEqual([`${AGENT_BACKUP_DIR_PREFIX}2026-11-10T09-12-33Z`]);
+});
+
+test("an ordinary selection still keeps the links below it as links", async () => {
+	// The entity rule is about the selected root only: it must not turn the copy into a follow-everything
+	// walk, which would duplicate what a link points at and make a restore overwrite it.
+	const fixture = await makeBackupFixture();
+	const outside = join(fixture.agentDir, "..", "outside-skills");
+	await mkdir(fixture.agentDir, { recursive: true });
+	await mkdir(outside, { recursive: true });
+	await writeFile(join(outside, "SKILL.md"), "outside body\n");
+	await writeFile(join(fixture.agentDir, "settings.json"), "{}\n");
+	await symlink(outside, join(fixture.agentDir, "skills"));
+
+	const result = await fixture.run();
+	const backup = result.destination as string;
+	expect((await lstat(join(backup, "skills"))).isSymbolicLink()).toBe(true);
+	expect((await readdir(backup)).sort()).toEqual(["settings.json", "skills"]);
+	expect(await readdir(join(backup, "skills"))).toEqual(["SKILL.md"]);
+	expect(result.fileCount).toBe(1);
+	expect(result.byteSize).toBe(3);
+	expect(result.links.map((entry) => entry.path)).toEqual(["skills"]);
+});
+
 test("reports special entries instead of copying them", async () => {
 	const fixture = await makeBackupFixture();
 	await mkdir(fixture.agentDir, { recursive: true });

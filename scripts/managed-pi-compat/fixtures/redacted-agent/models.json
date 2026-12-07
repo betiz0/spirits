@@ -1,0 +1,20 @@
+{
+	"providers": {
+		"compat-redacted": {
+			"name": "Provider defined by the copied agent dir",
+			"baseUrl": "http://127.0.0.1:9/v1",
+			"api": "openai-completions",
+			"models": [
+				{
+					"id": "redacted-model",
+					"name": "Redacted model",
+					"reasoning": false,
+					"input": ["text"],
+					"contextWindow": 128000,
+					"maxTokens": 4096,
+					"cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
+				}
+			]
+		}
+	}
+}
