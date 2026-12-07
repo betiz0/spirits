@@ -12,7 +12,7 @@
 - host 側の事実: `--agent-dir <dir>` は Pi 1.7.0 で追加され (`v1.6.0` の `src/cli/args.ts` に該当語 0 件、`v1.7.0` と `v1.8.0` に 2 件を実測)、`applyAgentDirArg` が「最後の語が勝ち」「`--` より後ろは読まない」「`expandTildePath` してから `resolve`」で `process.env[ENV_AGENT_DIR]` を**無条件に上書き**する。host の `ENV_AGENT_DIR` は overlay した app 名から決まるので `SPIRITS_CODING_AGENT_DIR` そのもの、つまり spirits が立てた既定値を上書きする。
 - 初回バックアップの実行済み記録は `agent-backup.ts` が schemaVersion 2 で agent dir の entity path ごとに持ち、v1 の単一記録は移行する。したがって「別ディレクトリを指したら別の初回バックアップ」は実装済で、足りないのは agent dir の解決だけである。
 - 版とともに変わる語彙が 2 か所に分かれている。host が自己的第一引数で dispatch する語 (`commandWords`) は `host.ts`、隔離経路が拒否する起動引数 (`GUARDED_OPTIONS`) は `agent-dir.ts`。`--agent-dir` の取りこぼしは、手順書の照合がコマンド語にしか無かったことと、この分かれ方が重なって起きた。2 つは決める相手が違う (host の dispatch と spirits 自身の隔離方針) ため、本変更は統合せず、照合手順が両方の名前を指す形で解消する (D4)。
-- 検証基盤の制約: `scripts/self-update-smoke.sh` / `scripts/install.test.sh` / `scripts/tmux-verify.sh` の一部は検証用配信元に `python3 -m http.server` を使い、この変更を進めるセッションは python3 を実行できない。tmux の検証 pane は kill せず、pane 内の終了コマンドで終わらせる (利用者の指示)。作業ツリーの `bun.lock` には本変更と無関係な宣言外 drift (`@aws-sdk/*`、`@smithy/*` の上げ) が在り、host pin (1.6.0) は動いていない。
+- 検証基盤の制約: `scripts/self-update-smoke.sh` / `scripts/install.test.sh` / `scripts/tmux-verify.sh` の一部は検証用配信元に `python3 -m http.server` を使い、この変更を進めるセッションは python3 を実行できない (計画時点の前提。適用では利用者が明示許可して当セッションで実行した — D9)。tmux の検証 pane は kill せず、pane 内の終了コマンドで終わらせる (利用者の指示)。作業ツリーの `bun.lock` には本変更と無関係な宣言外 drift (`@aws-sdk/*`、`@smithy/*` の上げ) が在り、host pin (1.6.0) は動いていない。
 
 ## Goals / Non-Goals
 
@@ -43,7 +43,7 @@ apply 中またはレビュー後に新しい適格な stable が出ても本変
 
 host の引数解釈は **`src/managed-pi/agent-dir-arg.ts` (新設)** に置き、`src/env-defaults.ts` の `resolveAgentDir` は拡張しない (利用者の判断 Q-4)。`shared` 層が host 由来の語彙を持つと、`shared` → `managed-pi` の逆向き依存を避けられないため、規約 (`ARCH-SPIRITS-LAYER`) とも衝突する。新しい関数は `managed-pi` 層からしか呼ばれず、既存の `resolveAgentDir` は env と home の既定値を返したまま据え置く。
 
-規則は対象版の実測 (公式 npm `dist` の `cli/agent-dir-arg.js` と `utils/paths.js`) と同じにする: **専用 Pi に渡す引数列**を先頭から走査し、最初の `--` で止める (`--` 以降は prompt)、複数の指定は最後が勝つ、`~` と `~/...` を home に展開、`file://` を `fileURLToPath` と同じ形へ変換、相対は起動時の作業ディレクトリから `resolve`。値を伴わない `--agent-dir` と `--agent-dir=<dir>` は読まない (host も同じ: 値なしは `Error: --agent-dir requires a directory` で exit 1、`=` 形式は unknown option の診断になる)。 spirits は host のエラー文を再現しない。環境変数の値も host の `getAgentDir()` と同じ展開 (`~`・`~/...`・`file://`) をする。host が読む変数名は `ENV_AGENT_DIR = ${APP_NAME}_CODING_AGENT_DIR` で、overlay した app 名から `SPIRITS_CODING_AGENT_DIR` になるため、展開が効くのはこの変数である (旧名 `PI_CODING_AGENT_DIR` は読まない規則は変えない)。host の実装を import はしない (host boundary は公開 export だけで、`applyAgentDirArg` は公開面の外)。
+規則は対象版の実測 (公式 npm `dist` の `cli/agent-dir-arg.js` と `utils/paths.js`) と同じにする: **専用 Pi に渡す引数列**を先頭から走査し、最初の `--` で止める (`--` 以降は prompt)、複数の指定は最後が勝つ、`~` と `~/...` を home に展開、`file://` を `fileURLToPath` と同じ形へ変換、相対は起動時の作業ディレクトリから `resolve`。値の境界は**直後の語**で決める。`--agent-dir` は直後の語を値として取るため、`--agent-dir --continue` は値あり (`<作業ディレクトリ>/--continue`) で、列の末尾にある `--agent-dir` と空値の `--agent-dir ""` だけが「値を伴わない」指定であり、これらは保存先を決めない。`--agent-dir=<dir>` は走査しない (読まない)。host も同じ規則であることを 1.8.0 実体 2 コマンドで実測した (`--agent-dir --continue` は exit 0 で `<作業ディレクトリ>/--continue` に `auth.json` と `models-store.json` を作り、`--agent-dir ""` は `Error: --agent-dir requires a directory` を stderr に出して exit 1 とどこ度も dir を作らない。`=` 形式は unknown option の診断になる)。実測は `evidence/host-1.8.0-agent-dir-value-boundary.txt`。spirits は host のエラー文を再現しない。環境変数の値も host の `getAgentDir()` と同じ展開 (`~`・`~/...`・`file://`) をする。host が読む変数名は `ENV_AGENT_DIR = ${APP_NAME}_CODING_AGENT_DIR` で、overlay した app 名から `SPIRITS_CODING_AGENT_DIR` になるため、展開が効くのはこの変数である (旧名 `PI_CODING_AGENT_DIR` は読まない規則は変えない)。host の実装を import はしない (host boundary は公開 export だけで、`applyAgentDirArg` は公開面の外)。
 
 一致は照合テストと実測の 2 段で取る。test 側は入力の表を独立の期待値として持ち (`test/managed-pi-agent-dir-arg.test.ts`)、実測側は同じ入力の表を対象版の公式配布物で host 実行ファイルに渡して settings / sessions が書かれるディレクトリを取り、期待値の出典として test に写す (タスク 2.1 と 5.2)。
 
@@ -100,13 +100,17 @@ overlay に書くのは identity (`piConfig.name = spirits` と configDir) だ�
 2. `bun install --frozen-lockfile --ignore-scripts` で hydrate し、devDependencies の更新も `bun install --save-exact --ignore-scripts` で worktree 内だけに行う。親の `node_modules` への symlink で借りない (解決の証拠を worktree 内にとる)。
 3. 正式測定も worktree を使うが、**実装に使った worktree そのものは使わない** (dist 生成物で untracked が出る)。承認済み commit から別の detached worktree を作って実行し、`targetCommit` と `runnerProvenance.commit` が同じ SHA で clean であることを取る (タスク 10.3)。
 
-代替案は 2 つ。(a) drift を本変更で取り込む方法。host pin の門 (`scripts/check-lockfile-commit.mjs`) の報告に本変更と無関係な移動が混ざり、bump の撤回時に host pin ごと巻き戻せなくなる。(b) 作業ツリーで `git checkout -- bun.lock` して drift を落とす方法。他のセッションの変更を壊すため行わない。
+代替案は 2 つ。(a) drift を本変更で取り込む方法。host pin の門 (`scripts/check-lockfile-commit.mjs`) の報告に本変更と無関係な移動が混ざり、bump の撤回時に host pin ごと巻き戻せなくなる。(b) 作業ツリーで `git checkout -- bun.lock` して drift を落とす方法。他のセッションの変更を壊すため、**退避なしには**行わない。
+
+**drift の処分は本変更では行わない (fix-verify-load-sync の d-verify1 W-1)。** 「触れない」は取り込まないという意味であり、復元も処分の決定でもない。発生源が特定できないまま作業ツリーに居続ける状態は、本変更の完了後も別の判断として残る (tasks の Workflow follow-up に退避 patch と処分の方針を書いた)。実測での例外が 1 件ある: `feat/upgrade-pi-host-1-8-0` を `main` へ fast-forward 統合する際、`bun.lock` が dirty であることを理由に git が統合を拒否したため、**drift を patch に保存した上で** `git checkout -- bun.lock` を実行し、基点どおりの `bun.lock` に戻してから統合した (利用者の承認による。`node_modules` は触っていないので既存の解決はそのまま)。退避なしで同じ操作をしないという元の判断は変わらない。
 
 ### D8: 互換性マトリクスに新しい観測を増やさず、既存の観測は型と tmux で担保する
 
 `--agent-dir` は RPC 経路から駆動する目的ではないので `managed-pi-compatibility` の観測にしない (追加しない)。1.7.0 / 1.8.0 の UI 側の変更も、RPC から観測できる形がないため tmux 検証の確認項目として手順書に落とし込む。実測するのは シフト文字入力と Shift+Backspace / Shift+Delete の修正 (#12727) と、初期値の入力欄がカーソル手前に入力される不具合の修正 (#12676。修正**前**の挙動なら後退) で、terminal 消失時の後始末と exit 129 (#12317) は pane を正常終了で終えるため本変更では観測できない非該当として記録する。TODO の折りたたみキー `ctrl+alt+p` は CSI-u で届くため、`extended-keys on` / `extended-keys-format csi-u` を隔離設定に書いた pane で実測する。
 
 tmux 検証の契約自体も本変更で直す (R-5)。`host-upgrade` の「tmux 検証」の本体は「ポートを予約して `run` と `check` の両方に渡す」と要求していたが、`scripts/tmux-verify.sh` の `cmd_check` は `--session <name>` しか受け取らず、検査するポートは `run --port` がセッション記録へ保存した値から読む。実装できない要求だったので本体を実装契約どおりに直し、同じ隔離 tmux サーバーと状態置き場を runner・pane 操作・回収確認で使うことと `run` の実終了コードの証拠は、新設の「tmux 検証の隔離と証拠」へ分ける (タスク 5.3・5.9)。既存の 4 つの scenario はそのまま保ち、ポートに関する 1 行だけ実装に合わせる。
+
+host の意味論の変化で既存観測が意味を失ったとき、fixture のデータを直すことは観測の追加・足場の追加に数えない (判定関数は変えない)。修正は意味論の変化を示す記録 (host の版と実測差分) に基づく場合に限り、期待結果への一致を目的とした改変は含まない。1.8.0 の `getProviderAuthStatus` が「保存済みの鍵は provider の解決を経なければ `configured` にしない」へ変わった件 (上流 #12164) がこれで、`scripts/managed-pi-compat/fixtures/redacted-agent/models.json` に `compat-redacted` の provider 定義を足して既存観測 `auth read compatibility` を回復した (タスク 4.2・4.4。`classifyAuthRead` は未変更)。以後の fixture データ修正にも、この種の意味論変化の記録への参照を要求する。
 
 利用者に効く session の書き込み先も実測項目に加える (R-14)。`agent-session-runtime.js` は 1.6.0 で `SessionManager.open(sessionPath, undefined, …)` と渡していた session dir を、1.8.0 では `getCustomSessionDir()` に変えて置き換え後も引き回す。したがって「rlm が `inMemory` なので無影響」でまとめると利用者に効く変更を落ちる。操作・期待値・証拠を割り当てた実測をタスク 5.10 に置く (別 run。`host-upgrade` の「tmux 検証」が起動引数を変える観測を別 run に要求する)。非該当として残すのは **互換性ランナーの RPC 経路から観測できない**範囲だけである。
 
@@ -116,9 +120,27 @@ tmux 検証の契約自体も本変更で直す (R-5)。`host-upgrade` の「tmu
 
 `scripts/self-update-smoke.sh` (検証用配信元に `python3 -m http.server`) と `scripts/test-clean-env.sh` が呼ぶ install / tmux-verify suite は、それらを実行できる環境で走らせ、終了コード 0 と実行環境の記録を受け取って初めて合格とする。受け取れない間は未実行として列挙し、成功に数えない。tmux の検証は pane を kill せず、pane 内で `/quit` (効かなければ `C-d`) で終えて runner の回収を待つ (前回の 1.6.0 bump で実測済みの手順)。
 
+**適用時の帰結**: 利用者が AGENTS.md の python3 禁止を明示的に上書きしたため、`install` / `tmux-verify` suite と `self-update-smoke.sh` は外部受領ではなく当セッションで実行した。規則は「実行できる環境で走らせ終了コード 0 と実行環境の記録を取る」なので、実行側が当セッションでも外部でも満たす。実測はタスク 7.1 と 8.2 の記録 (install 97 passed / 0 failed、tmux-verify 125 passed / 0 failed、smoke 終了コード 0、`suite-run.log`)。
+
 検査は当セッションで実行できる範囲と外部受領が必要な範囲を分ける (タスク 8.2): `bun run check` と `cd packages/spirits && bun test` は python3 を必要としないので実行する。`test-clean-env.sh` の suite は `check` / `test` を当セッションで、python3 を使う `install` / `tmux-verify` を外部受領に分ける (`tmux-verify.test.sh` は隔離した `TMUX_TMPDIR` で自前のサーバーを立て、後始末でそのサーバーだけを `tmux kill-server` する。実 HOME の tmux サーバーには触れないことを確認して依頼する)。もう一つの外部受領である `self-update-smoke.sh` は、成果物である host 版の実出力を自前の一時領域に書いて終了時に削除するため (`$WORK_DIR` を `rm -rf`)、終了コード 0 の受領に加えて、自己更新後の `spirits managed-pi -- --version` の `1.8.0` を**別の隔離 HOME で別に取る** (smoke の出力に依存しない)。
 
 代替案は 2 つ。(a) 実行できない suite をスキップして完了扱いにする方法。install の経路と tmux runner の後始末が未検証のまま完了になる。(b) python3 の代わりに別の静的な検査で代替する方法。検証用配信元への HTTP と自己更新の実経路を再現できないため、合格の根拠にならない。
+
+### D9-1: 合格の根拠にする実測は、対象変更ディレクトリ内のファイルに置いてから記録する
+
+fix-verify-load-sync の深い検証 (d-verify1) で、完走していない suite の証拠が無いために archive 判定を先に進められなかったこと (U-1) と、画面採取とログが `/tmp` だけだったために後から生観測を確認し直せなかったこと (G-1) が同時に出た。本変更では証拠の置き場所を決め打ちにして、記録の信頼をファイルの実在に裏付けさせる:
+
+| 証拠 | 置き場所 |
+| --- | --- |
+| 公式モードの結果 JSON | `evidence/primary-result.json` (一次) と `evidence/final-result.json` (正式) |
+| tmux `run` の実終了コード | `evidence/tmux/<session>.exit` (`run` ログの `run-exit=` 行を実行直後に書き写す。無い run は証拠に数えない) |
+| suite 実行 | `suite-run.log` (**計測が読む面**の作業ツリー指紋・そのツリーの絶対パスと HEAD・実行コマンドと `env -i` の作り・suite ごとの件数・全体の終了コード。実行前と判定直前の指紋が一致すること) |
+
+suite 実行の指紋は、suite が実際に読む面に限って取る。列挙は `packages/`、`scripts/`、`docs/architecture/convention-registry.md`、`package.json`、`bun.lock`、`biome.json`、`tsconfig.json`、`tsconfig.base.json`、`tsconfig.scripts.json`、`bunfig.toml` と、その範囲の untracked。docs の本文・README・`openspec/` は suite の入力ではない (それらを参照する箇所は経路文字列としてアサートに使うだけで実ファイルを読まないことを `rg` で確認した。唯一の例外が規約正本で、`test/architecture-conventions*.test.ts` と `test/architecture/scan.ts` が実ファイルを読む)。手順 8 のあとの 9 (文書) と 10 (正式結果の JSON) がツリーを動かすため、ツリー全体を指紋に含めると実行時の値は検証時に再現できず、規則が自己失効する。加えてログへ**そのツリーの絶対パスと HEAD** を書く (`bun.lock` の移動や worktree が複数在る局面で、どちらのツリーの値かを後から判別できるようにする)。
+
+`/tmp` のログと画面採取は再測定が必要になる一時物であり、それしか残っていない実行は合格に数えない。検証レポート自体の保存 (`verify<N>.md` / `d-verify<N>.md`) は `verification-report-saving` の契約に任せ、ここではその**外の生証拠**に範囲を広げる。恒久の仕様にはしない (手順書の実測契約であり、Q-3 と同じ理由で `host-upgrade` へは移さない)。
+
+代替案は、結果の要点だけを手順書と tasks の行に写し、生ファイルは `/tmp` のままに置く方法。前回 (1.6.0) の bump もそれで通ったが、fix-verify-load-sync の d-verify1 の G-1 / U-1 が実証したとおり、後日検証のたびに再測定を要求することになる。
 
 ## Risks / Trade-offs
 

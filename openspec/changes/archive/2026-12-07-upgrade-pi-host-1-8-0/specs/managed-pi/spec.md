@@ -42,6 +42,7 @@
 #### Scenario: 値を伴わない指定と `=` 形式は読まない
 - **WHEN** 値を伴わない `spirits --agent-dir` および `spirits --agent-dir=/tmp/eq-agent` を実行する
 - **THEN** どちらも保存先として読まず、`SPIRITS_CODING_AGENT_DIR` または `~/.spirits/agent` を使い、引数はそのまま host へ渡す。起動役は host のエラー文を出力しない
+- **AND** 「値を伴わない」は引数列の末尾にある `--agent-dir` と空値 `--agent-dir ""` を指す。直後に別の語が在るときは host と同じくその語を値として読む (`spirits --agent-dir --continue` の保存先は `<作業ディレクトリ>/--continue`。対象版 host 実体でも exit 0 で同じディレクトリを使い、`--continue` を旗としては適用しないことを実測した)
 
 #### Scenario: 展開と絶対化
 - **WHEN** home 配下を指す `spirits --agent-dir ~/work/agent`、作業ディレクトリからの相対指定 `spirits --agent-dir rel-agent`、URL 指定 `spirits --agent-dir file:///tmp/url-agent` を実行する

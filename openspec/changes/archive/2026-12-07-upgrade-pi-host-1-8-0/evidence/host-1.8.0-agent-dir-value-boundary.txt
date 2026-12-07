@@ -1,0 +1,39 @@
+host 1.8.0 実体での `--agent-dir` の値の境界の実測 (tasks 5.2 の追測、d-verify1 S-3 の決着)
+
+対象: `/tmp/pi-artifacts/extract/pi/pi` (3.1 の照合済み tarball から展開、sha256 `72aa83c6fbfb1ff3bf40a61251180f346cecd2ddff0f89e1da838aed679699bd`)
+実行系: `env -i PATH=/usr/bin:/bin HOME=/tmp/h180-s3 TERM=xterm-256color <host> <引数> </dev/null`、作業ディレクトリ `/tmp/h180-s3/work` (空の一時 dir)。実 HOME と実 `~/.spirits` は未使用。実行日 2026-12-07T10:15Z。
+
+case 1: 直後の語を値として取るか (`--agent-dir` のうしろに別の語が在る形)
+
+    $ ... pi --agent-dir --continue
+    exit=0
+    stderr:
+      Warning: No models available. Use /login to log into a provider via OAuth or API key. See:
+        /tmp/pi-artifacts/extract/pi/docs/providers.md
+        /tmp/pi-artifacts/extract/pi/docs/models.md
+    stdout: (空)
+    実行後に増えたパス:
+      /tmp/h180-s3/work/--continue
+      /tmp/h180-s3/work/--continue/auth.json
+      /tmp/h180-s3/work/--continue/models-store.json
+
+    → host は `--continue` を値として読み、`<作業ディレクトリ>/--continue` を agent dir として実体に書き込んだ
+      (`/tmp/h180-s3/.pi/agent` は作られていない)。エラーも unknown option の診断も出ない。
+      spirits の規則 (`resolveLaunchAgentDir(["--agent-dir","--continue"]).agentDir = <cwd>/--continue`、
+      `packages/spirits/test/managed-pi-agent-dir-arg.test.ts` の独立期待値) と一致する。
+
+case 2: 空値は値を伴わないか (`--agent-dir ""`)
+
+    $ ... pi --agent-dir ""
+    exit=1
+    stderr:
+      Error: --agent-dir requires a directory
+    stdout: (空)
+    実行後に増えたパス: なし (case 1 の `--continue` 以外は work / HOME のいずれにも作られていない)
+
+    → host は空値を値として認めず、agent dir を決めずに終了する。spirits は同じ入力を
+      `source = "agent-dir-arg-without-value"` / `agentDir = undefined` と返し、バックアップも実行済み記録も増やさない
+      (`test/managed-pi-agent-dir-arg.test.ts` と `test/managed-pi-default-route.test.ts`)。一致する。
+
+結語: 値の境界の 2 形とも host と spirits が同じ規則で、spirits 側の実装・用例の前提は実測で支持された。
+host が印字する `--agent-dir requires a directory` を spirits が再現しないことも 5.2 (h) と同じ (この実行でも spirits は起動していない)。
