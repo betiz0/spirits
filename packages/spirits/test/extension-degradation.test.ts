@@ -286,7 +286,17 @@ test("a host that refuses agent_before_settle keeps the core and loses only veri
 });
 
 /**
- * A host that refuses the active-tool set during the extension's load window, the way pi-1.6.0's
+ * The wording the host itself throws for an action method called inside the load window. The host owns
+ * it: `createExtensionRuntime()` builds one `notInitialized` closure and hands that same closure to
+ * every stub, including `getActiveTools` and `setActiveTools`, so the two refusals below cannot legally
+ * disagree. Measured in the host entity of each pinned version (1.5.0, 1.6.0 and 1.8.0 `pi/pi` each hold
+ * exactly one occurrence of this sentence), so a pin bump checks this line against the artifact instead
+ * of leaving one stand-in behind with the old text.
+ */
+const HOST_LOAD_WINDOW_REFUSAL = "Extension runtime not initialized. Action methods cannot be called during extension loading.";
+
+/**
+ * A host that refuses the active-tool set during the extension's load window, the way the pinned host
  * `createExtensionRuntime` does: `getActiveTools` / `setActiveTools` stand as `notInitialized` stubs
  * until every extension has loaded, and calling one throws. The host swaps the real implementations
  * in once the window closes, which the test stands for by lowering `restricted`.
@@ -296,12 +306,12 @@ class HostWithLoadRestrictedActiveTools extends FakePi {
 	restricted = false;
 
 	override getActiveTools(): string[] {
-		if (this.restricted) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+		if (this.restricted) throw new Error(HOST_LOAD_WINDOW_REFUSAL);
 		return super.getActiveTools();
 	}
 
 	override setActiveTools(names: string[]): void {
-		if (this.restricted) throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+		if (this.restricted) throw new Error(HOST_LOAD_WINDOW_REFUSAL);
 		super.setActiveTools(names);
 	}
 }

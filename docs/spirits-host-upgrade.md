@@ -150,12 +150,15 @@ bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist   #
 
 ```sh
 # リポジトリルート。--artifact-root には 4. で照合した tarball を置いたディレクトリを渡す
+mkdir -p openspec/changes/<change>/evidence
 bun scripts/managed-pi-compat/run.ts \
   --inputs dist \
   --artifact-root /tmp/pi-artifacts \
-  --commit HEAD \
-  --out /tmp/compat/primary/result.json
+  --commit "$(git rev-parse HEAD)" \
+  --out openspec/changes/<change>/evidence/primary-result.json
 ```
+
+`--commit` には `HEAD` の文字列を渡さず `git rev-parse HEAD` の SHA を渡す。結果 JSON の `targetCommit` には渡した値がそのまま書かれ、10. の正式測定と SHA を並べて比較できなくなる。`--out` も対象変更ディレクトリ直下の `evidence/` に置く。`/tmp` に出す実行は試すだけの一時的な実行で、証拠にしない (`/tmp` は再起動で消え、手順書とタスクの記録から辿れない)。試したい実行を `/tmp` に出すこと自体は自由だが、証拠として数える実行は `evidence/` に出す。
 
 完了確認は結果の `Compatibility met` が真、`failed` が 0 件、`not-run` が成功として扱われていないこと。`--host` は「別ビルドのホストを差し替えて動かす」モードで、固定成果物の互換性の証拠にはならない (`mode` が `substituted-host` として記録される)。単体での bundle 指定が必要な場合は `--bundle <path>` を明示する。
 
@@ -218,7 +221,7 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 1. `session=` が出たら待つ前に resize する: `tmux -S <iso>/tmux/tmux-$(id -u)/default resize-window -t <セッション名>:0 -x 200 -y 60`。 pane が 80x24 のままだとヘッダがスクロールして消える。
 2. 下の確認項目を **同じ pane で全て** 終える (`run` は pane の終了まで回収しないので、先に `check` を通すと同じ pane を使えない)。
 3. `/quit` で pane を終わらせる。ホストの終了コマンドは `/quit` で、1.8.0 の全 run でこれにより pane が終わり `run` は 0 で回収できた。`/exit` は 1.6.0 で model への prompt として送信されることを観測している (1.8.0 では未再確認)。効かなければ `C-d`。pane を終えるのに tmux の session / server を kill しない (`kill-session` / `kill-server` は実 HOME のサーバーへ繋ぐ可能性がある)。
-4. `run` の回収を待つ (`run` は残留が無く正常終了なら何も出さず 0 で終わる。背景起動なので `echo run-exit=$?` を仕込んで終了コードを読む)。
+4. `run` の回収を待つ (`run` は残留が無く正常終了なら何も出さず 0 で終わる。背景起動なので `echo run-exit=$?` を仕込んで終了コードを読む)。**実終了コードは実行直後に `run` ログの `run-exit=` 行から、対象変更ディレクトリの `evidence/tmux/<セッション名>.exit` へ書き写す** (`mkdir -p "$repo/openspec/changes/<change>/evidence/tmux"` して値だけを書く。このファイルが無い run は証拠に数えない — design D9-1。`/tmp` のログだけを残した run は再起動で値が失われて再測定になる)。
 5. 回収の確認は `SPIRITS_VERIFY_STATE_DIR=$state bash "$repo/scripts/tmux-verify.sh" check --session <セッション名>` が `clean` (終了コード 0) であること。**`check` は tmux の session・プロセス・一時ディレクトリの残留の判定であり、画面内容の合否ではない**。画面の合否は 2. の各観測で取る。
 
  回収の証拠は次の 3 点セットで残す。`run` と `check` を**同じ `SPIRITS_VERIFY_STATE_DIR`** で呼ぶこと (`check` は既定の状態置き場に記録が無いと `clean` と出力して終了コード 0 になるため、`--session` 無しや別の状態置き場での `clean` は証拠にならない)。`run --port <port>` でポートを予約すること (`check` は `run` が記録したポートしか検査しないので、予約していないポートの非 listen は別の確認が要る)。そして `ss -ltn` などで予約ポートが listen していないこと。モデル警告の観測 (下の 3 通り) は**別の run** で起動し、それぞれの run を 3.〜5. で回収する。
@@ -269,6 +272,13 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 | --- | --- | --- |
 | 1 | `spirits --agent-dir` (値が無い) | 終了コード 1、`Error: --agent-dir requires a directory`。agent dir も退避記録も作らない |
 | 2 | `spirits managed-pi --agent-dir <dir>` | 終了コード 1、`Managed Pi launch refused: unsupported managed-pi argument.` / `Rejected: --agent-dir`。`<dir>` は作られない |
+
+値の境界の 2 形は host 実体 (`pi/pi`) で確認する。「値を伴わない」の定義が仕様の土台になるので、毎 bump で host の側も同じかを見る。
+
+| 与え方 | 期待 (1.8.0 で実測) |
+| --- | --- |
+| `--agent-dir --continue` (値の位置に別の語) | 直後の語を値として読む。host は終了コード 0 で `<作業ディレクトリ>/--continue` を agent dir として使い (`auth.json` と `models-store.json` を作る)、`--continue` を旗としては適用しない。spirits も同じ dir を保存先と退避対象に選ぶ |
+| `--agent-dir ""` (空値) | 値なしとして扱う。host は終了コード 1 と `Error: --agent-dir requires a directory` で dir を作らない。spirits も保存先を決めない |
 
 program resume (OSC 7577) は 3 つに分けて取る。
 
@@ -443,8 +453,10 @@ rg -n "1\.5\.0" packages/spirits/src packages/spirits/test
 git rev-parse HEAD
 bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist
 bun scripts/build-binaries.ts --version <spirits の版>          # 起動役も同じ commit から再生成
-bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root /tmp/pi-artifacts --commit <その SHA> --out /tmp/compat/final/result.json
+bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root /tmp/pi-artifacts --commit <その SHA> --out openspec/changes/<change>/evidence/final-result.json
 ```
+
+正式の結果 JSON も一次と同じ `openspec/changes/<change>/evidence/` に置く (`/tmp/compat/...` に出した実行は証拠にしない)。2 つの結果 JSON は同じディレクトリに並ぶことで、一次と正式の区別がファイル名のまま辿れる。
 
  再生成は**承認された commit の作業ツリー**で行う (`git status` が clean であること。dirty のまま生成すると、一次の実測と区別できない)。
 
@@ -597,7 +609,8 @@ bun scripts/build-binaries.ts --version 0.7.2-fork
 互換性ランナー (公式モード):
 
 - 一次 (作業ツリー、bundle 0.0.0-verify、sha256 `4628cfa3…fa766`): `confirmed=46`、`limited=0`、`unavailable=0`、`not-run=3`、`failed=0`、`Compatibility met` 真。結果 JSON は `openspec/changes/upgrade-pi-host-1-8-0/evidence/primary-result.json` (リポジトリ内。`runnerProvenance.clean` は偽で、untracked は `--agent-dir` の実装 2 ファイルと redacted fixture の `models.json`。`targetCommit` と `runnerProvenance.commit` は基点 commit)。
-- **正式測定待ち**: 承認済み commit から再生成した bundle と起動役での再測定 (`--commit <その SHA>`) は未実施。実施したら同じ記録へ正式の結果 JSON のパスを追記する。
+- **正式 (承認済み commit からの再測定)**: 承認済み commit `e6fae03dc5aa73b1d8d6c7cb9875eec4433e556d` から別の detached worktree を作って `bun install --frozen-lockfile --ignore-scripts` で hydrate し、拡張 bundle と起動役を再生成して公式モードを `--commit <その SHA>` で通した。結果は `confirmed=46`、`limited=0`、`unavailable=0`、`not-run=3`、`failed=0`、`Compatibility met` 真、`## Required observations not confirmed` は **none** (必須観測 32 件がすべて confirmed。`not-run` 3 件は必須一覧の外で、一次と同じ観測不能な 3 件 = 既存 agent dir への write-back / 永続 settings 書き込み API / direct execute probe の対照拡張)。結果 JSON は `openspec/changes/upgrade-pi-host-1-8-0/evidence/final-result.json` (sha256 `e3eb396d17ede6e4d3258add6838f6c57fa8e85082d8b47c76a8ad2391aa4794`)、人の可読な要約は `openspec/changes/upgrade-pi-host-1-8-0/evidence/managed-pi-compat-result-final.md` (ランナーは結果 JSON と同じ場所に `managed-pi-compat-result.md` を書くため、一次の要約を残す目的でリネームしてある)。
+- 正式測定の来歴: `targetCommit` = `e6fae03dc5aa73b1d8d6c7cb9875eec4433e556d`、`runnerProvenance.commit` = `e6fae03dc5aa73b1d8d6c7cb9875eec4433e556d` (両方が承認済み commit と一致)、`runnerProvenance.clean` = **真** (`untracked` 0 件、`diffSha256` = 差分が無いことのハッシュ `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)、`workingTreeClean` = 真。測られた bundle は `0.0.0-verify` / sha256 `4628cfa37a35eae07c972f888ccb408dbf42a512f669ba6803d9c119d97fa766` で一次と同一 (同じ commit から再生成した本文が一次の実体と一致することを測った)、host artifact `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、host 実行ファイル `72aa83c6fbfb1ff3bf40a61251180f346cecd2ddff0f89e1da838aed679699bd`、overlay `1.8.0-spirits.1` / `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`、manifest set `pi-1.8.0`。ランナーは `bun 1.4.2`、host のランタイムは `bun 1.4.4`。実行環境は一時的な detached worktree (`git worktree add --detach <dir> <SHA>` で作成) で、実行後に `git worktree remove --force` で外し、結果 JSON と要約だけを本変更の `evidence/` へ写して残した (JSON 内の `runtime.extension.path` と `logs[].command` は実行時の worktree の絶対 path を指したまま、その worktree は存在しない)。
 - 初回の一次実行では `auth read compatibility` が `limited` になった (detail: `the dedicated Pi did not resolve the credential copied into the isolated agent dir`、`stored = { configured: false, source: "stored" }`)。1.8.0 は保存済みの鍵を **provider の解決経由でないと** configured にしない。`ModelRuntime.getProviderAuthStatus` は `snapshot.storedProviders` に載った id へ `{ configured: <snapshot.configuredProviders に載っているか>, source: "stored" }` を返し、`configuredProviders` は `runAvailabilityRefresh` が既知 provider 一覧 (`models.getProviders()`) へ `checkAuth()` を走らせて埋める (pi 1.8.0 `dist/core/model-runtime.js` の `getProviderAuthStatus` と `runAvailabilityRefresh`。上流 CHANGELOG の 1.6.1 Fixed、`getProviderAuthStatus()` returns `{ configured: false, source: "stored" }` = #12164)。したがって **どの provider 定義にも属さない id は解決されえない**。runner の fixture は実在しない id `compat-redacted` に `auth.json` の鍵だけ置いていたので、1.8.0 では測定の意図 (コピーした鍵が専用 Pi で読めるか) を証明できなくなっていた。対策は runner 側で、`scripts/managed-pi-compat/fixtures/redacted-agent/models.json` に `compat-redacted` を定義し (openai-completions・`apiKey` は書かない・`models` 1 個)、鍵は `auth.json` だけから解決させる。対照の `compat-absent` は定義も鍵も置かない。修正後は `stored = { configured: true, source: "stored" }` / `control = { configured: false }` で `confirmed`、内訳の差分はこの 1 件のみ (`limited` 1 → 0)。判定関数 `classifyAuthRead` は変えていない。
 - マトリクスは **13 目的中 11 を観測** (`roleApi` は 1.8.0 でも偽)。`not-run` 3 件は 1.6.0 の記録と同じ観測不能な 3 件 (既存 agent dir への write-back、永続 settings 書き込み API、別の拡張の tool 定義を要する direct execute probe)。
 - 必須観測 32 件はすべて `confirmed` (`## Required observations not confirmed` は `none`)。
@@ -684,6 +697,7 @@ host 起動引数の照合 (Pi 1.8.0。一覧の写し・3 分類・判定表は
 | `spirits managed-pi --agent-dir /tmp/h180-63/guard-agent` | exit 1。`Managed Pi launch refused: unsupported managed-pi argument.` / `Rejected: --agent-dir`。`guard-agent` は作られない |
 | 正常系 7 パターン | 絶対 path / 相対 path (cwd 基準) / `~` (HOME 基準) / `file://` / `SPIRITS_CODING_AGENT_DIR` 単独 / env と flag の併用 (flag 勝ち) / 2 回指定 (最後勝ち)。いずれも意図どおり |
 | 異常系 2 パターン | 値無しは exit 1 と `Error: --agent-dir requires a directory` (dir も退避も作らない)。`--agent-dir=<dir>` の 1 語形は host 側で `Unknown option: --agent-dir` |
+| 値の境界 2 形 (host 実体) | `--agent-dir --continue` は exit 0 で `<作業ディレクトリ>/--continue` を agent dir として使う (`auth.json` と `models-store.json` を作成。`--continue` を旗としては適用しない)。`--agent-dir ""` は exit 1 と `Error: --agent-dir requires a directory` で dir を作らない。いずれも spirits の `resolveLaunchAgentDir` の規則と一致 (`openspec/changes/upgrade-pi-host-1-8-0/evidence/host-1.8.0-agent-dir-value-boundary.txt`) |
 
 推移依存の移動 (`bun.lock`):
 
