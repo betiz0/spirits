@@ -38,7 +38,18 @@ const DEFAULT_USAGE: FakeUsage = { prompt_tokens: 2, completion_tokens: 2, total
 /** One reply the fake endpoint can produce for a request. */
 export type FakeReply =
 	| { kind: "tool-call"; toolCall?: FakeToolCall; delayMs?: number }
-	| { kind: "text"; text: string; delayMs?: number };
+	/**
+	 * A text answer. `stallMs` streams the text first and then holds the response open for that long, so
+	 * the run is interrupted **after** its answer reached the client — the state an interrupted run's
+	 * partial answer comes from.
+	 *
+	 * `dieAfterMs` instead **kills** the stream that long after its text reached the client, which is what
+	 * pi's automatic retry consumes: every attempt of one request gets the same dying reply, so the retry
+	 * chain ends exhausted and the run ends with the host's `error` outcome while `agent_settled` still
+	 * reports `aborted: false` — the shape that left a deep verification's completed report unsaved before
+	 * design Decision 17 (d-verify3 W-2).
+	 */
+	| { kind: "text"; text: string; delayMs?: number; stallMs?: number; dieAfterMs?: number };
 
 /**
  * One request as the endpoint saw it, with the connection outcome.
@@ -127,6 +138,66 @@ function sseResponse(events: string[], onWritten: () => void): Response {
 			controller.enqueue(encoder.encode("data: [DONE]\n\n"));
 			controller.close();
 			onWritten();
+		},
+	});
+	return new Response(body, {
+		headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+	});
+}
+
+/**
+ * Streams an answer and then holds the response open: the text is on the wire while the run stays
+ * unfinished, which is where a run the user stops mid-answer leaves its text behind.
+ */
+function sseStalledResponse(answer: string, usage: FakeUsage, stallMs: number, onWritten: () => void): Response {
+	const events = [
+		chunk("fake-stall-1", { role: "assistant", content: "" }, null),
+		chunk("fake-stall-2", { content: answer }, null),
+	];
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			const encoder = new TextEncoder();
+			for (const event of events) controller.enqueue(encoder.encode(event));
+			onWritten();
+			setTimeout(() => {
+				try {
+					controller.enqueue(encoder.encode(chunk("fake-stall-3", {}, "stop", usage)));
+					controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+					controller.close();
+				} catch {
+					// The client hung up first, which is the case this response shape exists for.
+				}
+			}, stallMs);
+		},
+	});
+	return new Response(body, {
+		headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+	});
+}
+
+/**
+ * Streams an answer and then kills the response: the text is on the wire, and the run ends with the
+ * host's error outcome after its automatic retries were exhausted. The reset is what the client sees as a
+ * network failure, so this is the fake endpoint's stand-in for a provider that dies mid-answer.
+ */
+function sseDyingResponse(answer: string, usage: FakeUsage, dieAfterMs: number, onWritten: () => void): Response {
+	const events = [
+		chunk("fake-die-1", { role: "assistant", content: "" }, null),
+		chunk("fake-die-2", { content: answer }, null),
+	];
+	void usage; // The answer never finishes, so no usage is ever reported for it.
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			const encoder = new TextEncoder();
+			for (const event of events) controller.enqueue(encoder.encode(event));
+			onWritten();
+			setTimeout(() => {
+				try {
+					controller.error(new Error("compat: the answer stream died"));
+				} catch {
+					// The client hung up first, which is a different case (`stallMs` exists for that one).
+				}
+			}, dieAfterMs);
 		},
 	});
 	return new Response(body, {
@@ -298,6 +369,12 @@ export function startFakeProvider(
 			if (reply) {
 				const answer = reply.kind === "text" ? reply.text : undefined;
 				const call = reply.kind === "tool-call" ? (reply.toolCall ?? toolCall) : undefined;
+				if (stream && answer !== undefined && reply.kind === "text" && reply.stallMs !== undefined) {
+					return sseStalledResponse(answer, usage, reply.stallMs, written);
+				}
+				if (stream && answer !== undefined && reply.kind === "text" && reply.dieAfterMs !== undefined) {
+					return sseDyingResponse(answer, usage, reply.dieAfterMs, written);
+				}
 				if (stream) {
 					return sseResponse(
 						answer !== undefined

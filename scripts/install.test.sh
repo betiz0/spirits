@@ -2,8 +2,9 @@
 #
 # Automated tests for scripts/install.sh.
 #
-# Serves fixture releases (fake binary + .sha256 + releases JSON) with `python3 -m http.server`
-# and runs install.sh against them. This tests the installer, not the real binary.
+# Serves fixture releases (fake binary + .sha256 + releases JSON) with `bun scripts/serve-static.ts`
+# and runs install.sh against them. This tests the installer, not the real binary. Bun is the only
+# runtime the suite needs; no case shells out to python.
 #
 # Usage: sh scripts/install.test.sh
 
@@ -208,8 +209,10 @@ chmod +x "$MIN_PATH_DIR/uname"
 
 # --- Fixture server -------------------------------------------------------------------------
 
-PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SERVER_ROOT" >"$TEST_ROOT/server.log" 2>&1 &
+# The server logs one line per request with its path, which case 16 reads to prove the installer never
+# asked for an attached theme asset.
+PORT=$(bun "$SCRIPT_DIR/free-port.ts")
+bun "$SCRIPT_DIR/serve-static.ts" --port "$PORT" --dir "$SERVER_ROOT" >"$TEST_ROOT/server.log" 2>&1 &
 SERVER_PID=$!
 BASE_URL="http://127.0.0.1:$PORT"
 
@@ -441,45 +444,39 @@ fi
 # 14. SIGINT during the download keeps the existing install and removes the temp directory.
 STALL_DIR="$TEST_ROOT/stall"
 mkdir -p "$STALL_DIR"
-cat >"$STALL_DIR/server.py" <<'PYEOF'
-import http.server
-import json
-import sys
-import time
+cat >"$STALL_DIR/server.ts" <<'TSEOF'
+// The three answers of the SIGINT fixture, on the loopback:
+//   - a checksum that verifies anything (all zeros, so the installer's own check is what stops it)
+//   - a releases list naming one release, for the readiness poll and for the version resolution
+//   - everything else: a 1 MB response that sends its first bytes and then goes silent for a minute,
+//     which is where the installer is sitting when the case sends SIGINT
+import { createServer } from "node:http";
 
-port = int(sys.argv[1])
+const port = Number(process.argv[2]);
 
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path.endswith(".sha256"):
-            body = (("0" * 64) + "  spirits-linux-x64\n").encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if self.path.startswith("/repos/"):
-            body = json.dumps([{"tag_name": "spirits-v0.5.0", "draft": False, "prerelease": False}]).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        self.send_response(200)
-        self.send_header("Content-Length", "1000000")
-        self.end_headers()
-        self.wfile.write(b"start")
-        self.wfile.flush()
-        time.sleep(60)
-
-    def log_message(self, format, *args):
-        pass
-
-http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
-PYEOF
-STALL_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-python3 "$STALL_DIR/server.py" "$STALL_PORT" >"$STALL_DIR/server.log" 2>&1 &
+createServer((request, response) => {
+	const path = request.url ?? "";
+	if (path.endsWith(".sha256")) {
+		const body = `${"0".repeat(64)}  spirits-linux-x64\n`;
+		response.writeHead(200, { "Content-Length": String(Buffer.byteLength(body)) });
+		response.end(body);
+		return;
+	}
+	if (path.startsWith("/repos/")) {
+		const body = JSON.stringify([{ tag_name: "spirits-v0.5.0", draft: false, prerelease: false }]);
+		response.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) });
+		response.end(body);
+		return;
+	}
+	response.writeHead(200, { "Content-Length": "1000000" });
+	response.write("start");
+	// The held connection must not keep the process alive past its purpose, and must not block the
+	// other two answers while it waits.
+	setTimeout(() => response.destroy(), 60_000).unref();
+}).listen(port, "127.0.0.1");
+TSEOF
+STALL_PORT=$(bun "$SCRIPT_DIR/free-port.ts")
+bun "$STALL_DIR/server.ts" "$STALL_PORT" >"$STALL_DIR/server.log" 2>&1 &
 STALL_PID=$!
 STALL_BASE="http://127.0.0.1:$STALL_PORT"
 i=0

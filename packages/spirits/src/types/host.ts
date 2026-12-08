@@ -15,11 +15,13 @@
  */
 
 import type {
+	AgentBeforeSettleEvent,
 	ContextEvent,
 	ExtensionAPI,
 	ExtensionContext,
 	ExtensionToolContext,
 	RegisteredCommand,
+	SessionStartEvent,
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
@@ -47,6 +49,26 @@ export type ScopedModel = ExtensionContext["scopedModels"][number];
 
 /** The session reader spirits walks for its own entries and for the last answered model. */
 export type ReadonlySessionManager = ExtensionContext["sessionManager"];
+
+/**
+ * One entry of the session branch a session reader hands an extension.
+ *
+ * Spirits reads its own `spirits_step` and verification records back off the branch, newest first, so
+ * this is the row type every one of those readers walks.
+ */
+export type SessionEntry = ReturnType<ReadonlySessionManager["getBranch"]>[number];
+
+/**
+ * The host's verdict on the run it is about to settle, read off the boundary event that carries it.
+ *
+ * The host derives it from the final assistant message's `stopReason` (`agent-session.js`'s
+ * `_lastActivityOutcome`), which is why a run the user stopped says `aborted` and a run whose provider
+ * retries were exhausted says `error` even though `agent_settled` still reports `aborted: false`.
+ */
+export type AgentActivityOutcome = AgentBeforeSettleEvent["outcome"];
+
+/** Why a session started: what tells a reload from a conversation that never had the verification. */
+export type SessionStartReason = SessionStartEvent["reason"];
 
 /** One message of the transcript a `context` event hands an extension. */
 export type AgentMessage = ContextEvent["messages"][number];

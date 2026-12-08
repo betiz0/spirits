@@ -1,0 +1,36 @@
+{
+  "measured": "2026-12-07T17:32:41.957Z",
+  "purpose": "task 5.2 interactive observation, re-measured after design Decision 13 (the auto-save's gate reads the run's candidate, not the save obligation)",
+  "session": "deepauto",
+  "tmuxSession": "deepauto-db5f61b9",
+  "launcherCommand": "/tmp/spirits-managed-compat-3Lv92I/managed-set/releases/pi-1.8.0/pi/pi --no-session --no-extensions -e /home/betiz/projects/spirits/scripts/managed-pi-compat/fixtures/verify-report-probe.ts -e /home/betiz/projects/spirits/scripts/managed-pi-compat/fixtures/custom-provider.ts -e /tmp/spirits-managed-compat-3Lv92I/managed-set/releases/pi-1.8.0/spirits-extension.js",
+  "agentDir": "/tmp/spirits-managed-compat-3Lv92I/managed-pi/agent",
+  "workRoot": "/tmp/spirits-managed-compat-3Lv92I",
+  "runLogPathUsed": "/tmp/spirits-managed-compat-3Lv92I/run.log",
+  "runLogPathUsedNote": "the launcher's own stderr for this run, under its work root (stdout is the pane's tty, so the TUI renders there)",
+  "runExit": 0,
+  "howEnded": "ctrl-d",
+  "checkExit": 0,
+  "checkOutput": "clean session=deepauto-db5f61b9",
+  "checkSessionArgument": "deepauto-db5f61b9",
+  "dVerify1Written": true,
+  "dVerify2Written": true,
+  "autoSaveNoticeFound": true,
+  "autoSaveNoticePath": "spirits: the verification report was saved automatically to |  /tmp/spirits-managed-compat-3Lv92I/openspec/changes/alpha/d-verify1.md.",
+  "saveToolLineFound": true,
+  "laterSaveFound": true,
+  "autoAnswerMatchesFile": true,
+  "laterBodyMatchesFile": true,
+  "changeDirectoryListing": [
+    "d-verify1.md",
+    "d-verify2.md",
+    "proposal.md"
+  ],
+  "savedReports": {
+    "d-verify1.md": "# Deep verification of alpha\n\n- verdict: PASS\n\nTMUX-DEEP-AUTO-ANSWER",
+    "d-verify2.md": "# Deep verification of alpha later run\n\nTMUX-DEEP-SAVED-BODY\n"
+  },
+  "bootScreenTail": "Press ctrl+o to show full startup help.\nspirits is a persistent TypeScript REPL agent; ask it to run code with tsrepl, d\n[Skills]\n  sprt-architecture-guards, sprt-opsx-intent, sprt-opsx-review-change,\nsprt-opsx-verify-deep\n[Extensions]\n  custom-provider.ts, spirits-extension.js, verify-report-probe.ts\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-3Lv92I\n0.0%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+  "autoScreenTail": " [skill] sprt-opsx-verify-deep (ctrl+o to expand)\n alpha TMUX-DEEP-AUTO-ANSWER\n Deep verification of alpha\n - verdict: PASS\n TMUX-DEEP-AUTO-ANSWER\n spirits: the verification report was saved automatically to\n /tmp/spirits-managed-compat-3Lv92I/openspec/changes/alpha/d-verify1.md.\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-3Lv92I\n↑2 ↓2 0.0%/128k (auto)                         (compat-fake) fake-model • medium\n[off]",
+  "laterScreenTail": " save that report again with the save tool so the body repeats:\n TMUX-DEEP-SAVED-BODY\n spirits_verify_report_save body=\"# Deep verification of alpha later\n run\\n\\nTMUX-DEEP-SAVED-BODY\\n\"\n saved: /tmp/spirits-managed-compat-3Lv92I/openspec/changes/alpha/d-verify2.md\n # Deep verification of alpha later run\n TMUX-DEEP-SAVED-BODY\n report complete\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-3Lv92I\n↑5 ↓5 0.0%/128k (auto)                         (compat-fake) fake-model • medium\n[off]"
+}

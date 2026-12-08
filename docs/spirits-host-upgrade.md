@@ -384,7 +384,7 @@ done
 - 検証用の版番号 (例 `0.0.0-verify`) の起動役で `spirits update` を打つと、直近リリースが大きいので**起動役と一式が本番版へ入れ替わる**。語表の実測で `update` を起動役から実行しないこと。差し替わったら `bun scripts/build-binaries.ts --version <検証用版>` で再現ビルドし、隔離 HOME も作り直して取り直す。
 - 隔離コマンドは `HOME=<iso>` をリテラルで書く。シェル側で展開して `HOME` が空になると起動役が実 HOME を拾い、実 `~/.spirits` へ session と退避記録を書く。
 
-### 7c. 自己更新経路を検証する (python3 と network を要求する)
+### 7c. 自己更新経路を検証する (bun と network を要求する)
 
 直前のリリースの実行ファイルから検証用配信元へ `spirits update` を走らせ、新しい起動役への置換と、同じリリースの manifest / bundle の managed root への導入を確認する。
 
@@ -396,7 +396,7 @@ sh scripts/self-update-smoke.sh <old-bin> <new-bin> <検証用版> [manifest] [b
 - manifest の Pi artifact は公式 earendil-works/pi リリースの絶対 URL なので、この smoke は network 経由で実 tarball を落として manifest の checksum と照合する。
 - 完了確認は終了コード 0 と、実行した環境 (host・network の有無) の記録。
 
- この smoke は検証用配信元に `python3 -m http.server` を使う。python を実行できない環境 (LLM セッションなど) では **実行せずに未実行として記録し、結果の受領までこの手順は合格にしない**。
+ この smoke は検証用配信元に `bun scripts/free-port.ts` と `bun scripts/serve-static.ts` を使う (かつての `python3 -m http.server` の置き換えで、python は要らない)。bun が無い環境では **実行せずに未実行として記録し、結果の受領までこの手順は合格にしない**。
 
 ### 8. 全体の検査とテストを通す
 
@@ -406,7 +406,7 @@ cd packages/spirits && bun test
 bash scripts/test-clean-env.sh
 ```
 
-`bun run check` は biome、`scripts/` の tsc、`packages/spirits` の tsc を**書き換えずに**通す。書き換えは `bun run fix` でする。`scripts/test-clean-env.sh` は CI と同じく `PI_*` / `SPIRITS_*` の無い環境で check / test / install / tmux-verify の 4 suite を順に走らせる。install と tmux-verify の suite は `python3 -m http.server` を要求するので、python を実行できる環境でしか走らない。走らなかった範囲はスキップとして列挙し、成功に数えない。
+`bun run check` は biome、`scripts/` の tsc、`packages/spirits` の tsc を**書き換えずに**通す。書き換えは `bun run fix` でする。`scripts/test-clean-env.sh` は CI と同じく `PI_*` / `SPIRITS_*` の無い環境で check / test / install / tmux-verify の 4 suite を順に走らせる。install と tmux-verify の suite は検証用配信元とポートの確保に `bun scripts/serve-static.ts` と `bun scripts/free-port.ts` を使うので、python は要らない (tmux-verify の suite に付いていた `python3` が無いときはスキップする規則も消えた)。tmux-verify の suite は tmux と strace を要求し、欠けている場合は環境変数 `CI` のときだけ失敗、そうでなければ suite 自身がスキップする。走らなかった範囲はスキップとして列挙し、成功に数えない。
 
 tmux-verify の suite を `env -i` で隔离して走らせる場合、**`$TMUX` は消すが `XDG_RUNTIME_DIR` と `DBUS_SESSION_BUS_ADDRESS` は残す**。この 2 つが無いと tmux が pane を per-pane の systemd scope (`tmux-spawn-*.scope`) へ移せず、`tmux-verify.sh` の scope 待ち (`SCOPE_WAIT_SECONDS=3`) が毎回満走して待ち時計の開始が約 3.4 秒遅れ、`timeout-stage1-notice` (境界 1500..4000 ms) と `timeout-no-extension` (3500..7500 ms) が落ちる (1.8.0 の実測で 5.5 秒 / 8.5 秒。`tmux new-session` 自体は 11 ms で、runner 自身の通知は `elapsed=2` を保つ)。次の形で実行する。
 
@@ -467,7 +467,7 @@ bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root /tmp/pi-artif
 - 2〜9 のいずれかで失敗したら、`packages/spirits/package.json` と `PINNED_PI` の変更を戻す。中途半端なピンだけを残すと、次以降の実測がどの版に対して取られたか分からなくなる。
 - 10. の正式な再測定が失敗した場合は、コミット済みの中身を戻す操作にはしない (コミットは利用者の承認済みである)。リリースと OpenSpec の archive を行わず、失敗内容と取り得る手段 (修正の再承認で続行 / 本変更の差し戻し) を利用者に報告して判断を受ける。
 - `tsc` による型検査 (3.)、公式配布物の `SHA256SUMS` 照合 (4.)、公式 artifact での互換性実測 (6.) が失敗した場合は**そこで中止し、固定値をコミットしない**。
-- python3 と network を要求する検証 (7c. と 8. の install / tmux-verify suite) は、それらを実行できる環境で走らせ、終了コード 0 の記録を受け取るまで合格として扱わない。受け取れない間は未実行としてタスクに残す。
+- network を要求する検証 (7c.) と tmux / strace を要求する検証 (8. の tmux-verify suite) は、それらを実行できる環境で走らせ、終了コード 0 の記録を受け取るまで合格として扱わない。受け取れない間は未実行としてタスクに残す。実行役が python で無くなったことで、この規則から実行面の制限は減っている (bun はこの repo の実行時)。
 - `bun.lock` を更新した場合は、依存の移動がホストのピン (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、推移的に入る `@earendil-works/pi-ai`、`typebox`) の移動を伴っていないかを `scripts/check-lockfile-commit.mjs` が報告する。意図した移動だけを `PI_ALLOW_LOCKFILE_CHANGE=1` でコミットする。
 - 互換性ランナーで `failed` が出た場合は、ホスト側 API の変化である。実装で塞ぐか判断して、判断を design の D 節に追記する。`not-run` を以て成功とはしない。
 
@@ -712,6 +712,8 @@ host 起動引数の照合 (Pi 1.8.0。一覧の写し・3 分類・判定表は
 
 - `bun run check` は biome / `tsc -p tsconfig.scripts.json` / `packages/spirits` の型検査が 0 件。`cd packages/spirits && bun test` は **1852 pass / 0 fail** (8,179 expect() calls、136 files)。`bash scripts/test-clean-env.sh check test` も `ok - all suites passed with no spirits or pi variables in the environment` (終了コード 0)。
 - `bash scripts/test-clean-env.sh install tmux-verify` は **実行済み・suite_exit 0** (利用者が python3 を使う検査を明示許可)。**install 97 passed / 0 failed**、**tmux-verify 125 passed / 0 failed**、最終行 `ok - all suites passed with no spirits or pi variables in the environment`。実行は手順 8 のとおり `env -i` で `$TMUX` を消し、`XDG_RUNTIME_DIR` と `DBUS_SESSION_BUS_ADDRESS` は残した形 (`python3` は `/usr/bin/python3`)。同じ環境で 3 回実行し、内の 1 回で `kill-session-during-wait` が 2067 ms (境界 2000 ms) と `timeout-*` の 2 case が境界を越えて落ちた (8 節の手順どおり systemd の変数を消した実行では 5.5 秒 / 8.5 秒で確実に落ちる)。いずれも検証ランナー自身の壁時計境界で、host 1.8.0 の破損は示さない。
+
+per-pane の `tmux-spawn-*.scope` が作られない環境では、この 2 case は境界落ちが確定的になる。pane の cgroup が `…/session-<n>.scope` のまま (実測: tmux 3.6、`XDG_RUNTIME_DIR=/run/user/1000` と `DBUS_SESSION_BUS_ADDRESS` を渡した `env -i` でも同じ) では tmux が pane を転移 scope へ移さず、`tmux-verify.sh` の scope 待ち 3 秒が毎回満走して `timeout-stage1-notice` が 4.7〜5.4 秒、`timeout-no-extension` が 7.9〜8.4 秒になる。同じ suite を python3 版 (`git show HEAD:scripts/tmux-verify.test.sh` と `git show HEAD:scripts/tmux-verify.sh` を `/tmp` に置いて実行) で同じ環境に走らせても、`expected 1500..4000, got 5271` と `expected 3500..7500, got 8414` で同じ 2 case が落ち、他の 120 case は通る (122 passed / 2 failed)。この失敗は host の版とも python / bun の置き換えとも無関係である。pane の cgroup は `tmux new-session -d 'sleep 20'` の pane_pid の `/proc/<pid>/cgroup` を読めば確かめられる。
 - 自己更新 smoke は **実行済み・終了コード 0** (直前のリリースは `gh release list` の実測で `spirits-v0.8.14` = 2026-12-06T17:08:43Z の `Latest`)。旧実体は 81,397,216 バイト (sha256 先頭 16 文字 `fe4260724433263a`)、検証用 0.8.99 の manifest は `setId` = `pi-1.8.0` で bundle 578,821 バイト / sha256 `62d3392e…836af3d` (一次測定の bundle を壊さないよう `/tmp/smoke-dist` に別に組んだ)。smoke の最終行は `Self-update smoke passed: spirits 0.8.99 (Bun 1.4.2)` で、`Managed set verified [after-update]: current -> releases/pi-1.8.0` と `Managed set verified [after-current-version-run]: current -> releases/pi-1.8.0` を通った (ログ `/tmp/h180-smoke.log`)。実 HOME の `~/.spirits/managed-pi` は `current` -> `releases/pi-1.6.0` のまま。host 版 `1.8.0` の実出力は smoke から取らず、隔離一式の `-- --version` 実測 (`1.8.0`) を使う。必要な成果物と期待する出力の形は次のとおり (実行前のメモ)。
 
   ```sh

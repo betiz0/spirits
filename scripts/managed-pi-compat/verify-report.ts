@@ -49,16 +49,36 @@
  *    (`candidates-notice-once-and-nothing-saved`). Which change the model then asks about is the
  *    model's own behavior and is not measured here; the product's half — say the candidates, pin
  *    nothing, write nothing — is.
+ * 10. the deep verification's own route (always-save-deep-verify-report task 5.1, extended by design
+ *     Decision 15). A deep verification whose run answers in text and never saves has its report written
+ *     by spirits at the settle, byte for byte the answer, its destination said once on the wire, and that
+ *     run buys no nudge (`deep-auto-save-wrote-the-answer`, `deep-auto-save-bought-no-nudge`). A **plain**
+ *     input in the same verification, after that deep step closed at its settle, still finds the tool
+ *     declared to its run and still saves through it as the deep series' next number
+ *     (`tool-still-declared-after-the-step-closed`, `save-worked-after-the-step-closed`). A deep
+ *     verification whose model saves into a change directory the stage has made read-only has the body it
+ *     refused filed **outside** the change, under the agent directory's per-change fallback directory, said once with that path and with
+ *     nothing written into the change and no nudge bought (`failed-explicit-save-filed-its-body-outside-
+ *     the-change`, `failed-explicit-save-announced-where-it-went`, `failed-explicit-save-wrote-nothing-
+ *     into-the-change`, `failed-explicit-save-bought-no-nudge`). A deep run stopped **after** its answer
+ *     streamed files that answer and says it came from an interrupted run
+ *     (`interrupted-run-wrote-its-answer`, `interrupted-run-said-it-was-stopped`); the probe's event counts
+ *     around that one run are the host fact that route rests on — it reaches `agent_end` and
+ *     `agent_settled(aborted)` and reaches **no** `agent_before_settle`, so the interrupted run needs the
+ *     abort boundary rather than the settle one
+ *     (`interrupted-run-reached-agent-end-but-no-settle-boundary`, `interrupt-was-observed-as-aborted`).
  *
  * Usage:
  *   bun scripts/managed-pi-compat/verify-report.ts \
  *     --inputs <dir written by build-managed-pi-inputs.ts> --out <evidence.json> [--keep]
  */
 
+import { chmodSync, readFileSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
 	MANAGED_PI_EXTENSION_ASSET_NAME,
+	VERIFY_REPORT_FALLBACK_DIR_NAME,
 	VERIFY_REPORT_NUDGE_MESSAGE,
 	VERIFY_REPORT_UNPINNED_REASON,
 } from "../../packages/spirits/src/constants.ts";
@@ -103,6 +123,59 @@ const STORE_SAVE_MARKER = "VERIFY-REPORT-STORE-SAVE-ME";
 const STORE_SAVED_BODY = "# Verification of gamma\n\n- store: vs1\n- verdict: PASS\n";
 /** The body the auto-selected nameless store verification saves; its file must hold it byte for byte. */
 const AUTO_SAVED_BODY = "# Verification of gamma (auto-selected)\n\n- verdict: PASS\n";
+/**
+ * The deep verification's own markers (always-save-deep-verify-report task 5.1).
+ *
+ * `DEEP_AUTO_MARKER` opens a deep verification whose run answers in text and never calls the save tool:
+ * the auto-save is what has to put `d-verify1.md` on disk, byte for byte the answer.
+ * `DEEP_SAVE2_MARKER` is a **plain** input in the same verification, after that deep step closed at its
+ * settle: the save tool must still be declared and still write, as `d-verify2.md`.
+ * `DEEP_ABORT_MARKER` opens a deep verification that is interrupted while its answer is still arriving:
+ * nothing may be written from it, and the probe's counts say whether the host reached `agent_end` and
+ * `agent_before_settle` at all on that run.
+ */
+const DEEP_AUTO_MARKER = "VERIFY-REPORT-DEEP-AUTO-ME";
+const DEEP_SAVE2_MARKER = "VERIFY-REPORT-DEEP-SAVE2-ME";
+const DEEP_ABORT_MARKER = "VERIFY-REPORT-DEEP-ABORT-ME";
+/**
+ * `DEEP_CONTINUE_MARKER` is the plain input that continues the interrupted verification: it starts no
+ * workflow, its deep step closed several runs ago, and the window is marked as waiting for it
+ * (d-verify2 W-1). Its answer must reach the disk as the deep series' next number.
+ */
+const DEEP_CONTINUE_MARKER = "VERIFY-REPORT-DEEP-CONTINUE-ME";
+/**
+ * `DEEP_ERROR_MARKER` opens a deep verification whose answer streams and then whose response **dies**: the
+ * host retries, exhausts, and ends the run with its own `error` outcome while `agent_settled` still reports
+ * `aborted: false` (d-verify3 W-2, design Decision 17). `DEEP_ERROR_CONTINUE_MARKER` is the plain input that
+ * continues it, which is the report the old rule lost.
+ */
+const DEEP_ERROR_MARKER = "VERIFY-REPORT-DEEP-ERROR-ME";
+const DEEP_ERROR_CONTINUE_MARKER = "VERIFY-REPORT-DEEP-ERROR-CONTINUE-ME";
+const DEEP_ERROR_VERSION_BODY =
+	"# Deep verification of alpha\n\n- verdict: unknown (the retries failed)\n\nVERIFY-REPORT-DEEP-ERROR-VERSION\n";
+const DEEP_ERROR_CONTINUED_BODY =
+	"# Deep verification of alpha\n\n- verdict: PASS (completed after the error)\n\nVERIFY-REPORT-DEEP-ERROR-CONTINUED-BODY\n";
+/** How long the answer stays on the wire before the response dies. */
+const DEEP_ERROR_DIE_MS = 200;
+const DEEP_CONTINUED_BODY =
+	"# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nVERIFY-REPORT-DEEP-CONTINUED-BODY\n";
+/**
+ * `DEEP_FAIL_MARKER` opens a deep verification whose model saves, and the change directory is held
+ * read-only for that stage (design Decision 15): the explicit save fails, and the refused body is what
+ * the fallback has to file outside the change. The change is `beta`, which no other stage writes.
+ */
+const DEEP_FAIL_MARKER = "VERIFY-REPORT-DEEP-FAIL-ME";
+const DEEP_FAILED_BODY = "# Deep verification of beta\n\n- verdict: FAIL\n\nVERIFY-REPORT-DEEP-REFUSED-BODY\n";
+/** The answer a stopped run leaves behind: streamed, then the session is aborted inside the stall. */
+const DEEP_PARTIAL_ANSWER =
+	"# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nVERIFY-REPORT-DEEP-PARTIAL-ANSWER\n";
+/** The deep run's answer, which the auto-save must write unannotated. */
+const DEEP_AUTO_ANSWER = "# Deep verification of alpha\n\n- verdict: PASS\n\nVERIFY-REPORT-DEEP-AUTO-ANSWER\n";
+/** The body the later plain input saves through the still-callable tool. */
+const DEEP_SAVED_BODY =
+	"# Deep verification of alpha (later run)\n\n- verdict: PASS\n\nVERIFY-REPORT-DEEP-SAVED-BODY\n";
+/** How long the stopped run stays open **after** its answer streamed, so the abort lands inside it. */
+const DEEP_ABORT_DELAY_MS = 8_000;
 
 interface CliOptions {
 	inputs: string;
@@ -163,15 +236,37 @@ async function stageStore(options: {
 interface ProbeEvidence {
 	mode: string;
 	runs: Array<{ prompt: string; messageType: string; activeTools: string[]; promptHasTool: boolean }>;
-	/** Mirrors what `fixtures/verify-report-probe.ts` writes: the probe records no abort flag here. */
-	settles: Array<{ entries: number; canContinue: boolean }>;
+	/** The host's own verdict per `agent_before_settle`, beside the boundary facts (design Decision 17). */
+	settles: Array<{ entries: number; canContinue: boolean; outcome: string }>;
 	settled: Array<{ aborted: boolean }>;
+	/** `lastStopReason` is the fact the host reads that verdict from, recorded as the run left it. */
+	ends: Array<{ messages: number; lastRole: string; lastTextChars: number; lastStopReason: string }>;
 }
 
 async function readProbe(path: string): Promise<ProbeEvidence> {
 	const file = Bun.file(path);
-	if (!(await file.exists())) return { mode: "", runs: [], settles: [], settled: [] };
+	if (!(await file.exists())) return { mode: "", runs: [], settles: [], settled: [], ends: [] };
 	return JSON.parse(await file.text()) as ProbeEvidence;
+}
+
+/**
+ * The same read from inside a stage's `waitFor`, which is synchronous.
+ *
+ * A stage boundary is the only moment the driver can take the probe's event counts *before* the run it
+ * is about to start adds its own, which is what turns the probe's arrays into per-run counts.
+ */
+function readProbeCounts(path: string): { runs: number; ends: number; settles: number; settled: number } {
+	try {
+		const evidence = JSON.parse(readFileSync(path, "utf8")) as ProbeEvidence;
+		return {
+			runs: evidence.runs.length,
+			ends: evidence.ends.length,
+			settles: evidence.settles.length,
+			settled: evidence.settled.length,
+		};
+	} catch {
+		return { runs: 0, ends: 0, settles: 0, settled: 0 };
+	}
 }
 
 /**
@@ -240,6 +335,10 @@ function promptRequest(id: string, message: string): RpcRequest {
 
 function settledSince(records: readonly RpcRecord[], since: number): boolean {
 	return records.slice(since).some((record) => record.type === "agent_settled");
+}
+
+function respondedTo(id: string): (records: readonly RpcRecord[], since: number) => boolean {
+	return (records, since) => records.slice(since).some((record) => record.type === "response" && record.id === id);
 }
 
 function promptStep(id: string, message: string): RpcStep {
@@ -315,6 +414,45 @@ async function main(): Promise<number> {
 						kind: "tool-call",
 						toolCall: { name: "spirits_verify_report_save", arguments: { body: AUTO_SAVED_BODY } },
 					};
+				}
+				// The deep verification's answer, which spirits is expected to save by itself: a text answer
+				// and no save call, so the file can only come from the auto-save.
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_AUTO_MARKER)) {
+					return { kind: "text", text: DEEP_AUTO_ANSWER };
+				}
+				// The later plain input: the save tool must still be callable after the deep step closed.
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_SAVE2_MARKER)) {
+					return {
+						kind: "tool-call",
+						toolCall: { name: "spirits_verify_report_save", arguments: { body: DEEP_SAVED_BODY } },
+					};
+				}
+				// The deep verification whose model saves into a change directory the stage has made
+				// read-only: the call below is the save that fails, and its refused body is what the
+				// auto-save has to file outside the change.
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_FAIL_MARKER)) {
+					return {
+						kind: "tool-call",
+						toolCall: { name: "spirits_verify_report_save", arguments: { body: DEEP_FAILED_BODY } },
+					};
+				}
+				// The deep run that gets interrupted: its answer is streamed first, then the response is held
+				// open so the abort lands on a run that already produced its text.
+				// The continuation of the stopped verification: a text answer, no save call, so the only
+				// route to a file is the auto-save's waiting mark.
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_CONTINUE_MARKER)) {
+					return { kind: "text", text: DEEP_CONTINUED_BODY };
+				}
+				// The deep run whose response dies after its answer: every attempt of the retry chain gets the
+				// same dying reply, so the run ends on the host's error outcome with its version streamed.
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_ERROR_MARKER)) {
+					return { kind: "text", text: DEEP_ERROR_VERSION_BODY, dieAfterMs: DEEP_ERROR_DIE_MS };
+				}
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_ERROR_CONTINUE_MARKER)) {
+					return { kind: "text", text: DEEP_ERROR_CONTINUED_BODY };
+				}
+				if (!toolResultAfterUser && newestUserText.includes(DEEP_ABORT_MARKER)) {
+					return { kind: "text", text: DEEP_PARTIAL_ANSWER, stallMs: DEEP_ABORT_DELAY_MS };
 				}
 				// The model does not re-output the report body: the screen report is the saved body the
 				// tool result carries, so the text answer stays free of it.
@@ -397,6 +535,29 @@ async function main(): Promise<number> {
 	// same one — cannot pass for the one-time display these two stages measure.
 	let autoSelectSince = Number.MAX_SAFE_INTEGER;
 	let candidatesSince = Number.MAX_SAFE_INTEGER;
+	// The deep verification's own window (task 5.1): the provider's request count when its run settled,
+	// to count nudges inside that run, and the probe's event counts before the interrupted run starts, to
+	// count the events that run itself produced.
+	let deepAutoRequestCount = 0;
+	let deepAutoStartRequests = 0;
+	let beforeAbortCounts = { runs: 0, ends: 0, settles: 0, settled: 0 };
+	let afterAbortCounts = { runs: 0, ends: 0, settles: 0, settled: 0 };
+	let deepAutoSince = Number.MAX_SAFE_INTEGER;
+	let deepSave2Since = Number.MAX_SAFE_INTEGER;
+	let deepFailSince = Number.MAX_SAFE_INTEGER;
+	let deepFailStartRequests = 0;
+	let deepFailRequestCount = 0;
+	let deepAbortSince = Number.MAX_SAFE_INTEGER;
+	let deepAbortEnd = Number.MAX_SAFE_INTEGER;
+	let deepContinueSince = Number.MAX_SAFE_INTEGER;
+	let deepContinueEnd = Number.MAX_SAFE_INTEGER;
+	let deepErrorSince = Number.MAX_SAFE_INTEGER;
+	let deepErrorEnd = Number.MAX_SAFE_INTEGER;
+	let deepQuietEnd = Number.MAX_SAFE_INTEGER;
+	// The errored stages' probe window, so the host's verdict on that run is read as a difference of two
+	// reads and not as a claim over every stage of the session.
+	let beforeErrorCounts = { runs: 0, ends: 0, settles: 0, settled: 0 };
+	let afterErrorCounts = { runs: 0, ends: 0, settles: 0, settled: 0 };
 	const probed = await runStagedRpcProbe({
 		command: [
 			staged.set.piExecutable,
@@ -439,9 +600,159 @@ async function main(): Promise<number> {
 			promptStep("move-attempt", "beta"),
 			// 6. A second save still lands under alpha (the next number), and beta stays untouched.
 			promptStep("save-again", `save the verification report again ${SAVE2_MARKER}`),
+			// 6a. A deep verification whose run answers in text and never saves (always-save-deep-verify-
+			// report task 5.1): the auto-save is the only thing that can put `d-verify1.md` on disk, and the
+			// run buys no nudge.
+			{
+				requests: [promptRequest("deep-auto", `/skill:sprt-opsx-verify-deep alpha ${DEEP_AUTO_MARKER}`)],
+				waitFor: (records, since) => {
+					if (deepAutoSince === Number.MAX_SAFE_INTEGER) {
+						deepAutoSince = since;
+						deepAutoStartRequests = provider.requests.length;
+					}
+					if (!settledSince(records, since)) return false;
+					deepAutoRequestCount = provider.requests.length;
+					return true;
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 6b. A **plain** input in the same verification, after that deep step closed at its settle: the
+			// tool is still declared to that run and its call still writes, as the deep series' next number.
+			{
+				requests: [
+					promptRequest("deep-save-again", `save the deep verification report again ${DEEP_SAVE2_MARKER}`),
+				],
+				waitFor: (records, since) => {
+					if (deepSave2Since === Number.MAX_SAFE_INTEGER) deepSave2Since = since;
+					return settledSince(records, since);
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 6c. A deep verification whose model saves, into a change that will not take the report: the
+			// explicit save fails, and the body it refused is what the fallback has to file outside every
+			// change (spec 変更ディレクトリに書けないときは spirits の状態に預ける, design Decision 15). `beta` is
+			// blocked for this stage alone and nothing else writes there.
+			{
+				requests: [promptRequest("deep-fail", `/skill:sprt-opsx-verify-deep beta ${DEEP_FAIL_MARKER}`)],
+				waitFor: (records, since) => {
+					if (deepFailSince === Number.MAX_SAFE_INTEGER) {
+						deepFailSince = since;
+						deepFailStartRequests = provider.requests.length;
+						// The change is held read-only for this stage: the model's save and the auto-save's
+						// first attempt both fail, so only the fallback can leave a file.
+						chmodSync(changeDirs.beta!, 0o500);
+					}
+					if (!settledSince(records, since)) return false;
+					deepFailRequestCount = provider.requests.length;
+					return true;
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 6d. A deep verification interrupted **after** its answer streamed: the run reaches `agent_end`
+			// with its text and never reaches the settle boundary, so `agent_settled(aborted)` is where that
+			// answer is filed (spec 中断した run の応答も自動保存される). The counts the probe held before this run
+			// started are taken here, so the events of this one run are a difference of two probe reads.
+			{
+				requests: [promptRequest("deep-abort", `/skill:sprt-opsx-verify-deep alpha ${DEEP_ABORT_MARKER}`)],
+				waitFor: (_records, since) => {
+					if (deepAbortSince === Number.MAX_SAFE_INTEGER) {
+						deepAbortSince = since;
+						beforeAbortCounts = readProbeCounts(evidenceFile);
+						// The blocked change of the previous stage is opened again: this stage writes into
+						// `alpha`, and the staged tree has to stay removable.
+						chmodSync(changeDirs.beta!, 0o755);
+					}
+					return false;
+				},
+				timeoutMs: 2_000,
+			},
+			{
+				requests: [{ id: "abort", type: "abort" }],
+				// One stage does both ends of the measurement: the abort is answered, and the interrupted run
+				// is over when the **probe** has recorded its settle. The probe's handler and the RPC stream are
+				// two routes of the same event, and the staged runner only calls a stage's `waitFor` once a new
+				// record has arrived, so a later empty stage could wait out its whole timeout after the fact.
+				// Reading the counts off the file is what makes the difference of two reads one run's events.
+				waitFor: (records, since) => {
+					const counts = readProbeCounts(evidenceFile);
+					if (counts.settled > beforeAbortCounts.settled) afterAbortCounts = counts;
+					return respondedTo("abort")(records, since) && afterAbortCounts.settled > 0;
+				},
+				timeoutMs: 30_000,
+			},
+			// 6e. The continuation of that stopped verification (d-verify2 W-1, design Decision 16): a plain
+			// input that starts no new workflow, in a window whose deep step closed several runs ago. The
+			// interrupted run left the window marked as waiting, so this run's answer is filed as the deep
+			// series' next number. Its own stage boundary closes the interrupted run's notice window.
+			{
+				requests: [promptRequest("deep-continue", `continue the stopped verification ${DEEP_CONTINUE_MARKER}`)],
+				waitFor: (records, since) => {
+					if (deepAbortEnd === Number.MAX_SAFE_INTEGER) deepAbortEnd = since;
+					if (deepContinueSince === Number.MAX_SAFE_INTEGER) deepContinueSince = since;
+					return settledSince(records, since);
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 6f. A short quiet stage: it keeps a late notice inside its own stage's window.
+			{ requests: [], waitFor: () => false, timeoutMs: 1_500 },
+			// 6g. A deep verification whose answer streams and whose response then **dies** (d-verify3 W-2, design
+			// Decision 17): pi's automatic retry runs and is exhausted, so the run ends with the host's `error`
+			// outcome while `agent_settled` still reports `aborted: false`. The version it streamed has to reach
+			// the disk, the notice has to call it a version, and the window has to stay waiting.
+			{
+				requests: [promptRequest("deep-error", `/skill:sprt-opsx-verify-deep alpha ${DEEP_ERROR_MARKER}`)],
+				waitFor: (records, since) => {
+					if (deepErrorSince === Number.MAX_SAFE_INTEGER) {
+						deepErrorSince = since;
+						// The stopped run's continuation window closes here: its notice is a claim about the run
+						// that answered `continue the stopped verification`, and the errored stages below announce
+						// their own destinations.
+						if (deepContinueEnd === Number.MAX_SAFE_INTEGER) deepContinueEnd = since;
+						beforeErrorCounts = readProbeCounts(evidenceFile);
+					}
+					return settledSince(records, since);
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 6h. The continuation of that errored verification. The mark came from an error outcome and not from
+			// an abort, and this run's answer is the report the old rule lost.
+			{
+				requests: [
+					promptRequest("deep-error-continue", `continue the errored verification ${DEEP_ERROR_CONTINUE_MARKER}`),
+				],
+				waitFor: (records, since) => {
+					if (deepErrorEnd === Number.MAX_SAFE_INTEGER) deepErrorEnd = since;
+					if (!settledSince(records, since)) return false;
+					afterErrorCounts = readProbeCounts(evidenceFile);
+					return true;
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
+			// 6i. A short quiet stage, so a notice the errored stages owe cannot hide behind their boundaries.
+			{
+				requests: [],
+				waitFor: (_records, since) => {
+					if (deepQuietEnd === Number.MAX_SAFE_INTEGER) deepQuietEnd = since;
+					return false;
+				},
+				timeoutMs: 1_500,
+			},
 			// 7. A store verification opened on a change the local root has and the store does not:
-			// the name list is the store's, so nothing pins and the save in the same run is refused.
-			promptStep("store-bait", `/opsx-verify beta --store ${STORE_ID} ${STORE_BAIT_MARKER} ${STORE_SAVE_MARKER}`),
+			// the name list is the store's, so nothing pins and the save in the same run is refused. Its
+			// own boundary also closes the interrupted run's notice window.
+			{
+				requests: [
+					promptRequest(
+						"store-bait",
+						`/opsx-verify beta --store ${STORE_ID} ${STORE_BAIT_MARKER} ${STORE_SAVE_MARKER}`,
+					),
+				],
+				waitFor: (records, since) => {
+					if (deepContinueEnd === Number.MAX_SAFE_INTEGER) deepContinueEnd = since;
+					return settledSince(records, since);
+				},
+				timeoutMs: RPC_TIMEOUT_MS,
+			},
 			// 8. A store verification opened on the store's own change: it pins through the store's
 			// list and its save resolves into the store's change directory.
 			promptStep(
@@ -517,6 +828,119 @@ async function main(): Promise<number> {
 		message.includes("which change should this verification target"),
 	);
 
+	// The deep verification's own reads (task 5.1). The auto-saved report, the later save through the
+	// still-declared tool, and what the interrupted run left behind.
+	const deepAutoReportPath = join(changeDirs.alpha!, "d-verify1.md");
+	const deepAutoReportText = (await Bun.file(deepAutoReportPath).exists())
+		? await Bun.file(deepAutoReportPath).text()
+		: undefined;
+	const deepSave2ReportPath = join(changeDirs.alpha!, "d-verify2.md");
+	const deepSave2ReportText = (await Bun.file(deepSave2ReportPath).exists())
+		? await Bun.file(deepSave2ReportPath).text()
+		: undefined;
+	const deepReports = (await readdir(changeDirs.alpha!)).filter((name) => name.startsWith("d-verify")).sort();
+	// The run that answered the plain input after the deep step closed, and the events the interrupted
+	// run produced (a difference of the probe's counts around that stage).
+	const deepSave2Run = probe.runs.find((run) => run.prompt.includes(DEEP_SAVE2_MARKER));
+	// The interrupted run on its own: the probe's counts differ between the two reads taken around it, so
+	// this is one run's events rather than a window over later stages. The host fact the interrupt rule
+	// rests on is in these numbers — the run reached `agent_end` and `agent_settled(aborted)`, and reached
+	// no `agent_before_settle` at all.
+	const interruptEvents = {
+		runs: afterAbortCounts.runs - beforeAbortCounts.runs,
+		ends: afterAbortCounts.ends - beforeAbortCounts.ends,
+		settles: afterAbortCounts.settles - beforeAbortCounts.settles,
+		settled: afterAbortCounts.settled - beforeAbortCounts.settled,
+		abortedSettles: probe.settled
+			.slice(beforeAbortCounts.settled, afterAbortCounts.settled)
+			.filter((entry) => entry.aborted).length,
+		boundaryBefore: beforeAbortCounts,
+		boundaryAfter: afterAbortCounts,
+	};
+	const deepAutoNudges = provider.requests
+		.slice(deepAutoStartRequests, deepAutoRequestCount)
+		.filter((request) => lastUserText(request).includes(VERIFY_REPORT_NUDGE_MESSAGE));
+	// The auto-save's own notice, counted inside its stage (a one-time display is a count).
+	const deepAutoNotices = noticesFrom(probed.records, deepAutoSince, deepSave2Since).filter((message) =>
+		message.includes("saved automatically"),
+	);
+	// The failing-save stage (design Decision 15). The refused body has to be on disk **outside** the
+	// change, said once with the path it went to, and the change itself has to hold nothing.
+	// The fallback root holds one directory per change (d-verify2 W-2), so it is listed as
+	// `<change>/<report>` entries and beta's report is read from `beta/`.
+	const fallbackDir = join(runner.agentDir, VERIFY_REPORT_FALLBACK_DIR_NAME);
+	const fallbackListings = await Promise.all(
+		["alpha", "beta"].map(async (change) =>
+			(await readdir(join(fallbackDir, change)).catch(() => [] as string[]))
+				.filter((name) => /^d-verify\d+\.md$/.test(name))
+				.map((name) => `${change}/${name}`),
+		),
+	);
+	const fallbackReports = fallbackListings.flat().sort();
+	const fallbackReportPath = join(fallbackDir, "beta", "d-verify1.md");
+	const fallbackText = (await Bun.file(fallbackReportPath).exists())
+		? await Bun.file(fallbackReportPath).text()
+		: undefined;
+	const deepFailNotices = noticesFrom(probed.records, deepFailSince, deepAbortSince).filter((message) =>
+		message.includes("outside the change"),
+	);
+	const deepFailNudges = provider.requests
+		.slice(deepFailStartRequests, deepFailRequestCount)
+		.filter((request) => lastUserText(request).includes(VERIFY_REPORT_NUDGE_MESSAGE));
+	// The stopped run's answer, filed by `agent_settled(aborted)`, and the notice that says it was stopped.
+	const deepInterruptedReportPath = join(changeDirs.alpha!, "d-verify3.md");
+	const deepInterruptedText = (await Bun.file(deepInterruptedReportPath).exists())
+		? await Bun.file(deepInterruptedReportPath).text()
+		: undefined;
+	const deepAbortNotices = noticesFrom(probed.records, deepAbortSince, deepAbortEnd).filter((message) =>
+		message.includes("interrupted"),
+	);
+	// The continuation (task 9.1): its own stage's notices, and the newest report of the deep series,
+	// which must be this run's answer rather than the stopped run's partial one.
+	const deepContinueNotices = noticesFrom(probed.records, deepContinueSince, deepContinueEnd).filter((message) =>
+		message.includes("saved automatically"),
+	);
+	const deepContinuedReportPath = join(changeDirs.alpha!, "d-verify4.md");
+	const deepContinuedText = (await Bun.file(deepContinuedReportPath).exists())
+		? await Bun.file(deepContinuedReportPath).text()
+		: undefined;
+	// The errored run (d-verify3 W-2, design Decision 17). Its response died after the answer streamed, so the
+	// host retried and ended the run with its `error` outcome while `agent_settled` reported `aborted: false`.
+	// The version it streamed has to be on disk, the notice has to call it a version, and the continuation
+	// that follows has to be filed by the mark the error raised. The deep series is deterministic here: 1 the
+	// auto-save, 2 the tool save, 3 the stopped run, 4 its continuation, 5 this version, 6 this continuation.
+	const deepErrorReportPath = join(changeDirs.alpha!, "d-verify5.md");
+	const deepErrorText = (await Bun.file(deepErrorReportPath).exists())
+		? await Bun.file(deepErrorReportPath).text()
+		: undefined;
+	const deepErrorContinuedPath = join(changeDirs.alpha!, "d-verify6.md");
+	const deepErrorContinuedText = (await Bun.file(deepErrorContinuedPath).exists())
+		? await Bun.file(deepErrorContinuedPath).text()
+		: undefined;
+	const deepErrorNotices = noticesFrom(probed.records, deepErrorSince, deepErrorEnd).filter((message) =>
+		message.includes("did not complete"),
+	);
+	const deepErrorSavedNotices = noticesFrom(probed.records, deepErrorSince, deepErrorEnd).filter((message) =>
+		message.includes("saved automatically"),
+	);
+	const deepErrorContinuedNotices = noticesFrom(probed.records, deepErrorEnd, deepQuietEnd).filter((message) =>
+		message.includes("saved automatically"),
+	);
+	// The host facts design Decision 17 reads, from the probe's own records of those two stages: the settle
+	// boundary says `error` while `agent_settled` says it was not aborted, and the run's final messages say
+	// the same thing the boundary does. The two flags disagree there by construction.
+	const erroredHostVerdicts = {
+		settleOutcomes: probe.settles
+			.slice(beforeErrorCounts.settles, afterErrorCounts.settles)
+			.map((entry) => entry.outcome),
+		settledAborted: probe.settled
+			.slice(beforeErrorCounts.settled, afterErrorCounts.settled)
+			.map((entry) => entry.aborted),
+		endStopReasons: probe.ends
+			.slice(beforeErrorCounts.ends, afterErrorCounts.ends)
+			.map((entry) => entry.lastStopReason),
+	};
+
 	const verifyRun = probe.runs.find((run) => run.prompt.includes(SAVE_MARKER));
 	const answerRun = probe.runs.find((run) => run.prompt.trim() === "alpha");
 	const plainRun = probe.runs.find((run) => run.prompt.includes("plain tools probe"));
@@ -588,6 +1012,69 @@ async function main(): Promise<number> {
 			noticesOnWire: candidatesNotices,
 			reportsAfterTheRun: { alpha: alphaReports, beta: betaReports },
 		},
+		deepAutoSave: {
+			command: `/skill:sprt-opsx-verify-deep alpha ${DEEP_AUTO_MARKER}`,
+			answer: DEEP_AUTO_ANSWER,
+			reportPath: deepAutoReportPath,
+			exists: deepAutoReportText !== undefined,
+			byteEqualToAnswer: deepAutoReportText === DEEP_AUTO_ANSWER,
+			noticesOnWire: deepAutoNotices,
+			nudgeRequestsInThatRun: deepAutoNudges.length,
+		},
+		deepSaveAfterStepClose: {
+			input: `save the deep verification report again ${DEEP_SAVE2_MARKER}`,
+			reportPath: deepSave2ReportPath,
+			exists: deepSave2ReportText !== undefined,
+			byteEqualToToolBody: deepSave2ReportText === DEEP_SAVED_BODY,
+			toolDeclaredToThatRun: deepSave2Run?.activeTools.includes("spirits_verify_report_save") === true,
+			thatRunDeclaredToolInPrompt: deepSave2Run?.promptHasTool === true,
+		},
+		deepFailedSave: {
+			command: `/skill:sprt-opsx-verify-deep beta ${DEEP_FAIL_MARKER}`,
+			refusedBody: DEEP_FAILED_BODY,
+			changeDirectoryHeld: "read-only (0500) for this stage",
+			fallbackPath: fallbackReportPath,
+			fallbackListing: fallbackReports,
+			byteEqualToRefusedBody: fallbackText === DEEP_FAILED_BODY,
+			answerOfThatRun: "report complete",
+			noticesOnWire: deepFailNotices,
+			nudgeRequestsInThatRun: deepFailNudges.length,
+		},
+		interruptedDeepRun: {
+			command: `/skill:sprt-opsx-verify-deep alpha ${DEEP_ABORT_MARKER}`,
+			notice: "the answer streamed and the session was aborted while the response stayed open 8s",
+			answer: DEEP_PARTIAL_ANSWER,
+			reportPath: deepInterruptedReportPath,
+			byteEqualToAnswer: deepInterruptedText === DEEP_PARTIAL_ANSWER,
+			noticesOnWire: deepAbortNotices,
+			eventsFromThatRun: interruptEvents,
+			deepReportsAfterwards: deepReports,
+			boundaryBeforeAbort: beforeAbortCounts,
+		},
+		deepContinuation: {
+			input: `continue the stopped verification ${DEEP_CONTINUE_MARKER}`,
+			answer: DEEP_CONTINUED_BODY,
+			reportPath: deepContinuedReportPath,
+			byteEqualToAnswer: deepContinuedText === DEEP_CONTINUED_BODY,
+			noticesOnWire: deepContinueNotices,
+		},
+		// The errored run (d-verify3 W-2, design Decision 17): a run whose provider retries were exhausted.
+		// The version it streamed, the notice that calls it a version, the continuation the error mark paid for,
+		// and the host's own verdict on that run — which is where `agent_before_settle` and `agent_settled`
+		// disagree, and why the mark cannot hang on the abort flag.
+		deepErroredRun: {
+			command: `/skill:sprt-opsx-verify-deep alpha ${DEEP_ERROR_MARKER}`,
+			version: DEEP_ERROR_VERSION_BODY,
+			reportPath: deepErrorReportPath,
+			byteAsStreamed: deepErrorText === DEEP_ERROR_VERSION_BODY,
+			versionNotices: deepErrorNotices,
+			savedNoticesInThatWindow: deepErrorSavedNotices,
+			continuedInput: `continue the errored verification ${DEEP_ERROR_CONTINUE_MARKER}`,
+			continuedPath: deepErrorContinuedPath,
+			byteEqualToContinuedAnswer: deepErrorContinuedText === DEEP_ERROR_CONTINUED_BODY,
+			continuedNotices: deepErrorContinuedNotices,
+			hostVerdicts: erroredHostVerdicts,
+		},
 		stderr: probed.stderr.slice(0, 800),
 	};
 
@@ -650,6 +1137,65 @@ async function main(): Promise<number> {
 			candidatesNotices[0]?.includes("beta") === true &&
 			betaReports.length === 0 &&
 			alphaReports.join(",") === "verify1.md,verify2.md",
+		// always-save-deep-verify-report task 5.1. A deep verification whose run answered in text and never
+		// saved: the report exists, byte for byte the answer, and its destination was said once on the wire.
+		"deep-auto-save-wrote-the-answer":
+			deepAutoReportText === DEEP_AUTO_ANSWER &&
+			deepAutoNotices.length === 1 &&
+			deepAutoNotices[0]?.includes("d-verify1.md") === true,
+		// The same run buys no nudge: the auto-save settled the obligation before the settle.
+		"deep-auto-save-bought-no-nudge": deepAutoNudges.length === 0,
+		// The step closed at that deep settle (`continuing: false`), and a plain input in the same
+		// verification still finds the tool declared and still saves through it, as the next deep number.
+		"tool-still-declared-after-the-step-closed":
+			deepSave2Run?.activeTools.includes("spirits_verify_report_save") === true,
+		"save-worked-after-the-step-closed": deepSave2ReportText === DEEP_SAVED_BODY,
+		// The explicit save failed into a change that would not take the report, and the refused body is on
+		// disk anyway: outside every change, byte for byte the body the model passed, said once with its
+		// path, with nothing written into the change and no nudge bought (spec 変更ディレクトリに書けないときは…).
+		"failed-explicit-save-filed-its-body-outside-the-change": fallbackText === DEEP_FAILED_BODY,
+		"failed-explicit-save-announced-where-it-went":
+			deepFailNotices.length === 1 && deepFailNotices[0]?.includes(fallbackReportPath) === true,
+		"failed-explicit-save-wrote-nothing-into-the-change": betaReports.length === 0,
+		"failed-explicit-save-bought-no-nudge": deepFailNudges.length === 0,
+		// The stopped run wrote its answer: the deep series holds the auto-saved report, the one the later
+		// plain input saved, and this one, byte for byte the streamed answer, with the stop said once. The
+		// event counts beside it are the measured host fact about which boundaries an aborted run reaches.
+		"interrupted-run-wrote-its-answer":
+			deepInterruptedText === DEEP_PARTIAL_ANSWER &&
+			// The series through the stopped run. The continuation stage adds `d-verify4.md`, which its own
+			// key judges (design Decision 16), so this one reads the first three numbers only.
+			deepReports.slice(0, 3).join(",") === "d-verify1.md,d-verify2.md,d-verify3.md",
+		// d-verify2 W-1 (design Decision 16): the continuation of a stopped verification files its own
+		// answer as the next number, and says where it wrote it.
+		"continuation-after-a-stop-filed-its-answer": deepContinuedText === DEEP_CONTINUED_BODY,
+		"continuation-after-a-stop-announced-its-destination": deepContinueNotices.length === 1,
+		// design Decision 17 (d-verify3 W-2): a run that ended on the host's error outcome is unfinished too.
+		// Its streamed version reaches the disk, its notice says so rather than claiming a finished save, and
+		// the run that continues it is filed by the mark the error raised — all while `agent_settled` insists
+		// the run was not aborted.
+		"errored-run-filed-its-version": deepErrorText === DEEP_ERROR_VERSION_BODY,
+		"errored-run-called-its-report-a-version": deepErrorNotices.length === 1 && deepErrorSavedNotices.length === 0,
+		"errored-run-ended-on-the-host-error-outcome-without-an-abort":
+			erroredHostVerdicts.settleOutcomes.includes("error") &&
+			erroredHostVerdicts.settledAborted.length > 0 &&
+			erroredHostVerdicts.settledAborted.every((aborted) => aborted === false),
+		"continuation-after-an-error-filed-its-answer":
+			deepErrorContinuedText === DEEP_ERROR_CONTINUED_BODY && deepErrorContinuedNotices.length === 1,
+		"interrupted-run-said-it-was-stopped": deepAbortNotices.length === 1,
+		// The interrupt was really observed as an interrupt, not as a run that never started.
+		"interrupt-was-observed-as-aborted": interruptEvents.abortedSettles >= 1,
+		// The host fact the design assumed (D11, task 5.1): across the window that holds the interrupted
+		// run, every run ends with `agent_end` and settles, and the settle boundary is the one event the
+		// interrupted run does NOT get — one boundary fewer than there are runs, and exactly one aborted
+		// settle. So "an interrupted run is never auto-saved" needs no abort flag of its own: the boundary
+		// the auto-save hangs on is already absent.
+		"interrupted-run-reached-agent-end-but-no-settle-boundary":
+			interruptEvents.runs === 1 &&
+			interruptEvents.ends === 1 &&
+			interruptEvents.settled === 1 &&
+			interruptEvents.settles === 0 &&
+			interruptEvents.abortedSettles === 1,
 	};
 	const holds = Object.values(verdicts).every((value) => value === true);
 
@@ -664,7 +1210,9 @@ async function main(): Promise<number> {
 			"the --store route is measured end to end against a store registered with `openspec store setup` " +
 			"into this run's isolated HOME (d-verify3 C-1; the d-verify2 G-2 limitation is closed); the " +
 			"nameless `--store` verification measures the auto-select of the store's single change " +
-			"(verify-save-before-display)",
+			"(verify-save-before-display); the deep verification's auto-save, the save route outliving its " +
+			"step, and the boundaries an interrupted run reaches are measured here too " +
+			"(always-save-deep-verify-report)",
 		"unpinned-close-notice":
 			"the Decision 14 notice (a verification that closed with no target pinned says so once, and how to reopen it) is unit-covered, not measured here: every stage of this run either names its change on the opening line or replaces the step before it closes, so no un-pinned close happens. Cases: packages/spirits/test/verify-report-nudge.test.ts 'a deep verification that settles asking which change says no report was saved', 'a physical model session that answers an un-named verification is told once', 'the un-pinned close goes to stderr in stdout modes and stays silent on an abort' (print and json), plus the d-verify3 C-1 boundary that the close consumes its obligation: 'an aborted pinned deep verification is not announced by a later input', 'leaving a pinned verification through another command announces nothing later', 'a session start or tree move drops the window without the notice'",
 		"io-failure-regressions":
@@ -678,6 +1226,8 @@ async function main(): Promise<number> {
 			"Three surfaces carry the target the opening line decided, and only the first is on this wire: the one-time display of the chosen target or of the candidates / reason (measured here for both nameless stages), the prompt section that tells the verification run its target (design Decision 6; unit-covered by packages/spirits/test/verify-report-prompt.test.ts and 'the run's prompt carries the target the opening line decided' in verify-report-register.test.ts), and the save refusals that hold when the model disagrees (the un-pinned refusal is measured by store-bait-save-was-refused)",
 		"saved-body-display-modes":
 			"The RPC/JSON display path is measured here: the tool_execution_end tool result event carries the saved body and the destination path, and the model no longer re-outputs the body (assistantEchoesSavedBody is recorded false per request). The TUI shows the same saved body on the tool result line and print mode saves only (stdout keeps its shape, no display guarantee) — historical host 1.6.0 display behavior, measured live in the verify-save-before-display change record (mode-split-verify.md) and pinned by the host's public code: interactive formatToolExecution/getTextOutput, rpc-mode's session event forwarding, print-mode's assistant-only stdout. The host bump to 1.8.0 re-reads that public code (the same names are still exported) and re-measures the interactive display in the 1.8.0 tmux check; this note stays marked as the 1.6.0 measurement until that check's evidence is recorded here",
+		"deep-auto-save-write-failure-continuation-and-interrupt":
+			"Six deep-verification claims are measured on this wire (always-save-deep-verify-report, design Decisions 15 and 16; the process-death half of Decision 16 is measured by the sibling runner `verify-report-exit.ts`, whose evidence is `evidence/process-exit.json`): the auto-save of a run that answered in text and never saved (`deep-auto-save-wrote-the-answer`, byte for byte the answer, its destination announced once, no nudge bought by that run); the save route outliving the step that opened it (`tool-still-declared-after-the-step-closed`, `save-worked-after-the-step-closed` on a plain input after the deep settle); an explicit save that failed into a read-only change, whose refused body is filed outside every change under the agent directory and announced with that path, with nothing written into the change and no nudge (`failed-explicit-save-*`); and a run stopped after its answer streamed, which leaves that answer on disk with a notice naming the stop (`interrupted-run-wrote-its-answer`, `interrupted-run-said-it-was-stopped`). The interrupt claim rests on the measured boundary counts of that one run, recorded under `measurements.interruptedDeepRun.eventsFromThatRun`: one `agent_end`, one `agent_settled` with `aborted` true, and zero `agent_before_settle` — the reason the interrupted run is filed at the abort boundary. The staged tree's `beta` change directory is held read-only (0500) for the failing stage and opened again at the next one; `beta` holds no report afterwards. The same claims are also observed in the interactive TUI (the tmux run of task 5.2, recorded under this change's `evidence/tmux/`)",
 		"run-judgement-definition":
 			"a run exists per before_agent_start the probe records; a provider request carrying the nudge message is the one continuation the settle bought; the saved files are read from the staged work directory's openspec/changes/alpha/{verify1,verify2}.md, openspec/changes/beta/ must hold no report after the move-attempt input, and the store's change directory must hold verify1.md (the pinned store save) and verify2.md (the auto-selected nameless store save)",
 		"host-facts-observed":

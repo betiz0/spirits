@@ -247,11 +247,46 @@ test("an unreadable list leaves an exact offer un-pinned", async () => {
 	expect(pin.pinned()).toBeUndefined();
 });
 
+// The runtime that comes back into a conversation has no input line to read the target from, so the
+// waiting record is the only place it can come from (design Decision 17).
+test("a restored target is the recorded one, and the store held before it stands behind that", () => {
+	const pin = createVerifyPin({ listChangeNames: async () => ({ kind: "ok", names: ["alpha", "beta"] }) });
+	pin.rememberStore("opening-store");
+	pin.restore("beta");
+	expect(pin.pinned()).toBe("beta");
+	expect(pin.storeId()).toBe("opening-store");
+	pin.clear();
+	pin.restore("beta", "recorded-store");
+	expect(pin.storeId()).toBe("recorded-store");
+});
+
+// A record is not a line of user input and not the change list, so it cannot move a target that stands.
+test("a restored target does not move one that is already chosen", async () => {
+	const pin = createVerifyPin({ listChangeNames: async () => ({ kind: "ok", names: ["alpha", "beta"] }) });
+	await pin.offer("alpha");
+	pin.restore("beta", "recorded-store");
+	expect(pin.pinned()).toBe("alpha");
+	expect(pin.storeId()).toBeUndefined();
+});
+
 test("the pin exposes no writer the model could reach", () => {
-	// `pinned`, `storeId`, `rememberStore`, `offer`, `autoSelect`, `clear` and nothing else: the
-	// facts that can move come only from offered lines of user input, from the opening line's store
+	// `pinned`, `storeId`, `rememberStore`, `offer`, `autoSelect`, `restore`, `clear` and nothing else:
+	// the facts that can move come only from offered lines of user input, from the opening line's store
 	// and its omitted name, and a listed name matched exactly is still the only thing that can pin
 	// while un-pinned.
+	//
+	// `restore` is the one writer that takes a name with no user line and no list read, and the model
+	// cannot reach it: its only caller is a runtime coming back into a conversation, reading the target
+	// out of the waiting record spirits itself appended (`pi.appendEntry` is an extension API, not a tool
+	// the model can call). A name the model invents still has to be a listed one (design Decision 17).
 	const pin = createVerifyPin({ listChangeNames: async () => ({ kind: "ok", names: [] }) });
-	expect(Object.keys(pin).sort()).toEqual(["autoSelect", "clear", "offer", "pinned", "rememberStore", "storeId"]);
+	expect(Object.keys(pin).sort()).toEqual([
+		"autoSelect",
+		"clear",
+		"offer",
+		"pinned",
+		"rememberStore",
+		"restore",
+		"storeId",
+	]);
 });

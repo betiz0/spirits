@@ -69,6 +69,16 @@ export async function nextReportNumber(dir: string, prefix: string): Promise<num
  * replaced, a failed write leaves neither a partial final file nor a temporary one, and a name
  * taken between the numbering and the link moves the attempt to the next number.
  *
+ * **Concurrent writers really do collide here.** Eight `createReportFile` calls opened on the same
+ * directory at once all read the same highest number and all reach for the same next name; measured
+ * before this paragraph was written, seven landed and the eighth came back with `EEXIST: file already
+ * exists` after spending its retries, because every retry re-read the directory and found the same
+ * crowd (`d-verify3` concurrent-write check). A lost report is the failure this layer exists to
+ * prevent, so a number this call already lost becomes a **floor**: the next attempt takes
+ * `max(directory's next number, floor + 1)` and can never lose the same name twice. With that,
+ * `W` simultaneous writers settle in at most `W` attempts, and the loop's bound is what makes the
+ * settlement finite rather than the crowd being small.
+ *
  * Two module-internal seams let the failure tests stand for what production cannot reproduce on
  * demand: `beforeLink` puts a file at the final name after the numbering (the one window the retry
  * exists for), and `writeTemp` stands for the body write failing **after** the temporary file was
@@ -81,10 +91,13 @@ export async function createReportFile(
 	seams: CreateReportFileSeams = {},
 ): Promise<CreateReportResult> {
 	const writeTemp = seams.writeTemp ?? writeWholeFile;
+	// The highest number this call has already lost to another writer. Every retry is strictly higher,
+	// which is what lets simultaneous writers settle instead of crowding on one name.
+	let floor = 0;
 	for (let attempt = 0; attempt <= VERIFY_REPORT_LINK_RETRY_MAX; attempt += 1) {
 		let number: number;
 		try {
-			number = await nextReportNumber(dir, prefix);
+			number = Math.max(await nextReportNumber(dir, prefix), floor + 1);
 		} catch (error) {
 			// The directory is gone (or unreadable) before a single byte was written: a reason, not a
 			// throw, which is the save contract the tool hands to the model.
@@ -113,12 +126,17 @@ export async function createReportFile(
 			// The temporary file is always dropped: either the name was taken (the loop re-numbers)
 			// or the link failed for another reason, and a leftover would sit in the directory.
 			await unlink(tempPath).catch(() => {});
+			if (isExistError(error)) floor = Math.max(floor, number);
 			if (isExistError(error) && attempt < VERIFY_REPORT_LINK_RETRY_MAX) continue;
 			return { kind: "error", reason: `could not create ${finalPath}: ${describeError(error)}` };
 		}
 	}
-	// Reached only if every attempt collided; the loop returns the last failure otherwise.
-	return { kind: "error", reason: `the report name kept being taken by another run (after ${VERIFY_REPORT_LINK_RETRY_MAX} re-numbers).` };
+	// Reached only if every attempt collided with another writer, which needs more simultaneous saves
+	// of one change than the bound covers. The report is refused whole, never written over another.
+	return {
+		kind: "error",
+		reason: `the report name kept being taken by another run (after ${VERIFY_REPORT_LINK_RETRY_MAX} re-numbers).`,
+	};
 }
 
 /** The test seams of {@link createReportFile}; production wiring passes none. */

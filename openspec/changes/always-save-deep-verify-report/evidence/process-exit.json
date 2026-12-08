@@ -1,0 +1,348 @@
+{
+	"generatedAt": "2026-12-08T08:37:30.423Z",
+	"verdicts": {
+		"report-file-survives-a-death-shortly-after-agent-end": true,
+		"huge-report-survives-a-death-after-its-write": true,
+		"death-at-the-instant-of-agent-end-is-the-documented-loss": true,
+		"a-signal-that-lets-the-host-settle-still-files-the-report": true,
+		"report-then-signal-writes-no-second-copy": true,
+		"process-death-leaves-no-partial-report": true,
+		"a-death-with-no-answer-writes-nothing": true,
+		"an-rpc-stop-with-the-run-open-files-the-answer-or-writes-nothing": true,
+		"agent-end-window-precedes-any-settle-boundary": true,
+		"every-case-reached-its-moment": true
+	},
+	"all-holds": true,
+	"cases": [
+		{
+			"case": "report-then-sigint",
+			"moment": "report-on-disk",
+			"signal": "SIGINT",
+			"noStall": true,
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 1,
+				"settled": 1
+			},
+			"filesAtDeath": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"exitCode": 130,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 1,
+				"settled": 1
+			},
+			"changeFiles": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": [
+				"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-FeK0Ma/openspec/changes/alpha/d-verify1.md."
+			]
+		},
+		{
+			"case": "report-then-sigkill",
+			"moment": "report-on-disk",
+			"signal": "SIGKILL",
+			"noStall": true,
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 1,
+				"settled": 1
+			},
+			"filesAtDeath": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"exitCode": 137,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 1,
+				"settled": 1
+			},
+			"changeFiles": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": [
+				"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-wAcfBc/openspec/changes/alpha/d-verify1.md."
+			]
+		},
+		{
+			"case": "agent-end-then-sigint",
+			"moment": "answer-recorded",
+			"signal": "SIGINT",
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 130,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"changeFiles": [],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": []
+		},
+		{
+			"case": "agent-end-then-sigterm",
+			"moment": "answer-recorded",
+			"signal": "SIGTERM",
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 143,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 1
+			},
+			"changeFiles": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": [
+				"spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-2lFm0h/openspec/changes/alpha/d-verify1.md."
+			]
+		},
+		{
+			"case": "agent-end-then-sighup",
+			"moment": "answer-recorded",
+			"signal": "SIGHUP",
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 129,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 1
+			},
+			"changeFiles": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": [
+				"spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-92rU6l/openspec/changes/alpha/d-verify1.md."
+			]
+		},
+		{
+			"case": "agent-end-then-sigkill",
+			"moment": "answer-recorded",
+			"signal": "SIGKILL",
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 137,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"changeFiles": [],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": []
+		},
+		{
+			"case": "just-after-agent-end-then-sigkill",
+			"moment": "answer-recorded",
+			"signal": "SIGKILL",
+			"extraMs": 400,
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"exitCode": 137,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"changeFiles": [
+				{
+					"name": "d-verify1.md",
+					"chars": 94
+				}
+			],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": []
+		},
+		{
+			"case": "run-open-then-sigint",
+			"moment": "run-open",
+			"signal": "SIGINT",
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 0,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 130,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 0,
+				"settles": 0,
+				"settled": 0
+			},
+			"changeFiles": [],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": []
+		},
+		{
+			"case": "run-open-then-rpc-abort",
+			"moment": "run-open",
+			"abort": true,
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 0,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 0,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 1
+			},
+			"changeFiles": [],
+			"fallbackFiles": [],
+			"expectedChars": 94,
+			"notices": []
+		},
+		{
+			"case": "huge-at-agent-end-then-sigkill",
+			"moment": "answer-recorded",
+			"signal": "SIGKILL",
+			"body": "<4000095 chars: the partial answer plus filler>",
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [],
+			"exitCode": 137,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"changeFiles": [],
+			"fallbackFiles": [],
+			"expectedChars": 4000095,
+			"notices": []
+		},
+		{
+			"case": "huge-just-after-agent-end-then-sighup",
+			"moment": "answer-recorded",
+			"signal": "SIGHUP",
+			"body": "<4000095 chars: the partial answer plus filler>",
+			"extraMs": 1500,
+			"momentReached": true,
+			"countsAtDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 0
+			},
+			"filesAtDeath": [
+				{
+					"name": "d-verify1.md",
+					"chars": 4000095
+				}
+			],
+			"exitCode": 129,
+			"countsAfterDeath": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 1
+			},
+			"changeFiles": [
+				{
+					"name": "d-verify1.md",
+					"chars": 4000095
+				}
+			],
+			"fallbackFiles": [],
+			"expectedChars": 4000095,
+			"notices": [
+				"spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-mlKnDw/openspec/changes/alpha/d-verify1.md."
+			]
+		}
+	]
+}

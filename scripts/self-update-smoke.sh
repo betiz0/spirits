@@ -35,6 +35,7 @@ set -eu
 OLD_BINARY=${1:?usage: self-update-smoke.sh <old-binary> <new-binary> <expected-version> [managed-manifest] [managed-bundle]}
 NEW_BINARY=${2:?usage: self-update-smoke.sh <old-binary> <new-binary> <expected-version> [managed-manifest] [managed-bundle]}
 EXPECTED_VERSION=${3:?usage: self-update-smoke.sh <old-binary> <new-binary> <expected-version> [managed-manifest] [managed-bundle]}
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 NEW_BINARY_DIR=$(dirname "$NEW_BINARY")
 MANAGED_MANIFEST=${4:-$NEW_BINARY_DIR/spirits-managed-pi-manifest.json}
 MANAGED_BUNDLE=${5:-$NEW_BINARY_DIR/spirits-managed-pi-extension.js}
@@ -111,8 +112,8 @@ for name in $COMPAT_ASSETS; do
 	fi
 done
 
-PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SERVER_ROOT" >"$WORK_DIR/server.log" 2>&1 &
+PORT=$(bun "$SCRIPT_DIR/free-port.ts")
+bun "$SCRIPT_DIR/serve-static.ts" --port "$PORT" --dir "$SERVER_ROOT" >"$WORK_DIR/server.log" 2>&1 &
 SERVER_PID=$!
 BASE_URL="http://127.0.0.1:$PORT"
 

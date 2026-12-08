@@ -10,16 +10,23 @@
 import { expect, test } from "bun:test";
 import {
 	STEP_DEFINITIONS,
+	STEP_NAME_OPSX_VERIFY,
+	STEP_NAME_VERIFY_DEEP,
 	TOOL_NAME_PROMPT_SET,
 	TOOL_NAME_SKILL_DELETE,
 	TOOL_NAME_SKILL_LIST,
 	TOOL_NAME_SKILL_SAVE,
+	VERIFY_REPORT_AUTO_SAVE_PREFIX,
 	VERIFY_REPORT_NOT_VERIFYING_REASON,
 	VERIFY_REPORT_PREFIXES,
 	VERIFY_REPORT_TEMP_PREFIX,
 	VERIFY_REPORT_UNPINNED_NOTICE,
 	VERIFY_REPORT_UNPINNED_REASON,
 	TOOL_NAME_VERIFY_REPORT_SAVE,
+	verifyReportAutoSaveFailedNotice,
+	verifyReportAutoSaveFailedStderrNotice,
+	verifyReportAutoSavedNotice,
+	verifyReportAutoSavedStderrNotice,
 } from "../src/constants.ts";
 import { reportSeriesPattern } from "../src/verify/report-name.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
@@ -56,6 +63,40 @@ test("the reopening guidance names the commands the step table opens a verificat
 	for (const guidance of [VERIFY_REPORT_NOT_VERIFYING_REASON, VERIFY_REPORT_UNPINNED_REASON, VERIFY_REPORT_UNPINNED_NOTICE]) {
 		for (const opener of openers) expect(guidance).toContain(opener);
 	}
+});
+
+// The auto-save covers one series and one step (spec `verification-report-saving` /
+// 深い検証のレポートは spirits が自動で保存する: 既定の検証の系列には書かない), so the table, the step
+// names, and the auto-save's series have to stay the one fact told three times (task 2.1).
+test("the auto-save covers exactly the deep verification's step and series", () => {
+	expect(VERIFY_REPORT_AUTO_SAVE_PREFIX).toBe("d-verify");
+	expect(VERIFY_REPORT_AUTO_SAVE_PREFIX).toBe(VERIFY_REPORT_PREFIXES[STEP_NAME_VERIFY_DEEP]);
+	expect(VERIFY_REPORT_PREFIXES[STEP_NAME_OPSX_VERIFY]).not.toBe(VERIFY_REPORT_AUTO_SAVE_PREFIX);
+	expect(STEP_DEFINITIONS.find((step) => step.name === STEP_NAME_VERIFY_DEEP)?.continuing).toBe(false);
+});
+
+// Task 2.1: the auto-save's own words. Both directions are named in both display routes, and the
+// failure never claims a save that did not happen.
+test("the auto-save notices say where the report went, and say so when it did not", () => {
+	const saved = verifyReportAutoSavedNotice("/plan/changes/alpha/d-verify1.md");
+	expect(saved).toContain("saved automatically");
+	expect(saved).toContain("/plan/changes/alpha/d-verify1.md");
+	expect(verifyReportAutoSavedStderrNotice("/plan/changes/alpha/d-verify1.md")).toContain("d-verify1.md");
+
+	const failed = verifyReportAutoSaveFailedNotice("could not write the report: ENOSPC");
+	expect(failed).toContain("was not saved automatically");
+	expect(failed).toContain("could not write the report: ENOSPC");
+	// The rescue route is named, because the model's save is what fills this in.
+	expect(failed).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	expect(failed).not.toContain("saved automatically to");
+	expect(verifyReportAutoSaveFailedStderrNotice("ENOSPC")).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+});
+
+// d-verify2 C-6: a resolved change directory is CLI output, and the auto-save's notice prints it.
+test("the auto-save notice escapes a path with control characters", () => {
+	const said = verifyReportAutoSavedNotice("/plan/changes/al\u001bpha/d-verify1.md");
+	expect(said).not.toContain("\u001b");
+	expect(said).toContain("\\x1b");
 });
 
 test("the temporary prefix matches neither report series", () => {

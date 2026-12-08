@@ -1,0 +1,90 @@
+# Save-path probes (d-verify1 follow-up questions 1 and 2)
+
+Measured 2026-12-08 with a temporary test file `packages/spirits/test/tmp-save-path-probe.test.ts`
+against the fake host in `test/routing/fake-pi.ts` (deleted after the run; nothing here is a permanent
+test). `bun test test/tmp-save-path-probe.test.ts` exit 0, 3 pass / 0 fail.
+
+Question 1 — in `evidence/tmux/deepauto.json` the plain follow-up input produced `d-verify2.md`. Which
+route wrote it?
+
+Question 2 — the model's save fails and the model never retries. Does anything reach the disk for that
+verification?
+
+## Run
+
+```
+bun test v1.4.2 (744846f84)
+
+test/tmp-save-path-probe.test.ts:
+{"files":["d-verify1.md","d-verify2.md"],"noticesAfterAuto":1,"boundary":0}
+d-verify1: "# Deep verification of alpha\n\n- verdict: PASS\n\nAUTO-ANSWER"
+d-verify2: "# Deep verification of alpha later run\n\nTOOL-BODY\n"
+auto notices: ["spirits: the verification report was saved automatically to /tmp/spirits-save-path-probe-HbToLN/d-verify1.md."]
+(pass) A: the follow-up save in an auto-saved verification is the tool's own write [5.52ms]
+control files: ["d-verify1.md"]
+(pass) A2 (control): a follow-up run that saves nothing is not filed either (one auto-save per verification) [0.67ms]
+run 1 files: []
+run 1 boundary: []
+run 2 files: []
+run 2 boundary: []
+all notices: []
+stderr: []
+(pass) B: a failed model save with no retry leaves that verification with no report at all [0.54ms]
+
+ 3 pass
+ 0 fail
+ 14 expect() calls
+```
+
+## Reading
+
+A mirrors the tmux sequence: a deep verification whose run answers in text and saves nothing
+(`d-verify1.md` = the answer, one auto-save notice), then a plain input in the same verification whose
+run calls `spirits_verify_report_save` with its own body and ends with the text `report complete`.
+`d-verify2.md` holds the tool's argument, byte for byte, and no file holds `report complete`, so the
+tool wrote it. The auto-save spoke once in the whole session and never announced `d-verify2.md`.
+
+A2 is the control that makes A decisive: in the same state minus the tool call — a follow-up run that
+answers in text and saves nothing — nothing is filed, because the auto-save already used its one write
+of the verification (`SaveWindow.autoSaved`, design Decision 6). So in A the auto-save could not have
+written `d-verify2.md` either way.
+
+B fails the model's own save (the change-root resolver errors on the first resolution) and lets the
+model end without retrying. Nothing is written in that run, and nothing is written in a later run of
+the same verification either, even though the resolver succeeds from the second call on — the auto-save
+is not attempted there, it is blocked: `onSaveFailed` sets `SaveWindow.saveAttempted`, and the settle
+gate reads `!window.saveAttempted`. The failure also spends the obligation (`obligation = undefined`),
+so the settle asks for nothing: `run 1 boundary: []`, `run 2 boundary: []`, no notices, no stderr. The
+verification ends with no report on disk.
+
+## The same session's tmux evidence, read for question 1
+
+`openspec/changes/always-save-deep-verify-report/evidence/tmux/deepauto.json`
+
+- `savedReports["d-verify2.md"]` is `"# Deep verification of alpha later run\n\nTMUX-DEEP-SAVED-BODY\n"`,
+  which is the `body` argument the fake model passed to `spirits_verify_report_save`
+  (`laterBodyMatchesFile: true`). The run's final assistant text was `report complete`.
+- `laterScreenTail` carries the call and its result:
+  `spirits_verify_report_save body="# Deep verification of alpha later` and
+  `saved: /tmp/spirits-managed-compat-3Lv92I/openspec/changes/alpha/d-verify2.md`.
+- `saved automatically` appears once in the whole session (`autoScreenTail`: 1, `laterScreenTail`: 0),
+  for `d-verify1.md`.
+
+## Resolution of the second finding (2026-12-08)
+
+The user decided that a deep verification's report must always reach disk, so the probe's B case became
+behavior rather than a documented limit (design Decision 15, tasks section 8, the delta spec, README, and
+bundled skill 1.8):
+
+- `SaveWindow.saveAttempted` is gone. It split into `modelSaved`, set only by a save that succeeded, and
+  `failedBody`, the body the model handed to a save that failed.
+- A run whose explicit save failed files that body at its own run boundary, preferring it over the run's
+  answer, and the same-body refusal stays inside the model's `spirits_verify_report_save`.
+- A run that gets interrupted files its answer at `agent_settled(aborted)`, the boundary an interrupted
+  run does reach (the boundary counts measured in the compat runner: `ends=1`, `settles=0`, `settled=1`).
+- A change directory that cannot hold the report sends it to `<agent dir>/verify-reports/`, naming the
+  path and the reason. Only when both destinations fail does the run end with an unsaved notice, and no
+  run ends silently.
+- The compat verdict `interrupted-run-wrote-no-report` was replaced by `interrupted-run-wrote-its-answer`
+  plus the `failed-explicit-save-*` keys. All 28 verdict keys and `all-holds` are true in evidence sha256
+  `3f4317d94330a37335df964f271474edb41cb5cc2e06846cd30bf6a1de055d0f`.

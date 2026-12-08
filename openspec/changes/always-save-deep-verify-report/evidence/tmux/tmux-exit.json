@@ -1,0 +1,21 @@
+{
+	"measured": "2026-12-08T08:22:55.969Z",
+	"purpose": "U-2: tmux residue after a session that ends properly, and U-1's exit words (/quit vs Ctrl-D vs Ctrl-C)",
+	"inputs": "/tmp/cd9",
+	"s1_quit_command": {
+		"tmuxSession": "d17-q1-8c2ba7ad",
+		"quitCommandExited": true,
+		"processExitCode": 0,
+		"screenTail": "can't find session: d17-q1-8c2ba7ad"
+	},
+	"s2_deep_then_ctrl_d": {
+		"tmuxSession": "d17-q2-20bab251",
+		"answerStreamedBeforeStop": true,
+		"runEndedAfterEscape": true,
+		"reportReachedDisk": true,
+		"quitWithCtrlDExited": true,
+		"processExitCode": 0,
+		"checkExit": 0,
+		"checkOutput": "clean session=d17-q2-20bab251"
+	}
+}

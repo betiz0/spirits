@@ -323,8 +323,9 @@ class HostWithLoadRestrictedActiveTools extends FakePi {
 // load the tool follows the verification step — opened and closed by input, the window intact.
 test("a host that refuses the active set during loading keeps the save tool and stays quiet", async () => {
 	const pi = new HostWithLoadRestrictedActiveTools();
-	// The starter has to be a command pi would really expand, the way the routing's step opening reads it.
-	pi.slashCommands = [slashCommandInfo("opsx-verify", "prompt")];
+	// The starters have to be commands pi would really expand, the way the routing's step opening and
+	// the verify layer's "left the workflow" read do.
+	pi.slashCommands = [slashCommandInfo("opsx-verify", "prompt"), slashCommandInfo("opsx-apply", "prompt")];
 	pi.restricted = true;
 	// (a) The factory finishes: the load window's refusal never reaches it.
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
@@ -343,13 +344,16 @@ test("a host that refuses the active set during loading keeps the save tool and 
 	// (d) The handlers work after the load: one plain input runs through every layer without an error.
 	await pi.fire("input", makeInputEvent("hello"), first.ctx);
 	expect(pi.errors).toEqual([]);
-	// (e) The step's window opens. An extension-sourced starter opens the step without the pin's CLI
-	// reads — the verify handler returns on the source before it pins — and the tool joins the set.
+	// (e) The verification context opens. An extension-sourced starter opens the step without the pin's
+	// CLI reads — the verify handler returns on the source before it pins — and the tool joins the set.
 	await pi.fire("input", makeInputEvent("/opsx-verify", undefined, "extension"), first.ctx);
 	expect(pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
-	// (f) The step's end takes the tool back out: the plain input left the verifying workflow, so the
-	// window closes with it.
+	// (f) A plain input does not close the verification context, whatever it did to the step: the save
+	// tool stays visible and callable, which is the point of the window (always-save-deep-verify-report
+	// task 1.1). The input that starts another workflow is what takes it back out.
 	await pi.fire("input", makeInputEvent("hello"), first.ctx);
+	expect(pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	await pi.fire("input", makeInputEvent("/opsx-apply other"), first.ctx);
 	expect(pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 });
 

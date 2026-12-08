@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { registerDualModelRouting } from "../src/routing/register.ts";
 import { registerVerifyReportSaving } from "../src/verify/register.ts";
 import type { ChangeRootResolver } from "../src/verify/change-root.ts";
-import { asExtensionApi, erasedToolContext, fakeModel, slashCommandInfo } from "./host/fake-pi.ts";
+import { asExtensionApi, assistantMessage, erasedToolContext, fakeModel, slashCommandInfo } from "./host/fake-pi.ts";
 import { AUTO_SELECTION, FakePi, fakeCatalog, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
 
 interface Setup {
@@ -31,6 +31,8 @@ interface Setup {
 	/** The phase the wiring reads; the restore test drives it the way the session record would. */
 	phase: ReturnType<typeof registerDualModelRouting>["phase"];
 	dir: string;
+	/** The report's second destination, outside the change directory (design Decision 15). */
+	fallbackDir: string;
 	ctx: ExtensionContext;
 	notices: string[];
 	stderrLines: string[];
@@ -45,9 +47,12 @@ interface Setup {
 
 async function setup(
 	mode: "tui" | "rpc" | "print" | "json" = "tui",
-	overrides: { resolveChangeRoot?: ChangeRootResolver } = {},
+	overrides: { resolveChangeRoot?: ChangeRootResolver; reportFallbackRoot?: () => string } = {},
 ): Promise<Setup> {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-verify-nudge-"));
+	// The fallback gets its own directory, outside the change: a test that blocks the change still has
+	// somewhere for the report to go, and nothing is written under the agent directory these tests share.
+	const fallbackDir = await mkdtemp(join(tmpdir(), "spirits-verify-nudge-fallback-"));
 	const pi = new FakePi();
 	const routing = registerDualModelRouting(asExtensionApi(pi));
 	const stderrLines: string[] = [];
@@ -62,9 +67,13 @@ async function setup(
 			return { kind: "ok", names: ["alpha", "beta"] };
 		},
 		resolveChangeRoot: overrides.resolveChangeRoot ?? (async () => ({ kind: "ok", changeRoot: dir })),
+		reportFallbackRoot: overrides.reportFallbackRoot ?? (() => fallbackDir),
 		writeStderr: (line) => void stderrLines.push(line),
 	});
-	pi.slashCommands = [slashCommandInfo("opsx-verify", "prompt")];
+	pi.slashCommands = [
+		slashCommandInfo("opsx-verify", "prompt"),
+		slashCommandInfo("skill:sprt-opsx-verify-deep", "skill"),
+	];
 	pi.settings = { defaultProvider: "anthropic", defaultModel: "claude-sonnet-4-5" };
 	const catalog = fakeCatalog({
 		mode,
@@ -76,6 +85,7 @@ async function setup(
 		pi,
 		phase: routing.phase,
 		dir,
+		fallbackDir,
 		ctx: catalog.ctx,
 		notices: catalog.notices,
 		stderrLines,
@@ -87,7 +97,33 @@ async function setup(
 				catalog.ctx,
 			),
 		resolved: () => void pi.route()(makeRequest(), catalog.ctx),
-		dispose: async () => void (await rm(dir, { recursive: true, force: true })),
+		dispose: async () => {
+			await rm(dir, { recursive: true, force: true });
+			await rm(fallbackDir, { recursive: true, force: true });
+		},
+	};
+}
+
+/** End a run with the answer the model gave, the way the host's `agent_end` does. */
+async function endedRun(s: Setup, text: string): Promise<void> {
+	await s.pi.fire("agent_end", { type: "agent_end", messages: [assistantMessage(text)] }, s.ctx);
+}
+
+/**
+ * A change root whose write cannot land: the saver's `mkdir` reaches through `blocked`, which is a
+ * regular file. Stands for the disk-side failures the auto-save has to report honestly.
+ */
+async function blockedRoot(dir: string): Promise<{ resolver: ChangeRootResolver; path: string; clear(): Promise<void> }> {
+	const blocker = join(dir, "blocked");
+	await writeFile(blocker, "not a directory\n");
+	const path = join(blocker, "alpha");
+	return {
+		resolver: async () => ({ kind: "ok", changeRoot: path }),
+		path,
+		clear: async () => {
+			await rm(blocker, { force: true });
+			await mkdir(path, { recursive: true });
+		},
 	};
 }
 
@@ -118,6 +154,117 @@ test("a pinned, unsaved settle nudges once, then notices once, then stays quiet"
 		const third = await s.settle();
 		expect(third.filter((r) => r !== undefined)).toEqual([]);
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNSAVED_NOTICE))).toHaveLength(1);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// The auto-save and the nudge, in the one route (always-save-deep-verify-report section 3)
+// ---------------------------------------------------------------------------
+
+// Spec `verification-report-saving` / 深い検証のレポートは spirits が自動で保存する and
+// / 検証レポートが未保存のまま run が終わったら 1 回だけ督促する (task 3.1, re-read by the user decision that a
+// deep verification always leaves its report on disk): the auto-save's result decides what the settle
+// produces. A deep verification is never nudged, because the report is either written or its loss has
+// just been said with its reason; the nudge stays the default verification's route.
+test("a deep verification neither nudges nor claims a report unsaved when its write landed", async () => {
+	// (a) A deep verification whose auto-save wrote the report: no nudge, and nothing claims it unsaved.
+	const saved = await setup();
+	try {
+		await saved.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), saved.ctx);
+		await endedRun(saved, "the deep report");
+		expect((await saved.settle()).filter(isNudge)).toHaveLength(0);
+		expect(saved.notices.filter((line) => line.includes("not saved"))).toEqual([]);
+		expect(await readdir(saved.dir)).toEqual(["d-verify1.md"]);
+	} finally {
+		await saved.dispose();
+	}
+
+	// (b) A deep verification whose change could not hold the report: the fallback takes it, so the settle
+	// still neither nudges nor calls the verification unsaved (design Decision 15).
+	const base = await mkdtemp(join(tmpdir(), "spirits-verify-nudge-blocked-"));
+	const blocked = await blockedRoot(base);
+	const failed = await setup("tui", { resolveChangeRoot: blocked.resolver });
+	try {
+		await failed.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), failed.ctx);
+		await endedRun(failed, "the deep report");
+		const results = await failed.settle();
+		expect(results.filter(isNudge)).toHaveLength(0);
+		expect(failed.notices.filter((line) => line.includes("not saved"))).toEqual([]);
+		expect(
+			failed.notices.filter((line) => line.includes(join(failed.fallbackDir, "alpha", "d-verify1.md"))),
+		).toHaveLength(1);
+		// The change owns its directory under the fallback root (d-verify2 W-2).
+		expect((await readdir(failed.fallbackDir)).sort()).toEqual(["alpha"]);
+		// Nothing was written under the change's parent: the blocker is still the only thing there.
+		expect(await readdir(base)).toEqual(["blocked"]);
+	} finally {
+		await failed.dispose();
+		await rm(base, { recursive: true, force: true });
+	}
+});
+
+// The continuation of a stopped deep run is a saved verification too: its write ends the run inside the
+// auto-save, so neither the stopped run nor the run that finishes it is asked for a save, and nothing
+// calls the verification unsaved (design Decision 16).
+test("a deep verification continued after a stop neither nudges nor claims a report unsaved", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		await endedRun(s, "# partial report");
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await s.settle()).filter(isNudge)).toHaveLength(0);
+		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNSAVED_NOTICE))).toEqual([]);
+
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		await endedRun(s, "# completed report");
+		const results = await s.settle();
+
+		expect(results.filter(isNudge)).toHaveLength(0);
+		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNSAVED_NOTICE))).toEqual([]);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The one case where a deep verification is told to be incomplete: nowhere would take the report. The
+// user hears the reason and the fact, and the settle does not also ask the model for a save that has
+// just been attempted and lost.
+test("a deep verification whose every destination failed says the report is not on disk, without a nudge", async () => {
+	const base = await mkdtemp(join(tmpdir(), "spirits-verify-nudge-nowhere-"));
+	const blocked = await blockedRoot(base);
+	// A regular file where the fallback directory would be, so both writes fail.
+	const stateBlocker = join(base, "state");
+	await writeFile(stateBlocker, "not a directory\n");
+	const s = await setup("tui", {
+		resolveChangeRoot: blocked.resolver,
+		reportFallbackRoot: () => join(stateBlocker, "unsaved"),
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		await endedRun(s, "the deep report");
+		const results = await s.settle();
+		expect(results.filter(isNudge)).toHaveLength(0);
+		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNSAVED_NOTICE))).toHaveLength(1);
+		expect(s.notices.filter((line) => line.includes("could not"))).toHaveLength(1);
+		expect((await readdir(base)).sort()).toEqual(["blocked", "state"]);
+	} finally {
+		await s.dispose();
+		await rm(base, { recursive: true, force: true });
+	}
+});
+
+// Task 3.2: the default verification keeps the nudge and never gains an auto-save.
+test("the default verification is still nudged and never auto-saved", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify alpha"), s.ctx);
+		await endedRun(s, "a report the model never saved");
+		expect((await s.settle()).filter(isNudge)).toHaveLength(1);
+		// Nothing by the default series and nothing by the deep series either.
+		expect(await readdir(s.dir)).toEqual([]);
 	} finally {
 		await s.dispose();
 	}
@@ -258,6 +405,7 @@ test("the layer subscribes to the lifecycle events and the target section, and t
 	});
 	expect([...alone.handlers.keys()].sort()).toEqual([
 		"agent_before_settle",
+		"agent_end",
 		"agent_settled",
 		"before_agent_start",
 		"input",
@@ -339,9 +487,11 @@ test("a deep verification that settles asking which change says no report was sa
 		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 
 		// The deep verification does not continue: the routing's own settle handler closed the step before
-		// this layer's, so the clarification dies with it.
+		// this layer's, so the clarification dies with it. The verification context does not: the save
+		// tool stays callable and the refusal is the un-pinned one (spec
+		// 検証対象は入力から固定し, シナリオ「継続しない検証の聞き返しでは固定されない」).
 		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
-		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 		const told = s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE));
 		expect(told).toHaveLength(1);
 		expect(told[0]).toContain("/skill:sprt-opsx-verify-deep <change>");
@@ -367,10 +517,12 @@ test("a physical model session that answers an un-named verification is told onc
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("alpha"), s.ctx);
-		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		// The step is closed and the answer cannot fix a target; the verification context stays open,
+		// so the save tool is still visible (always-save-deep-verify-report task 1.3).
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toHaveLength(1);
 		// The opening line read the list once for the auto-select (several changes, so nothing
-		// pinned); the answer itself never reached the pin: the window was already closed.
+		// pinned); the answer itself never reached the pin: the step was already closed.
 		expect(s.listCalls()).toBe(1);
 		expect(await readdir(s.dir)).toEqual([]);
 
@@ -405,7 +557,9 @@ test("the un-pinned close goes to stderr in stdout modes and stays silent on an 
 		// The abort says nothing beyond the candidates the opening line already showed.
 		expect(aborted.notices.filter((line) => line.includes(VERIFY_REPORT_UNPINNED_NOTICE))).toEqual([]);
 		expect(aborted.stderrLines.filter((line) => line === VERIFY_REPORT_UNPINNED_STDERR_NOTICE)).toEqual([]);
-		expect(aborted.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		// An abort ends the run and its step; the verification context, and with it the save tool, does
+		// not close on it (spec 検証のコンテキストのあいだ, シナリオ「中断したあとも呼べる」).
+		expect(aborted.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 	} finally {
 		await aborted.dispose();
 	}

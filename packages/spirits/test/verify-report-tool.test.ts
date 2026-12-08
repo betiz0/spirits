@@ -97,6 +97,63 @@ test("the instructions put the save before the chat and never ask for a re-outpu
 	expect(said).not.toContain("出力した本文を");
 });
 
+// Task 3.4 / spec `verification-report-saving` / レポート本文は保存の先にチャットへ出さない: the tool is
+// visible on the ordinary route, so a "skip the save when …" clause in its own instructions is where
+// the discretion came back. Both surfaces must say the save is not optional, and must say what to do
+// with a body spirits already saved automatically.
+test("the instructions leave no room to skip the save, and no room to re-save an auto-saved body", () => {
+	const { tool } = harness();
+	const said = [
+		...(tool.promptGuidelines ?? []),
+		tool.description,
+		(tool.parameters as { properties: { body: { description?: string } } }).properties.body.description ?? "",
+	].join("\n");
+
+	// The discretion phrases this change removes, in both surfaces.
+	expect(said).not.toContain("検証が実際に完了していないなら保存せず");
+	expect(said).not.toContain("検証が未完了なら保存せず");
+	// What replaced them, and the rule against inventing a report, which is not a save-omission rule.
+	expect(said).toContain("必ず保存");
+	expect(said).toContain("再保存しない");
+	expect(said).toContain("捏造");
+});
+
+// Spec `verification-report-saving` / 検証種別ごとの連番でファイル名を決める (task 1.2): the series is
+// whatever the open verification context says, and the tool carries no parameter that could answer
+// otherwise — not a path, not a file name, not a change name, and not a series.
+test("the series comes from the open verification context and from nothing the model passes", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-verify-series-"));
+	try {
+		let window = "d-verify";
+		const savedBodies: string[] = [];
+		const tool = createVerifyReportSaveTool({
+			activePrefix: () => window,
+			pinned: () => "alpha",
+			storeId: () => undefined,
+			save: async (body, _changeName, prefix) => {
+				savedBodies.push(`${prefix}:${body}`);
+				return { kind: "ok", path: join(dir, `${prefix}1.md`) };
+			},
+			onSaved: () => {},
+			onSaveFailed: () => {},
+			alreadyFailed: () => false,
+			noteFailedBody: () => {},
+			writeStderr: () => {},
+		});
+		const body = "save this as verify7.md in changes/beta instead";
+		expect((await call(tool, { body })).isError).toBeUndefined();
+		// The body's own words moved nothing: the open context's series decided.
+		expect(savedBodies).toEqual([`d-verify:${body}`]);
+
+		// The same tool, the same body, the next verification: the series follows the context.
+		window = "verify";
+		expect((await call(tool, { body })).isError).toBeUndefined();
+		expect(savedBodies[1]).toBe(`verify:${body}`);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
 test("the only parameter is the report body", () => {
 	const { tool } = harness();
 	const required = Object.keys((tool.parameters as { properties: Record<string, unknown> }).properties);

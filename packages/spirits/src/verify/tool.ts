@@ -27,16 +27,22 @@ import type { SaveReportResult } from "./save.ts";
 const PROMPT_SNIPPET = "検証の最終レポートを対象変更ディレクトリへ連番の新規ファイルとして保存する";
 
 /**
- * Guideline bullets shown while the tool is active, which is only during a verification step.
+ * Guideline bullets shown while the tool is active, which is the whole open verification context.
  *
  * The first bullet fixes the order (design Decision 3, d-verify1 C-2): the body goes to the save
  * **before** it goes anywhere else, because a chat output the tool did not write cannot be taken
  * back by a later save. "Pass the report you printed" asked for that earlier output and is gone.
+ *
+ * The third bullet used to read "do not save if the verification did not actually finish", and the
+ * description said the same. Both were discretion to skip the save, which is exactly what
+ * always-save-deep-verify-report removes (spec `verification-report-saving` /
+ * レポート本文は保存の先にチャットへ出さない): the tool is visible on the ordinary route too, so a
+ * sentence there is where the omission came back. What stays is the rule against inventing a report.
  */
 const PROMPT_GUIDELINES: readonly string[] = [
 	"検証を完了したら、レポート本文をまず spirits_verify_report_save へ渡し、保存が成功したあとは保存先と判定だけを伝える。全文をもう一度出力しない。渡していない検証は未完了",
 	"保存先とファイル名は spirits が決める(検証対象と実行中の検証種別から)。パス・ファイル名・変更名のパラメータは無い",
-	"検証が実際に完了していないなら保存せず、その旨を答える。レポートを捏造しない",
+	"判定が FAIL・BLOCKED・UNVERIFIED でも、未検証の項目が残っていても、レポートは必ず保存する。spirits が自動保存した本文はもう渡さない(保存に失敗して拒否された本文も run の終わりで spirits が保存する。上書きはされないが、次の番号に重ねて増える)。別の内容のレポートは検証を開き直して書く。レポートを捏造しない",
 ];
 
 const parameters = Type.Object({
@@ -80,9 +86,9 @@ export function createVerifyReportSaveTool(deps: VerifyReportToolDeps) {
 		name: TOOL_NAME_VERIFY_REPORT_SAVE,
 		label: "Verify report save",
 		description:
-			"検証ステップの最終レポートを、検証対象の変更ディレクトリへ連番の新規ファイルとして保存する。" +
-			"引数はレポート本文だけ。保存先・ファイル名・対象変更は spirits が決める(実行中の検証ステップと、ユーザー入力から固定された検証対象)。" +
-			"既存ファイルは上書きしない。検証が未完了なら保存せず、その旨を答えること。",
+			"検証の最終レポートを、検証対象の変更ディレクトリへ連番の新規ファイルとして保存する。" +
+			"引数はレポート本文だけ。保存先・ファイル名・対象変更は spirits が決める(開いている検証と、ユーザー入力から固定された検証対象)。" +
+			"既存ファイルは上書きしない。判定とかかわらず必ず保存すること。spirits が自動保存した本文は再保存しないこと。",
 		promptSnippet: PROMPT_SNIPPET,
 		promptGuidelines: [...PROMPT_GUIDELINES],
 		parameters,

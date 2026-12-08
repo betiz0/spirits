@@ -18,6 +18,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 VERIFY="$SCRIPT_DIR/tmux-verify.sh"
+SERVE_STATIC="$SCRIPT_DIR/serve-static.ts"
 
 if ! command -v tmux >/dev/null 2>&1 || ! command -v strace >/dev/null 2>&1; then
 	if [[ -n ${CI:-} ]]; then
@@ -222,13 +223,7 @@ kill_all_session_members() { # pane pid
 }
 
 free_port() {
-	python3 - <<'PY'
-import socket
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-print(s.getsockname()[1])
-s.close()
-PY
+	bun "$SCRIPT_DIR/free-port.ts"
 }
 
 test_port_listening() { # port
@@ -628,14 +623,10 @@ case_extend_after_deadline() {
 
 case_temp_and_port_released() {
 	case_dir temp-and-port-released
-	if ! command -v python3 >/dev/null 2>&1; then
-		skip "python3 is not available"
-		return 0
-	fi
 	local port
 	port=$(free_port)
 	start_run "$CASE_DIR/run.log" --session port --port "$port" \
-		-- python3 -m http.server "$port" --bind 127.0.0.1
+		-- bun "$SERVE_STATIC" --port "$port"
 	assert_eq "run starts" 0 "$?"
 	local i
 	for ((i = 0; i < 50; i++)); do
@@ -780,14 +771,10 @@ case_check_pid_reuse_not_residue() {
 
 case_check_port_residue() {
 	case_dir check-port-residue
-	if ! command -v python3 >/dev/null 2>&1; then
-		skip "python3 is not available"
-		return 0
-	fi
 	local port
 	port=$(free_port)
 	start_run "$CASE_DIR/run.log" --session portres --port "$port" \
-		-- python3 -m http.server "$port" --bind 127.0.0.1
+		-- bun "$SERVE_STATIC" --port "$port"
 	assert_eq "run starts" 0 "$?"
 	local i
 	for ((i = 0; i < 50; i++)); do

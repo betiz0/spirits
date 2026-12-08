@@ -1,0 +1,165 @@
+{
+	"measured": "2026-12-08T08:38:26.190Z",
+	"purpose": "d-verify3 W-1 / W-2 re-measurement after design Decision 17, plus U-1 (idle Ctrl-C) and U-2 (tmux residue after /exit)",
+	"inputs": "/tmp/cd10",
+	"provider": {
+		"partial": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-D17-PARTIAL-ANSWER\n",
+		"continued": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nTMUX-D17-CONTINUED-ANSWER\n",
+		"stallMs": 30000
+	},
+	"s1_retry_exhausted_then_continue": {
+		"tmuxSession": "d17-s1-f42a6b63",
+		"answerStreamedBeforeStop": true,
+		"runEndedWithoutInput": true,
+		"continuationReportWritten": true,
+		"noticeLinesAfterStop": [],
+		"noticeLinesAfterRunEnd": [
+			"spirits: the verification run did not complete; the version it reached was saved to"
+		],
+		"noticeLinesAfterContinue": [
+			"spirits: the verification run did not complete; the version it reached was saved to",
+			"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-i9pMpT/openspec/changes/alpha/d-verify2.md."
+		],
+		"probeCountsAfterStop": {
+			"runs": 1,
+			"ends": [],
+			"settles": [],
+			"settled": []
+		},
+		"probeCountsAfterContinue": {
+			"runs": 2,
+			"ends": [
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				}
+			],
+			"settles": [
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "error"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				}
+			],
+			"settled": [
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				}
+			]
+		},
+		"savedReports": {
+			"d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-D17-PARTIAL-ANSWER\n",
+			"d-verify2.md": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nTMUX-D17-CONTINUED-ANSWER\n"
+		},
+		"partialIsAFile": true,
+		"continuedIsAFile": true,
+		"exitCode": 0,
+		"checkExit": 0,
+		"checkOutput": "clean session=d17-s1-f42a6b63"
+	},
+	"s2_reload_then_continue": {
+		"tmuxSession": "d17-s2-1ac5a12f",
+		"answerStreamedBeforeStop": true,
+		"runEndedAfterEscape": true,
+		"reloadSettled": true,
+		"continuationReportWritten": true,
+		"noticeLinesAfterStop": [],
+		"noticeLinesAfterReload": [],
+		"noticeLinesAfterContinue": [
+			"spirits: the deep verification of \"alpha\" is still waiting for its continuation; the next answer in this session will be saved as its report.",
+			"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-CFe0dc/openspec/changes/alpha/d-verify2.md."
+		],
+		"probeCountsAfterStop": {
+			"runs": 1,
+			"ends": [],
+			"settles": [],
+			"settled": []
+		},
+		"probeCountsAfterContinue": {
+			"runs": 2,
+			"ends": [
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "aborted"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				}
+			],
+			"settles": [
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				}
+			],
+			"settled": [
+				{
+					"aborted": true
+				},
+				{
+					"aborted": false
+				}
+			]
+		},
+		"savedReports": {
+			"d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-D17-PARTIAL-ANSWER\n",
+			"d-verify2.md": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nTMUX-D17-CONTINUED-ANSWER\n"
+		},
+		"partialIsAFile": true,
+		"continuedIsAFile": true,
+		"reloadScreenTail": " Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-D17-PARTIAL-ANSWER\n Operation aborted\n Reloaded keybindings, extensions, skills, prompts, themes, and context files\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-CFe0dc\n6.6%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+		"exitCode": 0,
+		"checkExit": 0,
+		"checkOutput": "clean session=d17-s2-1ac5a12f"
+	},
+	"s3_idle_ctrl_c": {
+		"tmuxSession": "d17-s3-4df47d11",
+		"idleBeforePresses": true,
+		"pressesFarApartKeptIt": true,
+		"twoPressesInsideWindowExited": true,
+		"processExitCode": 0,
+		"screenAfterFarApartTail": "sprt-opsx-verify-deep\n[Extensions]\n  custom-provider.ts, spirits-extension.js, verify-report-probe.ts\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-JduuiI\n0.0%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+		"checkExit": 0,
+		"checkOutput": "clean session=d17-s3-4df47d11"
+	}
+}

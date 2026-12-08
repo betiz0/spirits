@@ -1,0 +1,205 @@
+{
+	"generatedAt": "2026-12-08T04:10:14.643Z",
+	"command": "one RPC session, seven stages, pi 1.8.0 + the working tree's bundle",
+	"providerRequests": [
+		{
+			"kind": "text",
+			"respondedAt": 1017,
+			"closedAt": null
+		},
+		{
+			"kind": "text",
+			"respondedAt": 1225,
+			"closedAt": null
+		},
+		{
+			"kind": "text",
+			"respondedAt": 1425,
+			"closedAt": 2550
+		},
+		{
+			"kind": "text",
+			"respondedAt": 4057,
+			"closedAt": null
+		},
+		{
+			"kind": "text",
+			"respondedAt": null,
+			"closedAt": 8063
+		},
+		{
+			"kind": "text",
+			"respondedAt": 9571,
+			"closedAt": null
+		},
+		{
+			"kind": "tool-call",
+			"respondedAt": 9579,
+			"closedAt": null
+		},
+		{
+			"kind": "text",
+			"respondedAt": 9719,
+			"closedAt": null
+		}
+	],
+	"stages": {
+		"A-fb-beta": {
+			"at": {
+				"alpha": {},
+				"beta": {},
+				"fallback": {},
+				"counts": {
+					"runs": 0,
+					"ends": 0,
+					"settles": 0,
+					"settled": 0
+				}
+			},
+			"notices": [
+				"spirits: the change could not hold the verification report (could not write the report: EACCES: permission denied, open '/tmp/spirits-managed-compat-OPYSd6/openspec/changes/beta/.spirits-verify-report-b082aaaf-fe28-41b8-ad1b-ee25c57e088f.tmp'); it was saved to /tmp/spirits-managed-compat-OPYSd6/managed-pi/agent/verify-reports/d-verify1.md outside the change."
+			],
+			"toolResults": []
+		},
+		"B-fb-alpha": {
+			"at": {
+				"alpha": {},
+				"beta": {},
+				"fallback": {
+					"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE"
+				},
+				"counts": {
+					"runs": 1,
+					"ends": 1,
+					"settles": 1,
+					"settled": 1
+				}
+			},
+			"notices": [
+				"spirits: the change could not hold the verification report (could not write the report: EACCES: permission denied, open '/tmp/spirits-managed-compat-OPYSd6/openspec/changes/alpha/.spirits-verify-report-0d3a1c6d-3b33-438d-b19c-5e84e6657b9f.tmp'); it was saved to /tmp/spirits-managed-compat-OPYSd6/managed-pi/agent/verify-reports/d-verify2.md outside the change."
+			],
+			"toolResults": []
+		},
+		"C-abort-streamed": {
+			"at": {
+				"alpha": {},
+				"beta": {},
+				"fallback": {
+					"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE",
+					"d-verify2.md": "65b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-FALLBACK-A"
+				},
+				"counts": {
+					"runs": 2,
+					"ends": 2,
+					"settles": 2,
+					"settled": 2
+				}
+			},
+			"notices": [
+				"spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-OPYSd6/openspec/changes/alpha/d-verify1.md."
+			],
+			"toolResults": []
+		},
+		"D-continue": {
+			"at": {
+				"alpha": {
+					"d-verify1.md": "71b:# Deep verification of alpha\\n\\n- verdict: unknown (stopped)\\n\\n"
+				},
+				"beta": {},
+				"fallback": {
+					"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE",
+					"d-verify2.md": "65b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-FALLBACK-A"
+				},
+				"counts": {
+					"runs": 4,
+					"ends": 4,
+					"settles": 3,
+					"settled": 4
+				}
+			},
+			"notices": [],
+			"toolResults": []
+		},
+		"E-abort-empty": {
+			"at": {
+				"alpha": {
+					"d-verify1.md": "71b:# Deep verification of alpha\\n\\n- verdict: unknown (stopped)\\n\\n"
+				},
+				"beta": {},
+				"fallback": {
+					"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE",
+					"d-verify2.md": "65b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-FALLBACK-A"
+				},
+				"counts": {
+					"runs": 4,
+					"ends": 4,
+					"settles": 3,
+					"settled": 4
+				}
+			},
+			"notices": [],
+			"toolResults": []
+		},
+		"F-continue": {
+			"at": {
+				"alpha": {
+					"d-verify1.md": "71b:# Deep verification of alpha\\n\\n- verdict: unknown (stopped)\\n\\n"
+				},
+				"beta": {},
+				"fallback": {
+					"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE",
+					"d-verify2.md": "65b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-FALLBACK-A"
+				},
+				"counts": {
+					"runs": 6,
+					"ends": 6,
+					"settles": 4,
+					"settled": 6
+				}
+			},
+			"notices": [],
+			"toolResults": []
+		},
+		"G-save": {
+			"at": {
+				"alpha": {
+					"d-verify1.md": "71b:# Deep verification of alpha\\n\\n- verdict: unknown (stopped)\\n\\n"
+				},
+				"beta": {},
+				"fallback": {
+					"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE",
+					"d-verify2.md": "65b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-FALLBACK-A"
+				},
+				"counts": {
+					"runs": 7,
+					"ends": 6,
+					"settles": 4,
+					"settled": 6
+				}
+			},
+			"notices": [],
+			"toolResults": [
+				"saved: /tmp/spirits-managed-compat-OPYSd6/openspec/changes/alpha/d-verify2.md\n\n# Deep verification of alpha\n\n- verdict: PASS\n\nV2-COMPLETE\n"
+			]
+		}
+	},
+	"final": {
+		"alpha": {
+			"d-verify1.md": "71b:# Deep verification of alpha\\n\\n- verdict: unknown (stopped)\\n\\n",
+			"d-verify2.md": "59b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-COMPLETE\\n"
+		},
+		"beta": {},
+		"fallback": {
+			"d-verify1.md": "63b:# Deep verification of beta\\n\\n- verdict: FAIL\\n\\nV2-FALLBACK-BE",
+			"d-verify2.md": "65b:# Deep verification of alpha\\n\\n- verdict: PASS\\n\\nV2-FALLBACK-A"
+		},
+		"counts": {
+			"runs": 7,
+			"ends": 7,
+			"settles": 5,
+			"settled": 7
+		}
+	},
+	"exitCode": 0,
+	"stderrTail": ""
+}

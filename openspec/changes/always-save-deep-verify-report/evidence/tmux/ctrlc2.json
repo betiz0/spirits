@@ -1,0 +1,145 @@
+{
+  "measured": "2026-12-08T06:46:39.934Z",
+  "purpose": "task 9.8: Ctrl-C in the interactive TUI during a deep verification, and the continuation after the stop (design Decision 16)",
+  "inputs": "/tmp/cd8",
+  "provider": {
+    "partial": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n",
+    "continued": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nTMUX-CTRLC-CONTINUED-ANSWER\n",
+    "stallMs": 30000
+  },
+  "note": "the fake provider holds the streamed response open, so Ctrl-C lands while the run is in flight; the TUI then offers a retry, which each session handles differently",
+  "s1_stop_wait_then_continue": {
+    "tmuxSession": "ctrlc-s1-3e43f63c",
+    "answerStreamedBeforeStop": true,
+    "reportAfterStop": true,
+    "runEndedWithoutInput": false,
+    "continuationReportWritten": false,
+    "noticeLinesAfterStop": [],
+    "noticeLinesAfterRunEnd": [],
+    "noticeLinesAfterContinue": [
+      "spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-aZm17n/openspec/changes/alpha/d-verify1.md."
+    ],
+    "probeCountsAfterStop": {
+      "runs": 1,
+      "ends": 0,
+      "settles": 0,
+      "settled": []
+    },
+    "probeCountsAfterContinue": {
+      "runs": 1,
+      "ends": 5,
+      "settles": 1,
+      "settled": [
+        {
+          "aborted": false
+        }
+      ]
+    },
+    "savedReports": {
+      "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n"
+    },
+    "partialIsAFile": true,
+    "continuedIsAFile": false,
+    "stopScreenTail": "[Extensions]\n  custom-provider.ts, spirits-extension.js, verify-report-probe.ts\n [skill] sprt-opsx-verify-deep (ctrl+o to expand)\n alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n── ⠋ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-aZm17n\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "continueScreenTail": " Error: Retry failed after 3 attempts: ECONNRESET: The socket connection was\n closed unexpectedly. For more information, pass `verbose: true` in the second\n argument to fetch()\n 続けて TMUX-CTRLC-CONTINUE\n Deep verification of alpha\n - verdict: PASS (continued)\n TMUX-CTRLC-CONTINUED-ANSWER\n spirits: the verification report was saved automatically to\n /tmp/spirits-managed-compat-aZm17n/openspec/changes/alpha/d-verify1.md.\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-aZm17n\n↑2 ↓2 0.0%/128k (auto)                         (compat-fake) fake-model • medium\n[off]"
+  },
+  "s2_stop_escape_then_continue": {
+    "tmuxSession": "ctrlc-s2-d08443ea",
+    "answerStreamedBeforeStop": true,
+    "reportAfterStop": true,
+    "runEndedAfterEscape": true,
+    "continuationReportWritten": true,
+    "noticeLinesAfterStop": [],
+    "noticeLinesAfterEscape": [
+      "spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-xKiSVC/openspec/changes/alpha/d-verify1.md."
+    ],
+    "noticeLinesAfterContinue": [
+      "spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-xKiSVC/openspec/changes/alpha/d-verify1.md.",
+      "spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-xKiSVC/openspec/changes/alpha/d-verify2.md."
+    ],
+    "probeCountsAfterStop": {
+      "runs": 1,
+      "ends": 0,
+      "settles": 0,
+      "settled": []
+    },
+    "probeCountsAfterContinue": {
+      "runs": 2,
+      "ends": 2,
+      "settles": 1,
+      "settled": [
+        {
+          "aborted": true
+        },
+        {
+          "aborted": false
+        }
+      ]
+    },
+    "savedReports": {
+      "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n",
+      "d-verify2.md": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nTMUX-CTRLC-CONTINUED-ANSWER\n"
+    },
+    "partialIsAFile": true,
+    "continuedIsAFile": true,
+    "escapeScreenTail": " alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n Operation aborted\n spirits: the verification run was interrupted; its report was saved to\n /tmp/spirits-managed-compat-xKiSVC/openspec/changes/alpha/d-verify1.md.\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-xKiSVC\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "continueScreenTail": " Operation aborted\n spirits: the verification run was interrupted; its report was saved to\n /tmp/spirits-managed-compat-xKiSVC/openspec/changes/alpha/d-verify1.md.\n 続けて TMUX-CTRLC-CONTINUE\n Deep verification of alpha\n - verdict: PASS (continued)\n TMUX-CTRLC-CONTINUED-ANSWER\n spirits: the verification report was saved automatically to\n /tmp/spirits-managed-compat-xKiSVC/openspec/changes/alpha/d-verify2.md.\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-xKiSVC\n↑2 ↓2 0.0%/128k (auto)                         (compat-fake) fake-model • medium\n[off]"
+  },
+  "s3_stop_then_ctrl_c_to_quit": {
+    "tmuxSession": "ctrlc-s3-0e58a8f3",
+    "answerStreamedBeforeStop": true,
+    "ctrlCPresses": [
+      {
+        "index": 1,
+        "idleBefore": false,
+        "exit": null,
+        "tail": "── ⠧ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 2,
+        "idleBefore": false,
+        "exit": null,
+        "tail": "── ⠧ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 3,
+        "idleBefore": false,
+        "exit": null,
+        "tail": "── ⠦ Retrying (1/3) in 2s... (escape to cancel) ────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 4,
+        "idleBefore": false,
+        "exit": null,
+        "tail": "── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 5,
+        "idleBefore": false,
+        "exit": null,
+        "tail": "── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 6,
+        "idleBefore": false,
+        "exit": null,
+        "tail": "── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      }
+    ],
+    "processExitCode": null,
+    "savedReports": {
+      "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n"
+    },
+    "partialIsAFile": true,
+    "noticeLines": [],
+    "probeCounts": {
+      "runs": 1,
+      "ends": 1,
+      "settles": 0,
+      "settled": []
+    },
+    "quitScreenTail": " alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n Error: ECONNRESET: The socket connection was closed unexpectedly. For more\n information, pass `verbose: true` in the second argument to fetch()\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n── ⠸ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-NgyISS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "checkExit": 1,
+    "checkOutput": "residue session=ctrlc-s3-0e58a8f3 kind=process id=3850434 reason=scope-pane\nresidue session=ctrlc-s3-0e58a8f3 kind=scope id=tmux-spawn-a7d28692-fba2-442e-9491-925096968c19.scope reason=procs-remain\nresidue session=ctrlc-s3-0e58a8f3 kind=temp id=/tmp/spirits-verify.NDV90y reason=exists"
+  }
+}

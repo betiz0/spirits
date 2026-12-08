@@ -79,6 +79,17 @@ export interface VerifyPin {
 	autoSelect(): Promise<AutoSelectOutcome>;
 	/** Drop the pin and its store (session start, step end). A restored step starts un-pinned. */
 	clear(): void;
+	/**
+	 * Put a target the session recorded back, with the store it was pinned under, and take the held store
+	 * when the record carried none.
+	 *
+	 * A runtime that came back into a verification waiting for its continuation has no input line to read the
+	 * target from and no open step to pin from, so the session record is the only place the target can come
+	 * from (design Decision 17). Unlike `offer`, this does not consult the change list: the name was already
+	 * chosen by a run that read it. Frozen like a pinned target: a pin that already stands does not move
+	 * for a record.
+	 */
+	restore(name: string, recordedStore?: string): void;
 }
 
 /**
@@ -149,6 +160,13 @@ export function createVerifyPin(deps: { listChangeNames: (storeId?: string) => P
 				return { kind: "selected", name: only };
 			}
 			return { kind: "candidates", names };
+		},
+		restore(name, recordedStore) {
+			// A target already chosen is the verification's and does not move for a record, the same rule
+			// `offer` follows (d-verify1 C-1).
+			if (pinned !== undefined) return;
+			pinned = name;
+			storeId = recordedStore ?? heldStore;
 		},
 		clear() {
 			pinned = undefined;

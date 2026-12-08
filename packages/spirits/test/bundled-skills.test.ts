@@ -481,16 +481,65 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.6"');
+	expect(content).toContain('version: "1.11"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
 	expect(body).not.toContain("新的");
-	// Every report with a verdict is saved; only a refusal skips it, and a refusal is not retried.
+	// Every report with a verdict is saved; only a refusal or spirits' own auto-save skips it, and a
+	// refusal is not retried.
 	const save = section(body, "## レポートの保存", "\n## ");
 	expect(save).toContain("完了した検証のレポート");
-	expect(save).toContain("拒否した場合だけ");
+	expect(save).toContain("自動保存した場合だけ");
 	expect(save).toContain("再試行しない");
+	// spec `sprt-opsx-verify-deep` / 判定と未検証にかかわらずレポートを保存する (added by
+	// always-save-deep-verify-report): the obligation is stated unconditionally, and the auto-save is
+	// explained with the rule not to write it twice.
+	expect(save).toContain("保存は検証の一部であり、判定が保存するかどうかを決めない");
+	expect(save).toContain("run の終端（`agent_end`）で自動保存する");
+	expect(save).toContain("既定の `/opsx-verify` ではしない");
+	expect(save).toContain("もう渡さない");
+	expect(save).toContain("次の番号");
+	expect(save).toContain("未保存・未完了として報告しない");
+	// The branch that replaced "output the body whenever the tool refused": a body reaches the screen
+	// only when a save was refused or failed, and an interrupted or empty run saves on in the window
+	// that stayed open.
+	expect(save).toContain("保存が拒否されたとき、または保存が失敗したときだけ");
+	expect(save).toContain("自動保存が成功したときは何も出さない");
+	// design Decision 15 and 17: a run that did not finish has its answer filed too, with how it ended carried
+	// by the notice alone, and only an empty run writes nothing. The window stays open, so a later run can add
+	// a report, and the host's verdict (not the abort flag) is what says "did not finish".
+	expect(save).toContain("終わらなかった run の応答も自動保存される");
+	expect(save).toContain("完了していない版である");
+	expect(save).toContain("空応答では何も書かれない");
+	expect(save).toContain("検証の窓は閉じていない");
+	// The change directory is not the last word: the state directory takes the report and the notice
+	// names that path, and only a double failure is reported as unsaved.
+	expect(save).toContain("~/.spirits/agent/verify-reports/<変更名>/");
+	expect(save).toContain("変更の外");
+	// d-verify2 W-1 / W-3 (design Decision 16): a stopped run marks its verification as waiting for the
+	// continuation, so the completed report of a "続けて" reaches the disk, and the write's only loss is a
+	// process that dies inside it.
+	expect(save).toContain("続きを待っている");
+	expect(save).toContain("次の番号として自動保存される");
+	expect(save).toContain("その run も終わらなかったら印は残る");
+	// d-verify3 W-2: the mark hangs on "the run did not finish", told by the host's verdict, and the
+	// Ctrl-C path whose automatic retries were exhausted is named in it.
+	expect(save).toContain("「終わらなかった」は host の判定で決まる");
+	expect(save).toContain("agent_settled` が中断でないと読む run も入る");
+	expect(save).toContain("完成版が既に disk にある検証で後の run が失敗しても印は立たない");
+	// d-verify3 S-1 / S-2: the accepted cost and `/reload` are said in the skill in the same words the
+	// spec, the design, and the README use, so the model reading the skill cannot conclude otherwise.
+	expect(save).toContain("代償として、印の立ったあとの無関係な入力の応答も保存される");
+	expect(save).toContain("印は `/reload` をまたぐ");
+	// The announcement of a restored mark rides the input that continues: a notify spoken while the TUI
+	// rebuilds its chat at session start is never drawn (`evidence/tmux/ctrlc3.json` s2).
+	expect(save).toContain("続きの入力のときに出る");
+	expect(save).toContain("セッションの開始・ツリー移動");
+	expect(save).toContain("プロセスが書き込みの最中に死んだときだけレポートは残らない");
+	expect(save).toContain("両方の書き先が書けないときだけ");
+	// A failed save is not retried by the model, because spirits files that body at the run's end.
+	expect(save).toContain("run の終わりで spirits がその本文を保存する");
 	expect(save).toContain("従来どおり本文の出力で終わる");
 	// spec `sprt-opsx-verify-deep` / レポートを先に保存し保存済み本文をモード分担で表示する: the save
 	// comes first, the screen report is the saved body shown by the mode split, and the full text is

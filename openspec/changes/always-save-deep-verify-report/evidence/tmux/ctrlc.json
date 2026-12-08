@@ -1,0 +1,74 @@
+{
+  "measured": "2026-12-08T06:40:43.204Z",
+  "purpose": "task 9.8: interactive Ctrl-C in the TUI during a deep verification run, and the continuation after the stop (design Decision 16)",
+  "inputs": "/tmp/cd8",
+  "providerAnswer": {
+    "partial": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n",
+    "continued": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nTMUX-CTRLC-CONTINUED-ANSWER\n",
+    "stallMs": 25000
+  },
+  "path1": {
+    "tmuxSession": "ctrlc-continue-689d5197",
+    "command": "/skill:sprt-opsx-verify-deep alpha TMUX-CTRLC-DEEP",
+    "answerStreamedBeforeStop": true,
+    "interruptedReportAppeared": true,
+    "continuationReportAppeared": false,
+    "stopNoticeLines": [],
+    "continueNoticeLines": [
+      "spirits: the verification report was saved automatically to"
+    ],
+    "savedReports": {
+      "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n"
+    },
+    "partialFileIsTheAnswer": true,
+    "continuedFileIsTheAnswer": false,
+    "interruptedNoticeFound": false,
+    "howEnded": "ctrl-d",
+    "runExit": 0,
+    "checkExit": 0,
+    "checkOutput": "clean session=ctrlc-continue-689d5197",
+    "beforeStopTail": " [skill] sprt-opsx-verify-deep (ctrl+o to expand)\n alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-fLDH4k\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "stopScreenTail": " alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n Error: ECONNRESET: The socket connection was closed unexpectedly. For more\n information, pass `verbose: true` in the second argument to fetch()\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n── ⠋ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-fLDH4k\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "continueScreenTail": " TMUX-CTRLC-PARTIAL-ANSWER\n Error: ECONNRESET: The socket connection was closed unexpectedly. For more\n information, pass `verbose: true` in the second argument to fetch()\n 続けて TMUX-CTRLC-CONTINUE\n Deep verification of alpha\n - verdict: PASS (continued)\n TMUX-CTRLC-CONTINUED-ANSWER\n spirits: the verification report was saved automatically to\n /tmp/spirits-managed-compat-fLDH4k/openspec/changes/alpha/d-verify1.md.\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-fLDH4k\n↑2 ↓2 0.0%/128k (auto)                         (compat-fake) fake-model • medium\n[off]",
+    "bootTail": "────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-fLDH4k\n0.0%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+  },
+  "path2": {
+    "tmuxSession": "ctrlc-quit-6d342551",
+    "command": "/skill:sprt-opsx-verify-deep alpha TMUX-CTRLC-DEEP",
+    "answerStreamedBeforeStop": true,
+    "ctrlCPresses": [
+      {
+        "index": 1,
+        "aliveBefore": true,
+        "screenTail": " TMUX-CTRLC-PARTIAL-ANSWER\n── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-a6G99O\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 2,
+        "aliveBefore": true,
+        "screenTail": " TMUX-CTRLC-PARTIAL-ANSWER\n── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-a6G99O\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 3,
+        "aliveBefore": true,
+        "screenTail": " information, pass `verbose: true` in the second argument to fetch()\n── ⠋ Retrying (1/3) in 2s... (escape to cancel) ────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-a6G99O\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      },
+      {
+        "index": 4,
+        "aliveBefore": true,
+        "screenTail": " TMUX-CTRLC-PARTIAL-ANSWER\n── ⠴ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-a6G99O\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]"
+      }
+    ],
+    "processExitCode": null,
+    "savedReports": {
+      "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n"
+    },
+    "partialFileIsTheAnswer": true,
+    "fallbackReports": {},
+    "runLogTail": "",
+    "noticeLines": [],
+    "quitScreenTail": " alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n Error: ECONNRESET: The socket connection was closed unexpectedly. For more\n information, pass `verbose: true` in the second argument to fetch()\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n── ⠴ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-a6G99O\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "beforeStopsTail": " Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n── ⠙ Working ───────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-a6G99O\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+    "checkExit": 1,
+    "checkOutput": "residue session=ctrlc-quit-6d342551 kind=process id=3845781 reason=scope-pane\nresidue session=ctrlc-quit-6d342551 kind=scope id=tmux-spawn-e55dde4e-59fc-4b96-b988-d28b9a542e7e.scope reason=procs-remain\nresidue session=ctrlc-quit-6d342551 kind=temp id=/tmp/spirits-verify.bkgqNy reason=exists"
+  }
+}

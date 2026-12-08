@@ -1,0 +1,278 @@
+# d-verify2 unit-level probe (source, not part of the suite)
+#
+-
+Run with: bun test ./test/tmp-dverify2-probe.test.ts after copying this file into packages/spirits/test/.
+Results are recorded in d-verify2.md (Q1, Q2). The file was removed from the repository after the run.
+
+```ts
+/**
+ * d-verify2 probe: the fallback directory across two changes, and a deep verification continued
+ * after an interruption. Read-only investigation; this file is deleted after the report.
+ */
+
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { TOOL_NAME_VERIFY_REPORT_SAVE, VERIFY_TARGET_PROMPT_SECTION } from "../src/constants.ts";
+import { registerDualModelRouting } from "../src/routing/register.ts";
+import { registerVerifyReportSaving } from "../src/verify/register.ts";
+import type { ChangeNameList, ChangeRootResolver } from "../src/verify/change-root.ts";
+import {
+	assistantMessage,
+	asExtensionApi,
+	erasedToolContext,
+	fakeBeforeAgentStartEvent,
+	fakeModel,
+	fakeSystemPromptOptions,
+	slashCommandInfo,
+} from "./host/fake-pi.ts";
+import type { AgentMessage } from "../src/types/host.ts";
+import { AUTO_SELECTION, FakePi, fakeCatalog, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
+
+const print = (line: string): void => {
+	console.log(line);
+};
+
+interface Setup {
+	pi: FakePi;
+	dir: string;
+	ctx: ExtensionContext;
+	mode: "tui" | "rpc" | "print" | "json";
+	notices: string[];
+	stderrLines: string[];
+	saveTool: FakePi["tools"][number];
+	phase: ReturnType<typeof registerDualModelRouting>["phase"];
+	resolved(): void;
+	dispose(): Promise<void>;
+}
+
+async function setup(
+	mode: "tui" | "rpc" | "print" | "json" = "tui",
+	overrides: {
+		resolveChangeRoot?: ChangeRootResolver;
+		listChangeNames?: (storeId: string | undefined) => Promise<ChangeNameList>;
+		reportFallbackRoot?: () => string;
+	} = {},
+): Promise<Setup & { dispose(): Promise<void> }> {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-v2probe-"));
+	const pi = new FakePi();
+	const routing = registerDualModelRouting(asExtensionApi(pi));
+	const stderrLines: string[] = [];
+	registerVerifyReportSaving(asExtensionApi(pi), {
+		phase: routing.phase,
+		listChangeNames: overrides.listChangeNames ?? (async () => ({ kind: "ok", names: ["alpha", "beta"] })),
+		resolveChangeRoot: overrides.resolveChangeRoot ?? (async () => ({ kind: "ok", changeRoot: dir })),
+		reportFallbackRoot: overrides.reportFallbackRoot,
+		writeStderr: (line) => void stderrLines.push(line),
+	});
+	pi.slashCommands = [
+		slashCommandInfo("opsx-verify", "prompt"),
+		slashCommandInfo("skill:sprt-opsx-verify-deep", "skill"),
+		slashCommandInfo("opsx-apply", "prompt"),
+	];
+	pi.settings = { defaultProvider: "anthropic", defaultModel: "claude-sonnet-4-5" };
+	const catalog = fakeCatalog({
+		mode,
+		available: [fakeModel("anthropic", "claude-sonnet-4-5")],
+		authedProviders: ["anthropic"],
+		model: AUTO_SELECTION,
+	});
+	const saveTool = pi.tools.find((tool) => tool.name === TOOL_NAME_VERIFY_REPORT_SAVE);
+	if (!saveTool) throw new Error("no tool");
+	return {
+		pi,
+		dir,
+		ctx: catalog.ctx,
+		mode,
+		notices: catalog.notices,
+		stderrLines,
+		saveTool,
+		phase: routing.phase,
+		resolved: () => void pi.route()(makeRequest(), catalog.ctx),
+		dispose: async () => void (await rm(dir, { recursive: true, force: true })),
+	};
+}
+
+async function runStarted(setup: Setup): Promise<string | undefined> {
+	const event = fakeBeforeAgentStartEvent({
+		systemPromptOptions: fakeSystemPromptOptions({ sections: {}, cwd: "/work" }),
+	});
+	await setup.pi.fire("before_agent_start", event, setup.ctx);
+	return event.systemPromptOptions.sections[VERIFY_TARGET_PROMPT_SECTION];
+}
+
+async function runEnded(setup: Setup, text: string): Promise<void> {
+	const message = assistantMessage("", { content: [{ type: "text", text }] });
+	await setup.pi.fire("agent_end", { type: "agent_end", messages: [message] as AgentMessage[] }, setup.ctx);
+}
+
+async function settleBoundary(setup: Setup): Promise<unknown[]> {
+	return await setup.pi.fire(
+		"agent_before_settle",
+		{
+			type: "agent_before_settle",
+			entries: [],
+			continue: false,
+			outcome: "completed",
+			context: { canContinue: true },
+		},
+		setup.ctx,
+	);
+}
+
+async function saveThrough(setup: Setup, body: string): Promise<{ text: string }> {
+	const result = (await setup.saveTool.execute(
+		"call-0",
+		{ body },
+		undefined,
+		undefined,
+		erasedToolContext(setup.saveTool, { mode: setup.mode }),
+	)) as { content: Array<{ text?: string }> };
+	return { text: result.content.map((part) => part.text ?? "").join("\n") };
+}
+
+/** A directory under a regular file: every write into it is refused the way a read-only tree is. */
+async function blockedUnder(base: string): Promise<{ resolver: ChangeRootResolver; pathFor(name: string): string }> {
+	const blocker = join(base, "blocked");
+	await writeFile(blocker, "not a directory\n");
+	return {
+		resolver: async (changeName: string) => ({ kind: "ok", changeRoot: join(blocker, changeName) }),
+		pathFor: (name: string) => join(blocker, name),
+	};
+}
+
+test("Q1a two changes that refuse their report share one fallback series, one file each", async () => {
+	const base = await mkdtemp(join(tmpdir(), "spirits-v2probe-two-"));
+	const fallback = join(base, "state");
+	const blocked = await blockedUnder(base);
+	const s = await setup("tui", {
+		resolveChangeRoot: blocked.resolver,
+		reportFallbackRoot: () => fallback,
+	});
+	try {
+		// Verification 1 of alpha: the answer is its body, and the change refuses it.
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		await runStarted(s);
+		await runEnded(s, "# Deep verification of alpha\n\n- verdict: PASS\n\nALPHA-BODY\n");
+		await settleBoundary(s);
+
+		// Verification 2 of beta, same session, same fallback root.
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runStarted(s);
+		await runEnded(s, "# Deep verification of beta\n\n- verdict: FAIL\n\nBETA-BODY\n");
+		await settleBoundary(s);
+
+		const listing = (await readdir(fallback)).sort();
+		print(JSON.stringify({ listing }));
+		const first = await readFile(join(fallback, "d-verify1.md"), "utf8");
+		const second = await readFile(join(fallback, "d-verify2.md"), "utf8");
+		print(
+			JSON.stringify({
+				firstIsAlpha: first.includes("ALPHA-BODY"),
+				secondIsBeta: second.includes("BETA-BODY"),
+				firstNamesChange: /alpha/i.test(first.replace("Deep verification of alpha", "")),
+				notices: s.notices,
+			}),
+		);
+		expect(listing).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(first).toContain("ALPHA-BODY");
+		expect(second).toContain("BETA-BODY");
+	} finally {
+		await s.dispose();
+		await rm(base, { recursive: true, force: true });
+	}
+});
+
+test("Q1b a report already sitting at the fallback name is never replaced", async () => {
+	const base = await mkdtemp(join(tmpdir(), "spirits-v2probe-planted-"));
+	const fallback = join(base, "state");
+	await mkdir(fallback, { recursive: true });
+	await writeFile(join(fallback, "d-verify1.md"), "FOREIGN REPORT, DO NOT TOUCH\n");
+	await writeFile(join(fallback, "notes.md"), "not a report\n");
+	const blocked = await blockedUnder(base);
+	const s = await setup("tui", {
+		resolveChangeRoot: blocked.resolver,
+		reportFallbackRoot: () => fallback,
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		await runStarted(s);
+		await runEnded(s, "# Deep verification of alpha\n\nALPHA-BODY\n");
+		await settleBoundary(s);
+		const listing = (await readdir(fallback)).sort();
+		const planted = await readFile(join(fallback, "d-verify1.md"), "utf8");
+		print(JSON.stringify({ listing, planted }));
+		expect(listing).toEqual(["d-verify1.md", "d-verify2.md", "notes.md"]);
+		expect(planted).toBe("FOREIGN REPORT, DO NOT TOUCH\n");
+	} finally {
+		await s.dispose();
+		await rm(base, { recursive: true, force: true });
+	}
+});
+
+test("Q2a a deep verification continued after an interruption is not auto-saved again", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		await runStarted(s);
+		await runEnded(s, "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nPARTIAL\n");
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		const afterAbort = (await readdir(s.dir)).sort();
+		const noticesAfterAbort = s.notices.length;
+
+		// The user types 続けて: no workflow starts, so the verification context stays open.
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		const section = await runStarted(s);
+		await s.resolved();
+		await runEnded(s, "# Deep verification of alpha\n\n- verdict: PASS\n\nCOMPLETE\n");
+		const boundary = await settleBoundary(s);
+		const afterContinue = (await readdir(s.dir)).sort();
+		print(
+			JSON.stringify({
+				afterAbort,
+				afterContinue,
+				sectionAfterContinue: section,
+				nudgeAtContinue: boundary.filter((entry) => entry !== undefined && JSON.stringify(entry).includes("continue")).length,
+				boundary: boundary.map((entry) => String(JSON.stringify(entry ?? null)).slice(0, 120)),
+				noticesAfterContinue: s.notices.slice(noticesAfterAbort),
+				toolStillActive: s.pi.getActiveTools().includes(TOOL_NAME_VERIFY_REPORT_SAVE),
+			}),
+		);
+		expect(afterContinue).toEqual(afterAbort);
+
+		// Q2b the same verification still saves through the model's own tool call.
+		const saved = await saveThrough(s, "# Deep verification of alpha\n\n- verdict: PASS\n\nCOMPLETE\n");
+		print(JSON.stringify({ savedText: saved.text.slice(0, 120), files: (await readdir(s.dir)).sort() }));
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("Q2c an interrupted run that answered nothing files nothing, and a later completed run still does not", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		await runStarted(s);
+		await runEnded(s, "   ");
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		const afterAbort = (await readdir(s.dir)).sort();
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		await s.resolved();
+		await runEnded(s, "# Deep verification of alpha\n\nCOMPLETE\n");
+		const boundary = await settleBoundary(s);
+		print(
+			JSON.stringify({
+				afterAbort,
+				afterContinue: (await readdir(s.dir)).sort(),
+				boundary: boundary.map((entry) => String(JSON.stringify(entry ?? null)).slice(0, 120)),
+				notices: s.notices,
+				stderr: s.stderrLines,
+			}),
+		);
+	} finally {
+		await s.dispose();
+	}
+});
+```

@@ -213,3 +213,26 @@ test("two saves of the same change are two files under the resolved directory", 
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+// d-verify3 concurrent write: two sessions (or the tool and an auto-save) that read the directory before
+// either wrote pick the **same** number. The exclusive `link` is what makes the loser re-number instead of
+// replacing: a POSIX `rename` here would silently destroy the other session's report (design Decision 12).
+// Eight writers at once is the smallest load that forces the collision on every run.
+test("writers that pick the same number keep every file: no report is replaced", async () => {
+	const dir = await tempDir();
+	try {
+		const bodies = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+		const results = await Promise.all(bodies.map((body) => createReportFile(dir, "d-verify", body)));
+		const paths = results.map((result) => (result.kind === "ok" ? result.path : result.reason));
+		expect(results.every((result) => result.kind === "ok")).toBe(true);
+		expect(new Set(paths).size).toBe(bodies.length);
+		expect((await readdir(dir)).sort()).toEqual(
+			bodies.map((_, index) => `d-verify${index + 1}.md`).sort(),
+		);
+		// Every body survived, and no file holds a copy of another's.
+		const written = await Promise.all((await readdir(dir)).sort().map((name) => Bun.file(join(dir, name)).text()));
+		expect(written.slice().sort()).toEqual(bodies.slice().sort());
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

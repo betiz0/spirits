@@ -1,0 +1,57 @@
+{
+  "measured": "2026-12-08T06:53:27.296Z",
+  "purpose": "task 7.1 (a): does design Decision 16's waiting mark survive /reload? Stop the deep run cleanly (Ctrl-C then Escape cancels the retry), reload, then continue",
+  "inputs": "/tmp/cd8",
+  "streamed": true,
+  "stopScreenTail": " alpha TMUX-CTRLC-DEEP\n Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n Operation aborted\n spirits: the verification run was interrupted; its report was saved to\n /tmp/spirits-managed-compat-rcaDcS/openspec/changes/alpha/d-verify1.md.\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-rcaDcS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+  "noticesAfterStop": [
+    "spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-rcaDcS/openspec/changes/alpha/d-verify1.md."
+  ],
+  "filesAfterStop": {
+    "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n"
+  },
+  "probeAfterStop": {
+    "runs": 1,
+    "ends": 1,
+    "settles": 0,
+    "settled": [
+      {
+        "aborted": true
+      }
+    ]
+  },
+  "reloadScreenTail": " Deep verification of alpha\n - verdict: unknown (stopped)\n TMUX-CTRLC-PARTIAL-ANSWER\n Operation aborted\n Reloaded keybindings, extensions, skills, prompts, themes, and context files\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-rcaDcS\n6.5%/128k (auto)                               (compat-fake) fake-model • medium\n[off]",
+  "probeAfterReload": {
+    "runs": 1,
+    "ends": 1,
+    "settles": 0,
+    "settled": [
+      {
+        "aborted": true
+      }
+    ]
+  },
+  "continuationReportWritten": false,
+  "noticesAfterContinue": [],
+  "continueScreenTail": " TMUX-CTRLC-PARTIAL-ANSWER\n Operation aborted\n Reloaded keybindings, extensions, skills, prompts, themes, and context files\n 続けて TMUX-CTRLC-CONTINUE\n Deep verification of alpha\n - verdict: PASS (continued)\n TMUX-CTRLC-CONTINUED-ANSWER\n────────────────────────────────────────────────────────────────────────────────\n────────────────────────────────────────────────────────────────────────────────\n/tmp/spirits-managed-compat-rcaDcS\n↑2 ↓2 0.0%/128k (auto)                         (compat-fake) fake-model • medium\n[off]",
+  "probeAfterContinue": {
+    "runs": 2,
+    "ends": 2,
+    "settles": 1,
+    "settled": [
+      {
+        "aborted": true
+      },
+      {
+        "aborted": false
+      }
+    ]
+  },
+  "finalFiles": {
+    "d-verify1.md": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nTMUX-CTRLC-PARTIAL-ANSWER\n"
+  },
+  "partialIsAFile": true,
+  "continuedIsAFile": false,
+  "checkExit": 1,
+  "checkOutput": "residue session=ctrlc-reload-491dd080 kind=process id=3852213 reason=scope-pane\nresidue session=ctrlc-reload-491dd080 kind=scope id=tmux-spawn-271dd249-19dd-4a12-842f-4a19e9e78e42.scope reason=procs-remain\nresidue session=ctrlc-reload-491dd080 kind=temp id=/tmp/spirits-verify.VxTp1J reason=exists"
+}

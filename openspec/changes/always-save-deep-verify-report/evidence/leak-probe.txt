@@ -1,0 +1,31 @@
+# task 7.1 probe: is the deep auto-save gated on the running step?
+# command: cd packages/spirits && bun test test/tmp-leak-probe.test.ts
+# the probe file was temporary (deleted after the report); the assertions it ran are quoted in d-verify1.md
+
+bun test v1.4.2 (744846f84)
+
+test/tmp-leak-probe.test.ts:
+(pass) P1: an interrupted deep run does not let a later unrelated run's answer reach d-verify [3.98ms]
+(pass) P2: a successful auto-save does not nudge or add a file in a later unrelated run [1.55ms]
+(pass) P4: the guard is load-bearing - without the abort's agent_settled the later answer DOES get filed [0.55ms]
+(pass) P5: after a successful auto-save the obligation is not marked saved, so a second settle in the same run nudges [0.70ms]
+(pass) P3: an un-pinned deep verification never auto-saves even after a later pinned-looking input [0.53ms]
+
+ 5 pass
+ 0 fail
+ 21 expect() calls
+Ran 5 tests across 1 file. [226.00ms]
+
+# task 7.1 probe 2: a deep verification restored by reload (adoptRestoredStep) and the auto-save
+# command: cd packages/spirits && bun test test/tmp-restore-probe.test.ts
+
+bun test v1.4.2 (744846f84)
+
+test/tmp-restore-probe.test.ts:
+(pass) R1: a deep verification restored by reload pins, answers, settles, and writes nothing [4.22ms]
+
+ 1 pass
+ 0 fail
+ 6 expect() calls
+Ran 1 test across 1 file. [206.00ms]
+

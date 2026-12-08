@@ -29,6 +29,8 @@
 		"scripts/build-binaries.ts",
 		"scripts/build-managed-pi-inputs.ts",
 		"scripts/check-managed-pi-bundle-version.ts",
+		"scripts/free-port.ts",
+		"scripts/serve-static.ts",
 		"scripts/managed-pi-compat/**/*.ts"
 	],
 	// fixtures/redacted-agent/ is redacted user data copied into a temporary agent dir by the data

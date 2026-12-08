@@ -320,9 +320,11 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │  ├─ build-managed-pi-inputs.ts  拡張 bundle と manifest の生成
 │  ├─ check-managed-pi-bundle-version.ts  manifest と版の突き合わせ
 │  ├─ check-lockfile-commit.mjs  lockfile の gate (pre-commit から呼ばれる)
+│  ├─ free-port.ts             空き TCP ポートを 1 件選んで放す (シェル suite のヘルパ)
 │  ├─ managed-pi-compat/       互換性ランナー (公式モード既定、substituted / fixture は明示)
 │  ├─ compat-theme/            旧版の自己更新向けのテーマ資産
 │  ├─ install.sh / install.test.sh
+│  ├─ serve-static.ts          fixture 配信とポート保持の静的サーバ (シェル suite のヘルパ)
 │  ├─ self-update-smoke.sh     旧版→新版の自己更新スモーク
 │  └─ tmux-verify.sh           対話起動の検証ランナー
 ├─ docs/

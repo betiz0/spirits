@@ -546,6 +546,13 @@ export interface StepDefinition {
 /** Name of the propose step, shared with the intent prompt that follows its runs. */
 export const STEP_NAME_OPSX_PROPOSE = "opsx-propose";
 
+/**
+ * The two verifying steps, named once for the layers that key behaviour off them: `verify/register.ts`
+ * opens the saving window from either, and the auto-save and the prompt section read the deep one.
+ */
+export const STEP_NAME_OPSX_VERIFY = "opsx-verify";
+export const STEP_NAME_VERIFY_DEEP = "sprt-opsx-verify-deep";
+
 /** The workflow steps spirits routes, in the order the settings list shows them. */
 export const STEP_DEFINITIONS: readonly StepDefinition[] = [
 	{ name: STEP_NAME_OPSX_PROPOSE, starters: [`/${STEP_NAME_OPSX_PROPOSE}`, "/skill:openspec-propose"], continuing: true },
@@ -553,7 +560,11 @@ export const STEP_DEFINITIONS: readonly StepDefinition[] = [
 	{ name: "opsx-continue", starters: ["/opsx-continue", "/skill:openspec-continue-change"], continuing: true },
 	{ name: "opsx-ff", starters: ["/opsx-ff", "/skill:openspec-ff-change"], continuing: true },
 	{ name: "opsx-apply", starters: ["/opsx-apply", "/skill:openspec-apply-change"], continuing: true },
-	{ name: "opsx-verify", starters: ["/opsx-verify", "/skill:openspec-verify-change"], continuing: true },
+	{
+		name: STEP_NAME_OPSX_VERIFY,
+		starters: [`/${STEP_NAME_OPSX_VERIFY}`, "/skill:openspec-verify-change"],
+		continuing: true,
+	},
 	{ name: "opsx-archive", starters: ["/opsx-archive", "/skill:openspec-archive-change"], continuing: true },
 	{ name: "opsx-bulk-archive", starters: ["/opsx-bulk-archive", "/skill:openspec-bulk-archive-change"], continuing: true },
 	{ name: "opsx-sync", starters: ["/opsx-sync", "/skill:openspec-sync-specs"], continuing: true },
@@ -561,7 +572,12 @@ export const STEP_DEFINITIONS: readonly StepDefinition[] = [
 	{ name: "opsx-explore", starters: ["/opsx-explore", "/skill:openspec-explore"], continuing: true },
 	{ name: "opsx-onboard", starters: ["/opsx-onboard", "/skill:openspec-onboard"], continuing: true },
 	{ name: "sprt-opsx-review-change", starters: ["/skill:sprt-opsx-review-change"], defaultRole: MODEL_ROLE_STRONG, continuing: false },
-	{ name: "sprt-opsx-verify-deep", starters: ["/skill:sprt-opsx-verify-deep"], defaultRole: MODEL_ROLE_STRONG, continuing: false },
+	{
+		name: STEP_NAME_VERIFY_DEEP,
+		starters: [`/skill:${STEP_NAME_VERIFY_DEEP}`],
+		defaultRole: MODEL_ROLE_STRONG,
+		continuing: false,
+	},
 	{ name: "sprt-architecture-guards", starters: ["/skill:sprt-architecture-guards"], continuing: true },
 ];
 
@@ -923,9 +939,18 @@ export const TOOL_NAME_VERIFY_REPORT_SAVE = "spirits_verify_report_save";
  * saves line up with it instead of inventing `deep-verify`.
  */
 export const VERIFY_REPORT_PREFIXES: Readonly<Record<string, string>> = {
-	"opsx-verify": "verify",
-	"sprt-opsx-verify-deep": "d-verify",
+	[STEP_NAME_OPSX_VERIFY]: "verify",
+	[STEP_NAME_VERIFY_DEEP]: "d-verify",
 };
+
+/**
+ * The report series the auto-save writes: the deep verification's, and only that one.
+ *
+ * The default verification keeps its nudge rule untouched (spec `verification-report-saving` /
+ * 既定の検証では自動保存しない), so the auto-save is keyed on this series rather than on "any open
+ * verification".
+ */
+export const VERIFY_REPORT_AUTO_SAVE_PREFIX = VERIFY_REPORT_PREFIXES[STEP_NAME_VERIFY_DEEP];
 
 /**
  * Highest sequence number the report series reaches. Unit: files.
@@ -937,15 +962,20 @@ export const VERIFY_REPORT_PREFIXES: Readonly<Record<string, string>> = {
 export const VERIFY_REPORT_NUMBER_MAX = 999;
 
 /**
+ *
  * How many times a save re-numbers when the final name is taken between numbering and linking.
  * Unit: attempts.
  *
- * The window is between the directory read and the exclusive `link`, and two sessions verifying the
- * same change at the same second are already rare; five consecutive collisions is a pathological
- * loop, and the save says so rather than spinning. The name names the operation: the final name is
- * taken by `link`, never by `rename` (design Decision 5 of the report-saving change).
+ * The window is between the directory read and the exclusive `link`. A retry never retakes a number
+ * this call already lost (`report-name.ts`'s floor), so `W` sessions saving one change at the same
+ * instant settle in at most `W` attempts and this bound is how many of them are withstood before the
+ * save is refused with a reason. Eight simultaneous writers is measured (`d-verify3`);
+ * thirty-two stands for far more sessions verifying one change in the same instant than exist, and
+ * the refusal is loud while the write over another session's report never happens. The name names the
+ * operation: the final name is taken by `link`, never by `rename` (design Decision 5 of the
+ * report-saving change, design Decision 17 of this one).
  */
-export const VERIFY_REPORT_LINK_RETRY_MAX = 5;
+export const VERIFY_REPORT_LINK_RETRY_MAX = 32;
 
 /**
  * How long an `openspec` CLI call may run before spirits gives up on it. Unit: milliseconds.
@@ -986,13 +1016,198 @@ export const VERIFY_REPORT_UNSAVED_NOTICE =
 export const VERIFY_REPORT_UNSAVED_STDERR_NOTICE =
 	"spirits: verification report not saved; the verification is incomplete.";
 
+/**
+ * The notice that spirits saved a deep verification's report by itself (interactive modes).
+ *
+ * The auto-save is the report's only route to disk when the model never called the save tool, so the
+ * notice names the destination (spec `verification-report-saving` / 自動保存は保存先を 1 回伝える) and
+ * nothing else: the body is the run's own answer, already on screen, and no note is added to it. The
+ * path is composed from the resolver's output, so it rides the display escaped like every other name
+ * here (d-verify2 C-6).
+ */
+export function verifyReportAutoSavedNotice(path: string): string {
+	return `spirits: the verification report was saved automatically to ${escapeTerminalControlChars(path)}.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportAutoSavedStderrNotice(path: string): string {
+	return `spirits: verification report saved automatically to ${escapeTerminalControlChars(path)}.`;
+}
+
+/**
+ * The notice that the auto-save could not write the report (interactive modes).
+ *
+ * It says the report is not on disk and that the save tool is still callable, because the model's own
+ * save is the route that fills this in (spec `verification-report-saving` /
+ * 自動保存できなかったレポートはモデルの保存で埋める). It never claims a save happened.
+ */
+export function verifyReportAutoSaveFailedNotice(reason: string): string {
+	return `spirits: the verification report was not saved automatically (${escapeTerminalControlChars(
+		reason,
+	)}); the report is not on disk, and spirits_verify_report_save is still callable.`;
+}
+
+/** The same failure for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportAutoSaveFailedStderrNotice(reason: string): string {
+	return `spirits: verification report not saved automatically (${escapeTerminalControlChars(
+		reason,
+	)}); it is not on disk, and spirits_verify_report_save is still callable.`;
+}
+
+/**
+ * The directory under the spirits agent directory that takes a report the change directory refused.
+ *
+ * A deep verification's report is evidence, and the change directory is its home, but a change that
+ * cannot be written (a read-only tree, a disk that is full) must not cost the report (always-save-deep-
+ * verify-report design Decision 15). This directory is outside every change, so a report filed there is
+ * never read as a change's own artifact, and its path is in the notice that announces it.
+ */
+export const VERIFY_REPORT_FALLBACK_DIR_NAME = "verify-reports";
+
+/**
+ * The notice that a report was filed outside the change, with why the change could not hold it
+ * (interactive modes).
+ */
+export function verifyReportAutoSaveFallbackNotice(path: string, reason: string): string {
+	return `spirits: the change could not hold the verification report (${escapeTerminalControlChars(
+		reason,
+	)}); it was saved to ${escapeTerminalControlChars(path)} outside the change.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportAutoSaveFallbackStderrNotice(path: string, reason: string): string {
+	return `spirits: change could not hold verification report (${escapeTerminalControlChars(
+		reason,
+	)}); saved to ${escapeTerminalControlChars(path)} outside the change.`;
+}
+
+/**
+ * The notice that the report on disk came from a run the user stopped (interactive modes).
+ *
+ * The file holds the run's answer as it was; only the notice carries that it is partial, so a report is
+ * never edited into something the model never said (spec `verification-report-saving` /
+ * 中断した run のレポートも残す).
+ */
+export function verifyReportAutoSaveInterruptedNotice(path: string): string {
+	return `spirits: the verification run was interrupted; its report was saved to ${escapeTerminalControlChars(
+		path,
+	)}.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportAutoSaveInterruptedStderrNotice(path: string): string {
+	return `spirits: verification run interrupted; report saved to ${escapeTerminalControlChars(path)}.`;
+}
+
+/**
+ * The notice that the report on disk came from a run that **did not complete** for a reason other than
+ * a stop: the host reports its outcome as an error, which is what a deep verification whose provider
+ * retries were exhausted looks like (d-verify3 W-2, `evidence/tmux/ctrlc2.json` s1).
+ *
+ * Like the interrupted notice, the word belongs to the announcement alone and the file holds the body
+ * the run left behind. It says "the version it reached" because the verification is expected to be
+ * finished by the run that continues it (design Decision 17).
+ */
+export function verifyReportAutoSaveIncompleteNotice(path: string): string {
+	return `spirits: the verification run did not complete; the version it reached was saved to ${escapeTerminalControlChars(
+		path,
+	)}.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportAutoSaveIncompleteStderrNotice(path: string): string {
+	return `spirits: verification run did not complete; the version it reached was saved to ${escapeTerminalControlChars(
+		path,
+	)}.`;
+}
+
+/**
+ * The session record a deep verification leaves behind when its run ended without finishing (design
+ * Decision 17). Its data is `{ awaitingContinuation, changeName, series, storeId }`.
+ *
+ * The mark lives in the session and not only in the runtime because a `/reload` replaces the runtime
+ * while the conversation stays: a continuation the record cannot speak for was lost in silence
+ * (d-verify3 W-1). The newest record answers, the way `spirits_step` does — a mark that was answered
+ * or closed appends `awaitingContinuation: false` so it stays answered.
+ */
+export const VERIFY_CONTINUATION_ENTRY_TYPE = "spirits_verify_continuation";
+
+/**
+ * The two host run outcomes that mean "the run did not finish", spelled out here because the product
+ * rule is written against them (`AgentActivityOutcome` is the host's own union).
+ *
+ * The host sets the outcome from the final assistant message's `stopReason`, so a run whose provider
+ * retries were exhausted says `error` while `agent_settled` still says `aborted: false` — the reason the
+ * mark hangs on the outcome and not on the abort flag (d-verify3 W-2, design Decision 17).
+ */
+export const RUN_OUTCOME_ABORTED = "aborted";
+export const RUN_OUTCOME_ERROR = "error";
+
+/** Why a recorded waiting mark could not be taken over: it names no change to save into. */
+export const VERIFY_CONTINUATION_LOST_NO_TARGET = "it names no change to save into";
+
+/** Why a recorded waiting mark could not be taken over: it is not the deep verification's series. */
+export const VERIFY_CONTINUATION_LOST_NO_SERIES = "it is not the deep verification's series";
+
+/**
+ * The notice that this runtime took over a verification waiting for its continuation (interactive
+ * modes). The report it will file comes from an input that says nothing about the verification, so the
+ * user hears why an unrelated answer is about to become a report (design Decision 16's accepted cost).
+ */
+export function verifyReportContinuationRestoredNotice(changeName: string): string {
+	return `spirits: the deep verification of "${escapeTerminalControlChars(
+		changeName,
+	)}" is still waiting for its continuation; the next answer in this session will be saved as its report.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportContinuationRestoredStderrNotice(changeName: string): string {
+	return `spirits: deep verification of "${escapeTerminalControlChars(
+		changeName,
+	)}" still waiting for its continuation; the next answer will be saved as its report.`;
+}
+
+/**
+ * The notice that a waiting mark the session recorded could not be taken over (interactive modes).
+ *
+ * Losing it quietly is the failure this record exists to close: the verification would end with no
+ * report and no word (design Decision 17, d-verify3 W-1).
+ */
+export function verifyReportContinuationLostNotice(reason: string): string {
+	return `spirits: the mark waiting for the stopped verification's continuation was lost (${escapeTerminalControlChars(
+		reason,
+	)}); nothing more will be saved for it automatically.`;
+}
+
+/** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
+export function verifyReportContinuationLostStderrNotice(reason: string): string {
+	return `spirits: the mark waiting for the stopped verification's continuation was lost (${escapeTerminalControlChars(
+		reason,
+	)}); nothing more will be saved for it automatically.`;
+}
+
+/** The fallback directory's segment when a change name sanitises to nothing at all. */
+export const VERIFY_REPORT_FALLBACK_UNNAMED = "unnamed";
+
+/**
+ * The longest fallback directory segment: a file system caps a name near 255 bytes, and the report's
+ * own name goes inside that directory, so the segment is held well below the cap (d-verify3 W-3).
+ */
+export const VERIFY_REPORT_FALLBACK_NAME_MAX = 120;
+
 /** Why a save call with no content is refused. */
 export const VERIFY_REPORT_EMPTY_BODY_REASON =
 	"the report body is empty; a verification report is saved with its content, not as a placeholder.";
 
-/** Why a save call outside an open verification step is refused, even while the tool is active. */
+/**
+ * Why a save call is refused while no verification context is open, even while the tool is active.
+ *
+ * The context, not the step, is the guard (always-save-deep-verify-report design Decision 1): the
+ * running step can be closed while the verification still owns a save window, and another route
+ * (`--tools`, a restored session) can put this tool in the active set with no verification at all.
+ */
 export const VERIFY_REPORT_NOT_VERIFYING_REASON =
-	"no verification step is open in this session; spirits_verify_report_save saves only the report of a running /opsx-verify or /skill:sprt-opsx-verify-deep.";
+	"no verification is open in this session; spirits_verify_report_save saves only the report of a /opsx-verify or /skill:sprt-opsx-verify-deep that is still open.";
 
 /** Why a save call is refused while the verified change is not yet pinned from user input. */
 export const VERIFY_REPORT_UNPINNED_REASON =
@@ -1003,7 +1218,8 @@ export const VERIFY_REPORT_UNPINNED_REASON =
  *
  * Two routes get here: the deep verification does not continue, so a run that settled while still
  * asking which change closes its step, and a session on a physical model ends a verification step
- * whose run never resolved as soon as the next input arrives (design Decision 14). Neither can be
+ * whose run never resolved as soon as the next input arrives (design Decision 14 of the report-saving
+ * change). Neither can be
  * fixed by an answer any more, so the notice says the report is not on disk and how to reopen the
  * verification with the change named.
  */
@@ -1111,7 +1327,7 @@ export function verifyReportNameNotListedReason(candidate: string): string {
  * attempt, so it is not printed again here.
  */
 export const VERIFY_REPORT_FAILED_BODY_RETRY_REASON =
-	"this report body already failed to save in this verification step; nothing was written and it was not retried. Reopen the verification (/opsx-verify <change> or /skill:sprt-opsx-verify-deep <change>) to save it again, or save a different body.";
+	"this report body already failed to save in this verification; nothing was written and it was not retried. Reopen the verification (/opsx-verify <change> or /skill:sprt-opsx-verify-deep <change>) to save it again, or save a different body.";
 
 /**
  * The header of a failed save's display: the reason and the body the model prepared follow, and
