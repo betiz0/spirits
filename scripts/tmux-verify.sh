@@ -12,6 +12,10 @@
 # pane to end or for the two-stage timeout, and then kills what is left.
 # The design is documented in openspec/changes/harden-verification-cleanup/design.md.
 #
+# When no systemd user manager is reachable, tmux never moves the pane into a
+# transient scope, so scope detection is skipped entirely and recovery falls
+# back to the recorded session id plus pane start time.
+#
 # Exit codes for `run`:
 #   0    ended and nothing was left behind
 #   1    something was left behind
@@ -260,6 +264,24 @@ ensure_state_dir() {
 	[[ -d $RECORDS_DIR && ! -L $RECORDS_DIR && -O $RECORDS_DIR ]] ||
 		die "records directory is not owned by the user: $RECORDS_DIR"
 	chmod 700 -- "$RECORDS_DIR"
+}
+
+# --- scope detection ------------------------------------------------------------------------
+
+# tmux hands a pane to its own `tmux-spawn-*.scope` only when a systemd user
+# manager is reachable. Most containers have none, and there waiting for a scope
+# that can never appear only costs SCOPE_WAIT_SECONDS on every run.
+#
+# The manager is judged by what is actually reachable: the `systemd-run` helper
+# plus the user manager socket under ${XDG_RUNTIME_DIR:-/run/user/$UID}. The
+# exit status of `systemctl` is not used because a container often has no
+# systemctl at all, which fails with 127 rather than "no user manager".
+#
+# Returns 0 when a user manager is present, 1 when it is not.
+systemd_user_manager_present() {
+	local runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
+	command -v systemd-run >/dev/null 2>&1 || return 1
+	[[ -S $runtime/bus || -S $runtime/systemd/private ]]
 }
 
 # --- recovery -------------------------------------------------------------------------------
@@ -555,25 +577,33 @@ cmd_run() {
 	PANE_SESSION_ID=$(proc_field "$PANE_PID" 6 2>/dev/null) || die "cannot read the pane session id"
 
 	# tmux moves the pane into its transient scope asynchronously; retry briefly
-	# before deciding whether the pane has a dedicated scope.
+	# before deciding whether the pane has a dedicated scope. Without a systemd
+	# user manager no scope is ever created, so the polling and its sleeps are
+	# skipped and only the pane's current cgroup is recorded; SCOPE_UNIT stays
+	# empty and recovery uses the session id and start time instead.
 	SCOPE_UNIT=
 	local cgroup path procs attempt
-	for ((attempt = 0; attempt < SCOPE_WAIT_SECONDS * 10; attempt++)); do
+	if systemd_user_manager_present; then
+		for ((attempt = 0; attempt < SCOPE_WAIT_SECONDS * 10; attempt++)); do
+			cgroup=$(cat "/proc/$PANE_PID/cgroup" 2>/dev/null) || cgroup=0::
+			path=${cgroup#0::}
+			CGROUP_PATH=$path
+			case "$path" in
+				*/tmux-spawn-*.scope)
+					procs=$(cat "/sys/fs/cgroup$path/cgroup.procs" 2>/dev/null || true)
+					if ! printf '%s\n' "$procs" | grep -qx "$TMUX_SERVER_PID" &&
+						! printf '%s\n' "$procs" | grep -qx "$$"; then
+						SCOPE_UNIT=${path##*/}
+						break
+					fi
+					;;
+			esac
+			sleep 0.1
+		done
+	else
 		cgroup=$(cat "/proc/$PANE_PID/cgroup" 2>/dev/null) || cgroup=0::
-		path=${cgroup#0::}
-		CGROUP_PATH=$path
-		case "$path" in
-			*/tmux-spawn-*.scope)
-				procs=$(cat "/sys/fs/cgroup$path/cgroup.procs" 2>/dev/null || true)
-				if ! printf '%s\n' "$procs" | grep -qx "$TMUX_SERVER_PID" &&
-					! printf '%s\n' "$procs" | grep -qx "$$"; then
-					SCOPE_UNIT=${path##*/}
-					break
-				fi
-				;;
-		esac
-		sleep 0.1
-	done
+		CGROUP_PATH=${cgroup#0::}
+	fi
 
 	write_record
 

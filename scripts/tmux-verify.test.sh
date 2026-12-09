@@ -13,6 +13,11 @@
 # when a systemd user session is available) rewrite SCOPE_UNIT in the record to
 # force the session-id recovery path. The record is the single source of truth
 # for recovery (design D6), so this exercises both paths everywhere.
+#
+# The scope-detection case forces the opposite environment through the
+# environment itself (XDG_RUNTIME_DIR pointed at a directory without a systemd
+# socket), so it decides "no user manager" on a systemd host and in a container
+# alike, instead of depending on whatever the host provides.
 
 set -uo pipefail
 
@@ -507,6 +512,51 @@ case_timeout_stage1_notice() {
 	assert_eq "run exits 0 after kill-session" 0 "$RUNNER_RC"
 }
 
+case_scope_detection_skipped_without_user_manager() {
+	case_dir scope-detection-skipped
+	write_timeout_config 2
+	# Force the "no systemd user manager" decision: with XDG_RUNTIME_DIR pointed
+	# at an empty directory neither $XDG_RUNTIME_DIR/bus nor systemd/private is a
+	# socket, so the runner must skip the scope polling entirely rather than
+	# spend SCOPE_WAIT_SECONDS looking for a scope that cannot exist.
+	local runtime="$CASE_DIR/runtime"
+	mkdir -p "$runtime"
+	local saved_xdg_runtime=${XDG_RUNTIME_DIR-}
+	export XDG_RUNTIME_DIR="$runtime"
+
+	local t0
+	t0=$(now_ms)
+	start_run "$CASE_DIR/run.log" --session noscope --temp "$CASE_DIR/keep" -- bash -c \
+		'sleep 300 & echo $! > "$SPIRITS_VERIFY_TMPDIR/child.pid"; wait'
+	assert_eq "run starts without a user manager" 0 "$?"
+	wait_output "$RUN_LOG" "timeout-stage1" 60
+	local elapsed
+	elapsed=$(($(now_ms) - t0))
+	# TIMEOUT_SECONDS is 2, so the notice is due at ~2000ms. The removed polling
+	# would have pushed it to ~5000ms; the window keeps both margins.
+	assert_between "the first stage is not delayed by a scope wait" 1500 3500 "$elapsed"
+	assert_eq "the record has no scope unit" "" "$(record_value SCOPE_UNIT)"
+
+	local pane child
+	pane=$(record_value PANE_PID)
+	wait_file "$CASE_DIR/keep/child.pid" 50
+	child=$(cat "$CASE_DIR/keep/child.pid" 2>/dev/null)
+	assert_ne "the pane child started" "" "$child"
+	# SCOPE_UNIT is empty, so recovery can only have come from the session id
+	# and start time, which has to reach the pane and its child alike.
+	tmux kill-session -t "=$SESSION"
+	wait_runner
+	assert_eq "run exits 0 after kill-session" 0 "$RUNNER_RC"
+	assert_dead "the pane was recovered by session id" "$pane"
+	assert_dead "the pane child was recovered by session id" "$child"
+
+	if [[ -n $saved_xdg_runtime ]]; then
+		export XDG_RUNTIME_DIR=$saved_xdg_runtime
+	else
+		unset XDG_RUNTIME_DIR
+	fi
+}
+
 case_timeout_no_extension() {
 	case_dir timeout-no-extension
 	write_timeout_config 2
@@ -829,6 +879,7 @@ run_case case_keep_preexisting
 run_case case_pid_reuse_not_killed
 run_case case_setsid_escapee_reported
 run_case case_timeout_stage1_notice
+run_case case_scope_detection_skipped_without_user_manager
 run_case case_timeout_no_extension
 run_case case_timeout_extended
 run_case case_extend_rejected
