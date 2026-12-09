@@ -42,11 +42,11 @@ import {
 	CHANGE_COMPLETION_WORD_BOUNDARY,
 	CHANGE_COMPLETION_WORD_CHARS,
 	EXTENSION_MODE_TUI,
+	OPENSPEC_CLI_NAME,
 	OPENSPEC_CLI_TIMEOUT_MS,
 } from "../constants.ts";
 
-/** The CLI the names come from, and the one run that lists them. */
-const OPENSPEC_COMMAND = "openspec";
+/** The one run that lists the changes the names come from. The program's name is shared. */
 const OPENSPEC_LIST_ARGS = ["list", "--json"];
 
 /**
@@ -214,7 +214,7 @@ function createChangeNameSource(pi: ExtensionAPI, ctx: ExtensionContext): Change
 async function readChangeList(pi: ExtensionAPI, cwd: string, signal: AbortSignal): Promise<ChangeList> {
 	let answer: ExecResult;
 	try {
-		answer = await pi.exec(OPENSPEC_COMMAND, OPENSPEC_LIST_ARGS, { cwd, timeout: OPENSPEC_CLI_TIMEOUT_MS, signal });
+		answer = await pi.exec(OPENSPEC_CLI_NAME, OPENSPEC_LIST_ARGS, { cwd, timeout: OPENSPEC_CLI_TIMEOUT_MS, signal });
 	} catch {
 		return { kind: "failed" };
 	}

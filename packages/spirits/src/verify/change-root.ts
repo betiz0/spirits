@@ -18,6 +18,7 @@
  */
 
 import {
+	OPENSPEC_CLI_NAME,
 	OPENSPEC_CLI_TIMEOUT_REASON,
 	OPENSPEC_CLI_TIMEOUT_MS,
 	OPENSPEC_CLI_UNAVAILABLE_REASON,
@@ -66,7 +67,7 @@ export type ChangeNameLister = (storeId?: string) => Promise<ChangeNameList>;
 export const spawnOpenspec: OpenspecRunner = async (args, timeoutMs) => {
 	let proc: ReturnType<typeof Bun.spawn>;
 	try {
-		proc = Bun.spawn({ cmd: ["openspec", ...args], stdout: "pipe", stderr: "pipe" });
+		proc = Bun.spawn({ cmd: [OPENSPEC_CLI_NAME, ...args], stdout: "pipe", stderr: "pipe" });
 	} catch {
 		return { kind: "unavailable" };
 	}

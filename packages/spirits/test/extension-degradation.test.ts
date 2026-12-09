@@ -265,11 +265,19 @@ test("a physical parent model still hands its own model to the child", () => {
 	expect(resolve(SONNET, ctx)).toEqual({ model: SONNET });
 });
 
-// The verify layer's registration subscribes to `agent_before_settle`; a host without that event
-// loses the save tool and the nudge, and says so once — the same shape as the other optional layers.
-test("a host that refuses agent_before_settle keeps the core and loses only verification report saving", async () => {
+/**
+ * The refusal two degraded hosts throw for the event the intent transcript and the verify save both
+ * settle on. One sentence for one event: the two cases below stand for the same host having lost the
+ * same subscription, so a rewording has one place to land (d-verify1 W-2).
+ */
+const HOST_REFUSES_BEFORE_SETTLE = "agent_before_settle is gone";
+
+// Two layers subscribe to `agent_before_settle`: the intent transcript, which registers right after the
+// routing, and the verify layer's save. A host without that event loses both, says so once each, and
+// keeps the core — the same shape as the other optional layers.
+test("a host that refuses agent_before_settle keeps the core and loses the two layers that settle on it", async () => {
 	class HostWithoutBeforeSettle extends FakePi {
-		override readonly on: ExtensionAPI["on"] = withoutEvent(this.handlers, "agent_before_settle", "agent_before_settle is gone");
+		override readonly on: ExtensionAPI["on"] = withoutEvent(this.handlers, "agent_before_settle", HOST_REFUSES_BEFORE_SETTLE);
 	}
 
 	const pi = new HostWithoutBeforeSettle();
@@ -282,6 +290,7 @@ test("a host that refuses agent_before_settle keeps the core and loses only veri
 	await pi.fire("session_start", { reason: "resume" }, first.ctx);
 
 	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
 	expect(pi.errors).toEqual([]);
 });
 
@@ -408,6 +417,39 @@ test("a host that refuses the intent subscription loses only that layer", async 
 	expect(pi.errors).toEqual([]);
 });
 
+// spec `opsx-intent` / 意図表示の発火条件: the transcript layer registers right after the intent
+// section, so its `agent_before_settle` subscription is the first one and the verify layer's comes
+// after it. Refusing the first costs the display and leaves the save wired.
+class HostWithoutTranscriptSubscription extends FakePi {
+	settles = 0;
+	override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
+		if (event === "agent_before_settle") {
+			this.settles += 1;
+			if (this.settles === 1) throw new Error(HOST_REFUSES_BEFORE_SETTLE);
+		}
+		const record = hostEventRegistrar(this.handlers, this.unsubscribers) as unknown as (
+			e: string,
+			h: unknown,
+		) => () => void;
+		return record(event, handler);
+	}) as ExtensionAPI["on"];
+}
+
+test("a host that refuses the intent transcript subscription loses only that layer", async () => {
+	const pi = new HostWithoutTranscriptSubscription();
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	expectCoreRegistered(pi);
+	// The subscription that came after the refused one is alive: the verify layer's settle handler.
+	expect(pi.handlersFor("agent_before_settle")).toBe(1);
+
+	const first = fakeCatalog();
+	await pi.fire("session_start", { reason: "startup" }, first.ctx);
+	await pi.fire("session_start", { reason: "resume" }, first.ctx);
+
+	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
+	expect(pi.errors).toEqual([]);
+});
+
 // spec `opsx-intent` / 節を足さない条件: a skill the run cannot read skips the section and leaves every
 // other layer's section alone — the handler is after the harness's, so its success is visible beside it.
 test("a skill the intent layer cannot read leaves the other prompt layers working", async () => {
@@ -433,10 +475,11 @@ test("a skill the intent layer cannot read leaves the other prompt layers workin
 	});
 });
 
-// The guard is the last registration and sits on the way to every bash call, so the two things worth
-// holding are that a host which refuses the subscription loses only the guard, and that a loaded
-// extension stops a shell loop without the entry wiring knowing anything about the rules.
-test("a host that refuses tool_call keeps the core and loses only the bash action guard", async () => {
+// Two layers sit on the way to every tool call: the intent transcript's observation and the guard, the
+// last registration. A host that refuses the subscription loses both and says so once each; the other
+// thing worth holding is that a loaded extension stops a shell loop without the entry wiring knowing
+// anything about the rules.
+test("a host that refuses tool_call keeps the core and loses the two layers that watch every call", async () => {
 	// The fake's `on` is an overloaded signature, so the forward goes through the prototype with the
 	// loose signature this host is pretending not to have.
 	class HostWithoutToolCall extends FakePi {
@@ -452,6 +495,7 @@ test("a host that refuses tool_call keeps the core and loses only the bash actio
 	await pi.fire("session_start", { reason: "resume" }, first.ctx);
 
 	expect(first.notices.filter((notice) => notice.includes("bash action guard"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
 	expect(pi.errors).toEqual([]);
 });
 

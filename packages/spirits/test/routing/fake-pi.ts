@@ -6,6 +6,9 @@
  */
 
 import type {
+	EntryRenderer,
+	ExecOptions,
+	ExecResult,
 	ExtensionAPI,
 	ExtensionCommandContext,
 	ExtensionContext,
@@ -138,6 +141,32 @@ export class FakePi {
 
 	appendEntry(customType: string, data?: unknown): void {
 		this.entries.push({ customType, data });
+	}
+
+	/** Renderers registered through `registerEntryRenderer()`, keyed by the custom entry type. */
+	readonly entryRenderers = new Map<string, EntryRenderer>();
+
+	registerEntryRenderer<T = unknown>(customType: string, renderer: EntryRenderer<T>): void {
+		// The map holds one renderer per custom type without its data type: a test reads the component
+		// back and never the entry's data, so the data type is erased here rather than at every call.
+		this.entryRenderers.set(customType, renderer as EntryRenderer);
+	}
+
+	/** Every `pi.exec()` call, in order, with the arguments and options it was given. */
+	readonly execs: Array<{ command: string; args: string[]; options: ExecOptions | undefined }> = [];
+	/**
+	 * What `exec()` answers, one entry per call, in order.
+	 *
+	 * An absent entry is a CLI that is not installed and a queued `Error` is one that throws on the way
+	 * out; both are failures the calling layer has to survive rather than shapes a test avoids.
+	 */
+	readonly execAnswers: Array<ExecResult | Error> = [];
+
+	exec(command: string, args: string[], options?: ExecOptions): Promise<ExecResult> {
+		this.execs.push({ command, args, options });
+		const answer = this.execAnswers.shift();
+		if (answer === undefined) return Promise.reject(new Error("the fake host has no exec answer queued"));
+		return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
 	}
 
 	getSettings(): Record<string, unknown> {

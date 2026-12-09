@@ -144,6 +144,7 @@ import 許可範囲:
 - **スキル**: `~/.spirits/agent/skills/` 配下の `SKILL.md` を codemode ツールで CRUD する。モデルには宣言せず、`tool(name, args)` と `goal` / `note` のツール説明の案内で伝える
 - **同梱スキル**: バイナリに同梱したスキルは起動時と `/reload` 時に `~/.spirits/agent/bundled-skills/<spirits 版>/` へ書き出し、`resources_discover` の `skillPaths` で pi のスキル探索へ供給する。`sprt-opsx-intent` は propose の run で、依頼の原文、Anchor、やること・やらないこと、完了条件、未決事項を対象 change の `intent.md` に固定する。利用者の `skills/` に同名スキルがあれば利用者版が優先され、同梱版はスキップされる(衝突警告が出る)。`SPIRITS_BUNDLED_SKILLS=0` で書き出しと供給を無効化する。書き出しのたびに現行版ディレクトリの更新時刻を更新し、現行版以外のディレクトリは 7 日以上更新がない場合にだけ best-effort で削除する。書き出し失敗時はそのセッションで供給しない。`spirits_skill_save` / `spirits_skill_delete` は同梱領域を変更・削除しない。判定は書き込み先・削除対象の実体パス(`realpath`)と同梱 root の実体パスを比較して行い、`<agentDir>` が symlink を経由する場合や相対パスで与えられた場合、`skills/` 自体が同梱ディレクトリへの symlink である場合も同梱物を保護する(symlink はリンクだけを削除する)。同梱内容の反映には spirits の再起動が必要で、`/reload` は実行中の版のツリーを書き出し直すだけである
 - **プロンプト**: 既定の code-mode プロンプトを TS 定数として同梱し、`before_agent_start` の `systemPromptOptions.sections` に `spirits` として追加する。上書きは `~/.spirits/agent/prompts/spirits/code-mode.md`(変更前は `.bak`)。`opsx-propose` ステップの run では、同じ `sections` に `spirits_intent` を足し、proposal より先に `intent.md` を作る指示と、pi が読み込んだ有効な `sprt-opsx-intent` の `SKILL.md` 本文・場所を置く(他のステップと `SPIRITS_BUNDLED_SKILLS=0` では足さない)
+- **意図の表示**: `opsx-propose` ステップの run の終わりに、対象の `intent.md` の全文を Markdown で描画するトランスクリプト entry を TUI へ 1 回出す(TUI のみ、1 つの propose で 1 回)。対象は run のあいだに観測した read / write / edit のパスを先に探し、観測が無ければ入力の第一引数を `openspec status` の `changeRoot` に照合する best-effort の補助で決める。entry はカスタム entry なので LLM の文脈に入らず、RPC / print / json では何も追加せず、同梱スキルの有効さに依存しない。解決も読みも失敗したら何も出さず、run は失敗しない
 - **子セッション**: メモリ・スキル・プロンプトは自動配線しない。子へ渡す情報は親が `rlm` の prompt に含める
 - **既存参考実装**: `pi-agenticoding`(spawn / notebook / handoff の文脈管理プリミティブ)を設計参照とする。必要になれば依存として取り込む
 
@@ -295,6 +296,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  ├─ harness/
 │     │  │  ├─ install.ts      配線(registerTool / before_agent_start)
 │     │  │  ├─ intent/prompt.ts propose の run に足す意図の節
+│     │  │  ├─ intent/transcript.ts propose の終わりに intent.md の全文を TUI へ出す
 │     │  │  ├─ memory.ts       note / メモリ要約
 │     │  │  ├─ goal.ts         goal() ホスト関数
 │     │  │  ├─ skills.ts       skill CRUD

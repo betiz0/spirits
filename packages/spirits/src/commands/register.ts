@@ -585,7 +585,9 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 		if (inherited) deps.phase.restoreLock(inherited);
 		const disposition = stepEntryDisposition(branch, event.reason);
 		if (disposition?.kind === "restore") {
-			deps.phase.restoreStep(disposition.step);
+			// The record's run identifier comes back with the step: the restored step is the same run, not a
+			// second one, which is what a reader that watched it before the reload has to see.
+			deps.phase.restoreStep(disposition.step, disposition.runId);
 		} else if (disposition?.kind === "reject") {
 			// The one start that does write. A record left open by a step that ends with its run says the run
 			// was interrupted, and an interrupted run returns to the lock — but the open record would stay the

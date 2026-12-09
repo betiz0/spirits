@@ -189,6 +189,33 @@ test("a tree move takes the step of the branch it lands on", async () => {
 	expect(routing.lastRole()).toBe(MODEL_ROLE_STRONG);
 });
 
+// spec `opsx-intent` / 意図表示の発火条件: the terminal-only rule is the intent display's, not the step
+// record's. A session pi drives over RPC writes the record it always wrote, run identifier included, so a
+// terminal run of the same session can still tell one propose from the next — and it gains nothing beyond
+// that record. `harness-intent-transcript.test.ts` holds the other half: no intent entry outside a terminal.
+test("an rpc session records the step with its run identifier", async () => {
+	const pi = new FakePi();
+	pi.settings = {
+		defaultProvider: "anthropic",
+		defaultModel: "claude-sonnet-4-5",
+		models: { strong: "anthropic/claude-opus-4-7", steps: { "opsx-propose": { role: "strong" } } },
+	};
+	pi.slashCommands = [slashCommandInfo("skill:openspec-propose", "skill")];
+	const routing = registerReportedRouting(asExtensionApi(pi));
+	const rpc = fakeCatalog({
+		available: [SONNET, OPUS],
+		authedProviders: ["anthropic"],
+		model: AUTO_SELECTION,
+		mode: "rpc",
+	});
+
+	await pi.fire("session_start", { type: "session_start", reason: "startup" }, rpc.ctx);
+	await pi.fire("input", makeInputEvent("/skill:openspec-propose add-a-feature", undefined, "rpc"), rpc.ctx);
+
+	expect(routing.phase.step()?.name).toBe("opsx-propose");
+	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-propose", runId: expect.any(String) } }]);
+});
+
 // The other half of the same rule: a branch whose newest record says the step ended, or that records
 // nothing, leaves no step running. Clearing is not ending, so nothing is appended for it.
 test("a tree move onto a branch with no open step ends it", async () => {
@@ -205,8 +232,9 @@ test("a tree move onto a branch with no open step ends it", async () => {
 	await pi.fire("session_start", { type: "session_start", reason: "startup" }, running.ctx);
 	await pi.fire("input", makeInputEvent("/skill:openspec-propose add-a-feature"), running.ctx);
 	expect(routing.phase.step()?.name).toBe("opsx-propose");
-	// The change itself is a session record, so a later start and a later move can read it back.
-	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-propose" } }]);
+	// The change itself is a session record, so a later start and a later move can read it back — the run
+	// identifier included, which is what a reader tells this step instance from the next one of a name.
+	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-propose", runId: expect.any(String) } }]);
 
 	// The branch the user moves to has no open step.
 	const landed = fakeCatalog({

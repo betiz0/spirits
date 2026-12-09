@@ -459,10 +459,18 @@ export const COMMAND_SPIRITS_ROLE = "spirits-role";
 export const ROLE_ENTRY_TYPE = "spirits_role";
 
 /**
- * spirits-owned session entry carrying the workflow step in effect on the managed route. Only the
- * step name is stored; its role and thinking level are resolved from the settings on every request,
- * so an edit takes effect on the next request (design Decision 12). A step that has ended appends a
- * record with `step: null`, which is what stops a reload from restoring it. Data: `{ step }`.
+ * spirits-owned session entry carrying the workflow step in effect on the managed route. The step's role
+ * and thinking level are resolved from the settings on every request, so an edit takes effect on the next
+ * request (design Decision 12). A step that has ended appends a record with `step: null`, which is what
+ * stops a reload from restoring it.
+ *
+ * `runId` identifies the accepted step instance the record is about. The routing layer mints one at a
+ * true start and adopts the recorded one wherever a step is put back — a reload, a tree move, a snapshot,
+ * and the undo of a stopped input — so the same run keeps one identifier across all of them and the next
+ * step of the same name gets a different one. A display that has to show once per run matches on it, and
+ * a record an older spirits wrote carries none (design Decision 2).
+ *
+ * Data: `{ step, runId }`.
  */
 export const STEP_ENTRY_TYPE = "spirits_step";
 
@@ -978,6 +986,17 @@ export const VERIFY_REPORT_NUMBER_MAX = 999;
 export const VERIFY_REPORT_LINK_RETRY_MAX = 32;
 
 /**
+ * The program name every spirits layer runs to ask the openspec CLI about changes.
+ *
+ * Named once here because more than one layer runs it — the change-name completion lists changes with it,
+ * the intent transcript asks where one lives, and the verify layer's own runner is what both of those
+ * reach — and a layer that kept its own spelling would be the one reported as "not installed" after the
+ * program is renamed (d-verify1 W-2, and d-verify2 G-1 for the runner, which is where a rename actually
+ * takes effect).
+ */
+export const OPENSPEC_CLI_NAME = "openspec";
+
+/**
  * How long an `openspec` CLI call may run before spirits gives up on it. Unit: milliseconds.
  *
  * The CLI resolves a plan directory against the local filesystem; a run past this long is a hung
@@ -1386,6 +1405,21 @@ export const OPENSPEC_CLI_UNAVAILABLE_REASON =
 
 /** Why the openspec CLI did not answer in time. Unit: the same as {@link OPENSPEC_CLI_TIMEOUT_MS}. */
 export const OPENSPEC_CLI_TIMEOUT_REASON = "the openspec CLI did not answer before the timeout.";
+
+// ---------------------------------------------------------------------------
+// Intent transcript (`opsx-propose` の意図の表示)
+// ---------------------------------------------------------------------------
+
+/**
+ * Custom session entry type carrying one displayed `intent.md`. pi keeps custom entries out of the
+ * LLM context, so this is display data only and never becomes a context message. Only a terminal
+ * session ever carries one: the RPC, print, and json modes append nothing. Data shape:
+ * `{ path, content, runId }`, where `content` is the whole file as it stood when the entry was written, so
+ * a session reopened later draws the same text whatever the file has become since, and `runId` is the
+ * {@link STEP_ENTRY_TYPE} record of the propose that displayed it — a match key for "already shown", never
+ * drawn (design Decision 2).
+ */
+export const INTENT_TRANSCRIPT_ENTRY_TYPE = "spirits_intent_transcript";
 
 // ---------------------------------------------------------------------------
 // Change name completion (`%` in the input field)

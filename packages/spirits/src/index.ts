@@ -35,16 +35,18 @@ import { createRoleBadge } from "./commands/role.ts";
 import { registerChangeNameCompletion } from "./commands/change-completion.ts";
 import { registerManagedCommands } from "./commands/register.ts";
 import { registerBashGuard } from "./guard/register.ts";
+import { parseChangeRoot } from "./verify/change-root.ts";
 import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
 import { registerIntentPrompt } from "./harness/intent/prompt.ts";
+import { registerIntentTranscript } from "./harness/intent/transcript.ts";
 import { registerContinualHarness } from "./harness/install.ts";
 import { getAgentDir } from "./harness/paths.ts";
 import { DEFAULT_MAX_DEPTH } from "./rlm/depth.ts";
 import { createRlmHostFn } from "./rlm/hostfn.ts";
 import { spawnChildSession } from "./rlm/spawn.ts";
 import { createChildModelResolver } from "./routing/child.ts";
-import type { RoutingPhase } from "./routing/phase.ts";
+import { type RoutingPhase, parseCommandInput } from "./routing/phase.ts";
 import { registerDualModelRouting } from "./routing/register.ts";
 import type { RoutedRequest } from "./routing/register.ts";
 import { registerManageTodos } from "./todo/tool.ts";
@@ -67,7 +69,7 @@ export function fallbackRoutingPhase(
 	readDefaultRole: () => string | undefined,
 ): Pick<
 	RoutingPhase,
-	"current" | "lock" | "setRole" | "restoreLock" | "restoreStep" | "step" | "endStep" | "snapshot" | "restore" | "undoInput" | "undoToken" | "rejectStep" | "stepStartedByInput"
+	"current" | "lock" | "setRole" | "restoreLock" | "restoreStep" | "step" | "runId" | "endStep" | "snapshot" | "restore" | "undoInput" | "undoToken" | "rejectStep" | "stepStartedByInput"
 > {
 	let lock: string | undefined;
 	return {
@@ -84,6 +86,8 @@ export function fallbackRoutingPhase(
 		restoreStep: () => {},
 		endStep: () => {},
 		step: () => undefined,
+		// No step machine, so no run to identify either.
+		runId: () => undefined,
 		// No step an input could have opened, so there is nothing to undo and nothing to confirm, and no
 		// session start with a step it could refuse to put back.
 		undoInput: () => {},
@@ -205,6 +209,15 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// Its failure costs that section only: every read and parse error inside the run is already swallowed
 	// there, and this layer only reports a subscription the host would not take.
 	optional("intent before propose", () => registerIntentPrompt(pi, { phase: routing.phase }), () => {});
+	// The transcript shows what the propose run just wrote, so it reads the same step and registers
+	// beside it. The two parsers come from sibling layers — routing splits the command line, verify
+	// reads the CLI's answer — and this is the one place allowed to join them (design Decision 5).
+	// Its failure costs the display only: nothing is appended, and no run is made to fail over it.
+	optional(
+		"intent transcript",
+		() => registerIntentTranscript(pi, { phase: routing.phase, parseCommandInput, parseChangeRoot }),
+		() => {},
+	);
 
 	// `/spirits-role` and `/spirits-clear` are the command surface of the bundle: they reach the role, the
 	// step, and the conversation through documented host API, so they are registered on every load and

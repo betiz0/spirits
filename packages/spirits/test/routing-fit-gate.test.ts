@@ -291,7 +291,7 @@ test("a blocked input leaves the phase where the input found it", async () => {
 	// The rollback is the recorded kind: an open and a restore, the way the step-start undo writes them.
 	const steps = h.pi.entries.filter((entry) => entry.customType === STEP_ENTRY_TYPE);
 	expect(steps.length).toBe(2);
-	expect(steps[0]?.data).toEqual({ step: "opsx-propose" });
+	expect(steps[0]?.data).toEqual({ step: "opsx-propose", runId: expect.any(String) });
 	expect(steps[1]?.data).toEqual({ step: null });
 });
 

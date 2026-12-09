@@ -63,6 +63,7 @@ export interface RoutingRegistrationResult {
 		| "restoreLock"
 		| "restoreStep"
 		| "step"
+		| "runId"
 		| "endStep"
 		| "undoInput"
 		| "undoToken"
@@ -203,10 +204,11 @@ export function registerDualModelRouting(
 	const phase = createRoutingPhase({
 		listCommands: () => pi.getCommands(),
 		hooks: {
-			onStepChange: (step) => {
+			onStepChange: (step, runId) => {
 				// The step record is all a reload and a branch move read back, so every change is written as
-				// it happens.
-				pi.appendEntry(STEP_ENTRY_TYPE, { step });
+				// it happens, and it carries the identifier of the run the step is: the display of an intent
+				// tells one propose from the next by it, because a record's position cannot (design Decision 2).
+				pi.appendEntry(STEP_ENTRY_TYPE, { step, runId });
 			},
 		},
 	});
@@ -395,6 +397,7 @@ export function registerDualModelRouting(
 			restoreLock: phase.restoreLock,
 			restoreStep: phase.restoreStep,
 			step: phase.step,
+			runId: phase.runId,
 			endStep: phase.endStep,
 			undoInput: phase.undoInput,
 			undoToken: phase.undoToken,

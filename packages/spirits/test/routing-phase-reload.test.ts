@@ -101,15 +101,17 @@ test("records the step name and the end of a step", async () => {
 
 	await input(pi, "/skill:openspec-apply-change add-dual-model-routing");
 
-	// The record carries the step name and nothing else: the step list is what says whether it continues
-	// and what role it runs on, and a record must not be able to disagree with the list.
-	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-apply" } }]);
+	// The record carries the step name and the run that opened it, and nothing else: the step list is what
+	// says whether it continues and what role it runs on, and a record must not be able to disagree with
+	// the list.
+	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-apply", runId: expect.any(String) } }]);
 	expect(phase.step()?.name).toBe("opsx-apply");
+	const opened = (pi.entries[0]?.data as { runId: string }).runId;
 
 	// Ending writes the opposite record rather than rewriting the old one, so the session file stays an
-	// append-only log of what was true when.
+	// append-only log of what was true when, and it names the run that ended.
 	phase.endStep();
-	expect(pi.entries.at(-1)).toEqual({ customType: STEP_ENTRY_TYPE, data: { step: null } });
+	expect(pi.entries.at(-1)).toEqual({ customType: STEP_ENTRY_TYPE, data: { step: null, runId: opened } });
 });
 
 // spec "dual-model-routing / ステップの復元": a reload replaced the runtime, not the conversation.
@@ -405,10 +407,11 @@ test("a tree move follows the step record of the new branch", async () => {
 	// reloads the runtime onto the same branch: the phase no longer depends on whether a reload happened
 	// to run after the move.
 	expect(await status()).toContain("step: opsx-propose");
-	expect(pi.entries.filter((entry) => entry.customType === STEP_ENTRY_TYPE)).toEqual([
-		{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-propose" } },
-		{ customType: STEP_ENTRY_TYPE, data: { step: null } },
-	]);
+	const written = pi.entries.filter((entry) => entry.customType === STEP_ENTRY_TYPE);
+	expect(written.map((entry) => (entry.data as { step?: unknown }).step)).toEqual(["opsx-propose", null]);
+	// The end closes the run the start opened, which is the one thing a reader needs to tell a step that
+	// ended from another step of the same name that started after it.
+	expect((written[1]?.data as { runId?: unknown }).runId).toBe((written[0]?.data as { runId?: unknown }).runId);
 
 	const reloaded = wire({ skills: ["skill:openspec-propose"] });
 	await start(reloaded.pi, "reload", branch);
@@ -483,7 +486,7 @@ test("a tree move to a branch with no step record ends the step", async () => {
 
 	expect(await status()).toContain("step: none");
 	expect(decision()).toBe("normal:fake-model");
-	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-propose" } }]);
+	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-propose", runId: expect.any(String) } }]);
 });
 
 // spec scenario "移動の後に badge を描き直す": nothing else fires on a move, so the badge would keep showing the
@@ -566,5 +569,5 @@ test("a new session ends the step the process was holding", async () => {
 	expect(decision()).toBe("normal:fake-model");
 	// Ending the step for a new conversation writes nothing: the record belongs to the conversation that
 	// ended, and this one has no file of its own to append it to.
-	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-apply" } }]);
+	expect(pi.entries).toEqual([{ customType: STEP_ENTRY_TYPE, data: { step: "opsx-apply", runId: expect.any(String) } }]);
 });

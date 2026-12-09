@@ -12,6 +12,7 @@
  * consults `pi.getCommands()` instead of trusting the text (design Decision 9).
  */
 
+import { randomUUID } from "node:crypto";
 import type { InputEvent, SessionEntry, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import { MODEL_ROLE_NORMAL, SKILL_COMMAND_PREFIX, STEP_DEFINITIONS, STEP_ENTRY_TYPE } from "../constants.ts";
 import type { StepDefinition } from "../constants.ts";
@@ -37,10 +38,11 @@ export interface ActiveStep {
 /** Hooks the layer above uses to keep the session record and the phase in step. */
 export interface RoutingPhaseHooks {
 	/**
-	 * Called whenever the step changes, with the new name or `null` when the step ended. The managed
-	 * route appends a `spirits_step` record, which is what a reload reads back (design Decision 12).
+	 * Called whenever the step changes, with the new name or `null` when the step ended, and with the
+	 * identifier of the run that step was. The managed route appends both as its `spirits_step` record,
+	 * which is what a reload reads back (design Decision 12, and 継ぎ目 5 for the identifier).
 	 */
-	onStepChange?: (step: string | null) => void;
+	onStepChange?: (step: string | null, runId?: string) => void;
 }
 
 /** Inputs the phase needs from the host, both read per input rather than cached. */
@@ -66,6 +68,8 @@ export interface RoutingPhaseDeps {
 export interface RoutingPhaseSnapshot {
 	lock: string;
 	step?: string;
+	/** The run the restored step was opened by, so a reload keeps identifying it as the same run. */
+	runId?: string;
 }
 
 /** Role phase read by the router and written by the event handlers. */
@@ -96,13 +100,28 @@ export interface RoutingPhase {
 	requestResolved(): void;
 	/** Step in effect, or undefined when the session runs on the lock alone. */
 	step(): ActiveStep | undefined;
+	/**
+	 * The identifier of the accepted step instance now running, or undefined when no step runs.
+	 *
+	 * One identifier is minted per true start ({@link begin}) and travels with that step through an undo,
+	 * a `/reload`, a tree move, and a snapshot restore: those paths put a step back rather than opening
+	 * one, so they take the identifier the record carries instead of minting a second one. A reader can
+	 * therefore tell "this same step again" from "the next step of the same name", which no position in
+	 * the session record says (design Decision 2, d-verify2 C-1).
+	 */
+	runId(): string | undefined;
 	/** End the current step and fall back to the lock. No-op when no step is running. */
 	endStep(): void;
 	/**
-	 * Restore a step name read back from the session record. Unknown names are dropped, so a step
-	 * removed from the list cannot come back across a reload.
+	 * Restore a step name read back from the session record, opened by the run `runId` names. Unknown names
+	 * are dropped, so a step removed from the list cannot come back across a reload.
+	 *
+	 * The identifier is adopted, never minted: restoring is the same run continuing in a new runtime, and a
+	 * reader that identified it before the reload has to identify it after. A record written before the
+	 * identifier existed carries one derived from its entry, so only an entry that carries neither an
+	 * identifier nor an id falls back to a fresh one.
 	 */
-	restoreStep(name: string): void;
+	restoreStep(name: string, runId?: string): void;
 	/**
 	 * Put the step back where the input {@link undoToken} named found it, for a user who stopped that input
 	 * before it was sent.
@@ -145,7 +164,7 @@ export interface RoutingPhase {
 	 * a step name all take the step off. Neither path writes a record, because the branch already says what
 	 * is running (design Decision 12).
 	 */
-	followStepRecord(name: string | undefined): void;
+	followStepRecord(record: StepRecord | undefined): void;
 	/**
 	 * Open a session for one of pi's `session_start` reasons.
 	 *
@@ -166,26 +185,58 @@ export interface RoutingPhase {
 }
 
 /**
+ * What a `spirits_step` record says: the step in effect and the run that opened it.
+ *
+ * Every record a session can hold names a run: one written now carries the identifier its start minted,
+ * and one an older spirits wrote gets {@link LEGACY_RUN_ID_PREFIX} derived from the entry holding it, so
+ * reading the same record twice names the same run (design Decision 2, d-verify3 C-2). The identifier is
+ * optional for the one shape nothing can name — an entry with neither an identifier nor an id, which is
+ * not something pi stores. A reader that has to compare runs treats "no identifier" as "no idea", and the
+ * conservative direction there is a repeat display, never a step treated as another.
+ */
+export interface StepRecord {
+	step: string;
+	runId?: string;
+}
+
+/**
+ * Marks an identifier derived from a record that carries none.
+ *
+ * The prefix keeps a derived key from ever colliding with a minted uuid, so a session whose branch mixes
+ * records from before and after this identifier existed cannot read one as the other.
+ */
+const LEGACY_RUN_ID_PREFIX = "legacy:";
+
+/**
  * Newest `spirits_step` entry on the branch, or undefined when the branch records no step.
  *
  * A step that has ended appends `{ step: null }`, so the newest record is the answer and a step that
  * is over stays over across a reload (design Decision 12). Both the reload and a tree move read the
  * same record, so the resolution lives here rather than in either caller.
  */
-export function spiritsStepEntry(branch: readonly SessionEntry[]): string | undefined {
+export function spiritsStepEntry(branch: readonly SessionEntry[]): StepRecord | undefined {
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index];
 		if (entry.type !== "custom" || entry.customType !== STEP_ENTRY_TYPE) continue;
 		const data = entry.data;
 		if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
-		const step = (data as Record<string, unknown>).step;
-		return typeof step === "string" && step !== "" ? step : undefined;
+		const record = data as Record<string, unknown>;
+		const step = record.step;
+		if (typeof step !== "string" || step === "") return undefined;
+		const runId = record.runId;
+		if (typeof runId === "string" && runId !== "") return { step, runId };
+		// A record written before the run identifier existed names no run, and minting one here would make
+		// every reload a different run: a display that already happened would read as one that never did, and
+		// the same propose would show again after each `/reload` (d-verify3 C-2). What the record does have is
+		// an entry id, which pi gives once and never rewrites, so the identifier is derived from it.
+		if (typeof entry.id === "string" && entry.id !== "") return { step, runId: `${LEGACY_RUN_ID_PREFIX}${entry.id}` };
+		return { step };
 	}
 	return undefined;
 }
 
-/** The start's classification of the branch's newest step record. */
-export type StepEntryDisposition = { kind: "restore" | "reject"; step: string };
+/** The start's classification of the branch's newest step record, its run identifier included. */
+export type StepEntryDisposition = { kind: "restore" | "reject" } & StepRecord;
 
 /**
  * Classify the step a session start finds, parsing the record and consulting its definition once.
@@ -195,12 +246,11 @@ export type StepEntryDisposition = { kind: "restore" | "reject"; step: string };
  * Missing, closed, unknown, or unreadable records need no action (design Decision 10).
  */
 export function stepEntryDisposition(branch: readonly SessionEntry[], reason: string): StepEntryDisposition | undefined {
-	const step = spiritsStepEntry(branch);
-	if (step === undefined) return undefined;
-	const definition = STEP_DEFINITIONS.find((candidate) => candidate.name === step);
+	const record = spiritsStepEntry(branch);
+	if (record === undefined) return undefined;
+	const definition = STEP_DEFINITIONS.find((candidate) => candidate.name === record.step);
 	if (!definition) return undefined;
-	if (reason === "reload" || definition.continuing) return { kind: "restore", step };
-	return { kind: "reject", step };
+	return { kind: reason === "reload" || definition.continuing ? "restore" : "reject", ...record };
 }
 
 /** The invokable name of a starter as `pi.getCommands()` spells it: the starter without its slash. */
@@ -259,13 +309,17 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 	// The lock starts on normal: a session without a default role behaves as it did before roles.
 	let lock = MODEL_ROLE_NORMAL;
 	let active: ActiveStep | undefined;
+	// The identifier of the accepted step instance `active` names, kept beside it rather than inside it:
+	// `ActiveStep` is also built by readers that have no run to name (the role panel's view of a step from
+	// the settings), and a run belongs to the phase, not to that shape.
+	let activeRunId: string | undefined;
 	// Whether the current step resolved at least one request. A step whose run never started — a
 	// credential error, or another extension handling the input — must not reach the next run.
 	let resolved = false;
 	// What the input just handled found, and whether it opened the step now running. Both exist only for
 	// the input being processed: a handler that runs after the routing layer's reads them to say what that
 	// input did, and an aborted input puts the phase back from here.
-	let pendingUndo: { token: number; step: ActiveStep | undefined; resolved: boolean; generation: number } | undefined;
+	let pendingUndo: { token: number; step: ActiveStep | undefined; runId: string | undefined; resolved: boolean; generation: number } | undefined;
 	let startedByInput = false;
 	// Counts the inputs handled, so a rollback names the one it was armed for, and counts the phase's own
 	// changes, so a rollback can tell whether anything moved since. Together they are the guard Decision 7
@@ -273,18 +327,25 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 	let inputCount = 0;
 	let generation = 0;
 
-	const notify = (name: string | null): void => {
+	const notify = (name: string | null, runId?: string): void => {
 		try {
-			deps.hooks?.onStepChange?.(name);
+			deps.hooks?.onStepChange?.(name, runId);
 		} catch {
 			// The record is a convenience for a reload; a host that refuses an entry must not take the
 			// user's request down with it.
 		}
 	};
 
-	/** Put `definition` in effect, recording nothing and saying nothing. */
-	const activate = (definition: StepDefinition): void => {
+	/**
+	 * Put `definition` in effect under the run `runId`, recording nothing and saying nothing.
+	 *
+	 * `begin` always hands a fresh identifier. The restore paths hand the one their record carried, which
+	 * {@link spiritsStepEntry} can do for every record but one carrying neither an identifier nor an id to
+	 * derive one from; only that shape, which pi does not store, leaves this one to mint.
+	 */
+	const activate = (definition: StepDefinition, runId: string | undefined): void => {
 		generation += 1;
+		activeRunId = runId ?? randomUUID();
 		active = {
 			name: definition.name,
 			...(definition.defaultRole ? { defaultRole: definition.defaultRole } : {}),
@@ -295,17 +356,21 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 
 	/** Make `definition` the step the user's input opened, and record it for a reload to read back. */
 	const begin = (definition: StepDefinition): void => {
-		activate(definition);
+		// The only mint in the phase: a start is a new run, and everything else that puts a step back
+		// adopts the identifier of the run that opened it (design Decision 2).
+		activate(definition, randomUUID());
 		resolved = false;
-		notify(definition.name);
+		notify(definition.name, activeRunId);
 	};
 
 	const end = (): void => {
 		if (!active) return;
+		const closed = activeRunId;
 		generation += 1;
 		active = undefined;
+		activeRunId = undefined;
 		resolved = false;
-		notify(null);
+		notify(null, closed);
 	};
 
 	return {
@@ -323,7 +388,7 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 			// Each input arms its own rollback, and nothing else's survives into it. The rollback holds the
 			// state the input *found*, read before anything below moves it, and the generation the input leaves
 			// behind, which is what makes the arm expire.
-			const found = { step: active, resolved };
+			const found = { step: active, runId: activeRunId, resolved };
 			pendingUndo = undefined;
 			startedByInput = false;
 			// A steer or follow-up joins the run in progress: it changes no step and no phase, so it has
@@ -354,7 +419,7 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 				// by `/opsx-apply` moves the session to the new step.
 				begin(starter);
 				startedByInput = true;
-				pendingUndo = { token: ++inputCount, step: found.step, resolved: found.resolved, generation };
+				pendingUndo = { token: ++inputCount, ...found, generation };
 				return;
 			}
 
@@ -365,7 +430,7 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 			if (expanded) end();
 			// Armed with the state the input found, stamped with the generation it left the phase in: an undo
 			// is only good while nothing else has moved.
-			pendingUndo = { token: ++inputCount, step: found.step, resolved: found.resolved, generation };
+			pendingUndo = { token: ++inputCount, ...found, generation };
 		},
 		settle() {
 			// A continuing step keeps its role through the gap between runs; one that does not continue
@@ -376,6 +441,7 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 			if (active) resolved = true;
 		},
 		step: () => active,
+		runId: () => activeRunId,
 		endStep: end,
 		stepStartedByInput: () => startedByInput,
 		undoToken: () => pendingUndo?.token,
@@ -388,12 +454,19 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 			if (!armed || armed.token !== token || armed.generation !== generation) return;
 			pendingUndo = undefined;
 			startedByInput = false;
-			const changed = active?.name !== armed.step?.name;
+			// Both halves of the identity say whether the record has to be corrected. The name alone missed the
+			// case where the stopped input opened a step of the *same* name — another `/opsx-propose` cancelled
+			// at its start confirmation — which left the branch naming the cancelled run while the phase went
+			// back to the running one, so the next `/reload` restored a run nobody started (d-verify3 C-1).
+			const changed = active?.name !== armed.step?.name || activeRunId !== armed.runId;
 			active = armed.step;
+			activeRunId = armed.runId;
 			resolved = armed.resolved;
 			// The record is what a reload and a branch move read, so the state the input is undone to has to
-			// be the newest thing written. Nothing is written when the name is the one already recorded.
-			if (changed) notify(armed.step ? armed.step.name : null);
+			// be the newest thing written. Nothing is written when the newest record already names this run.
+			// When it is written it carries the identifier of the run the undo went back to, never a fresh
+			// one: a reader has to see the rewriting of one step's record as that same step (d-verify2 C-1).
+			if (changed) notify(armed.step ? armed.step.name : null, armed.runId);
 		},
 		rejectStep() {
 			// The step is already out of the phase — a start drops it before anything reads the records — so
@@ -408,22 +481,24 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 			// moves the generation, so a confirmation left waiting across it cannot put the old step back.
 			generation += 1;
 			active = undefined;
+			activeRunId = undefined;
 			resolved = false;
 			pendingUndo = undefined;
 			startedByInput = false;
 		},
-		restoreStep(name) {
+		restoreStep(name, runId) {
 			const definition = STEP_DEFINITIONS.find((step) => step.name === name);
 			if (!definition) return;
 			// Not `begin()`: reading a record back is not a step change, and appending the same name on
-			// every reload would grow the session file for doing nothing.
-			activate(definition);
+			// every reload would grow the session file for doing nothing. Nor does it mint: the run coming
+			// back is the one the record names.
+			activate(definition, runId);
 			// A restored step is already past its start; the reload proves the run that opened it was
 			// real, so the next idle input does not drop it for want of a request.
 			resolved = true;
 		},
-		followStepRecord(name) {
-			const definition = name === undefined ? undefined : STEP_DEFINITIONS.find((step) => step.name === name);
+		followStepRecord(record) {
+			const definition = record === undefined ? undefined : STEP_DEFINITIONS.find((step) => step.name === record.step);
 			if (!definition) {
 				// The branch this move landed on has no open step: `{ step: null }`, no record at all, a name
 				// off the list, or a value that is not a step name. Clearing is not ending: `end()` records the
@@ -433,29 +508,32 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 				// also a change a confirmation waiting over it has no claim on, so it moves the generation too.
 				generation += 1;
 				active = undefined;
+				activeRunId = undefined;
 				resolved = false;
 				return;
 			}
-			this.restoreStep(definition.name);
+			this.restoreStep(definition.name, record?.runId);
 		},
 		snapshot: () => ({
 			lock,
-			...(active ? { step: active.name } : {}),
+			...(active ? { step: active.name, runId: activeRunId } : {}),
 		}),
 		restore(restored) {
 			lock = restored.lock;
 			if (restored.step === undefined) {
 				active = undefined;
+				activeRunId = undefined;
 				resolved = false;
 				return;
 			}
 			const definition = STEP_DEFINITIONS.find((step) => step.name === restored.step);
 			if (!definition) {
 				active = undefined;
+				activeRunId = undefined;
 				resolved = false;
 				return;
 			}
-			activate(definition);
+			activate(definition, restored.runId);
 			// The reload proves the step's run was real; it must survive the next idle input.
 			resolved = true;
 		},
