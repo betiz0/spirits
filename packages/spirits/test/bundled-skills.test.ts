@@ -481,7 +481,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.11"');
+	expect(content).toContain('version: "1.13"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -571,6 +571,13 @@ test("sprt-opsx-verify-deep body carries the save-always rule, the unverified ve
 	expect(testRun).toContain("suite-run.log");
 	expect(testRun).toContain("git rev-parse HEAD");
 	expect(testRun).toContain("過去の実行結果は使わない");
+	// The target change's tasks.md leaves the fingerprint on both sides, so a record written there after
+	// the run does not expire the log; other changes' tasks.md still count.
+	expect(testRun).toContain('change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- ":(exclude)openspec/changes/$change/tasks.md";');
+	expect(testRun).toContain('| grep -zvxF "openspec/changes/$change/tasks.md" |');
+	expect(testRun).toContain("`<change>` には、Phase A の 1 で決めた変更名をそのまま書き");
+	expect(testRun).toContain("テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである");
+	expect(testRun).toContain("ほかの change の `tasks.md` とほかのファイルは今までどおり含める");
 	const verdict = section(body, "## 判定", "\n## 出力形式");
 	expect(verdict).toContain("**UNVERIFIED**");
 	expect(verdict).toContain("CRITICAL と SPEC と未検証がなく");
@@ -584,6 +591,48 @@ test("sprt-opsx-verify-deep body carries the save-always rule, the unverified ve
 	expect(severity).toContain("**既存の不一致**");
 	expect(severity).toContain("機械的な停止条件に当たる場合だけ CRITICAL として数える");
 	expect(severity).toContain("1 つでも確かめられない指摘");
+});
+
+// spec `sprt-opsx-verify-deep` / タスクの完了確認, 機械的な停止条件, SPEC の認定範囲,
+// CRITICAL の満たされていない条件, 修正指示と次の手順.
+test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix instructions", () => {
+	const body = skillBody("sprt-opsx-verify-deep");
+	// A workflow task leaves the stop condition only when its text names the skill or the workflow step.
+	expect(section(body, "### B-6", "### B-7")).toContain("「ワークフロー作業」に当たるタスクは除き");
+	expect(section(body, "**機械的な停止条件**", "**CRITICAL**")).toContain("「ワークフロー作業」に当たるタスクを除く");
+	const severity = section(body, "## 重大度", "\n## 判定");
+	const workflow = section(severity, "**ワークフロー作業**", "**`[要確認]`**");
+	expect(workflow).toContain("この深い検証そのものの実行");
+	expect(workflow).toContain("archive・sync・本仕様への同期");
+	expect(workflow).toContain("`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけ");
+	expect(workflow).toContain("従来どおり CRITICAL とする");
+	expect(section(severity, "**判定に数えない指摘**", "**既存の不一致**")).toContain(
+		"既存の不一致・ワークフロー作業のいずれか",
+	);
+	// SPEC keeps only what needs a human; a stale document is a WARNING fixed in the document alone.
+	const spec = section(severity, "**SPEC**", "**判定に数えない指摘**");
+	expect(spec).toContain("次に当たるものだけを SPEC にする");
+	expect(spec).toContain("`openspec/changes/<change>/specs/` 配下");
+	expect(spec).not.toContain("spec・design・tasks の矛盾");
+	const warning = section(severity, "**WARNING**", "**SUGGESTION**");
+	expect(warning).toContain("design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）");
+	expect(warning).toContain("文書のみ");
+	// A CRITICAL names the unmet condition, and its recommendation starts from that condition.
+	const template = section(body, "## 出力形式", "\n## レポートの保存");
+	const critical = section(template, "#### CRITICAL", "#### WARNING");
+	expect(critical).toContain("満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>");
+	expect(critical).toContain("満たされていない条件を満たす最小の修正を最初に示す");
+	expect(body).toContain("最初に示す最小の修正を、「満たされていない条件」を満たす修正とする");
+	expect(template).toContain("ワークフロー作業・再検証の対象外");
+	// The fix instructions follow the next steps and carry CRITICAL and decided SPEC only.
+	const nextSteps = section(template, "### 次の手順", "### 修正指示");
+	expect(nextSteps).toContain("FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する");
+	expect(nextSteps).toContain("PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい");
+	const fixes = section(template, "### 修正指示", "```");
+	expect(fixes).toContain("CRITICAL と、利用者が判断済みの SPEC だけ");
+	expect(fixes).toContain("WARNING・SUGGESTION・判定に数えない指摘は載せない");
+	expect(fixes).toContain("修正先が文書のみの WARNING は、同じ回で直してよい");
+	expect(fixes).toContain("挙動を変える WARNING と SUGGESTION は、この change では直さず、次の候補として残す");
 });
 
 test("sprt-opsx-verify-deep is hidden from the model-facing skill list", async () => {
