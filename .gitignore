@@ -10,6 +10,9 @@ packages/*/dist/
 # Environment
 .env
 
+# local session settings a live spirits session writes into the repo cwd
+.spirits/settings.json
+
 # Editor files
 .vscode/
 .zed/
