@@ -12,9 +12,11 @@
 # pane to end or for the two-stage timeout, and then kills what is left.
 # The design is documented in openspec/changes/harden-verification-cleanup/design.md.
 #
-# When no systemd user manager is reachable, tmux never moves the pane into a
-# transient scope, so scope detection is skipped entirely and recovery falls
-# back to the recorded session id plus pane start time.
+# Scope detection observes the pane instead of guessing from the runner's
+# environment: the record is written before the gate fifo is opened, the pane's
+# cgroup is read once that open succeeds, and the scope fields are finalised in
+# the record before the command starts. Recovery follows the recorded scope, and
+# falls back to the recorded session id plus pane start time when there is none.
 #
 # Exit codes for `run`:
 #   0    ended and nothing was left behind
@@ -39,7 +41,6 @@ SCRIPT_PATH=$(readlink -f -- "$0" 2>/dev/null || printf '%s' "$0")
 STATE_DIR_BASE=${SPIRITS_VERIFY_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/spirits-verify}
 RECORDS_DIR="$STATE_DIR_BASE/records"
 DEFAULT_TIMEOUT_SECONDS=180
-SCOPE_WAIT_SECONDS=3
 REAP_WAIT_SECONDS=5
 EXTEND_WAIT_SECONDS=3
 GATE_TIMEOUT_SECONDS=10
@@ -266,24 +267,6 @@ ensure_state_dir() {
 	chmod 700 -- "$RECORDS_DIR"
 }
 
-# --- scope detection ------------------------------------------------------------------------
-
-# tmux hands a pane to its own `tmux-spawn-*.scope` only when a systemd user
-# manager is reachable. Most containers have none, and there waiting for a scope
-# that can never appear only costs SCOPE_WAIT_SECONDS on every run.
-#
-# The manager is judged by what is actually reachable: the `systemd-run` helper
-# plus the user manager socket under ${XDG_RUNTIME_DIR:-/run/user/$UID}. The
-# exit status of `systemctl` is not used because a container often has no
-# systemctl at all, which fails with 127 rather than "no user manager".
-#
-# Returns 0 when a user manager is present, 1 when it is not.
-systemd_user_manager_present() {
-	local runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
-	command -v systemd-run >/dev/null 2>&1 || return 1
-	[[ -S $runtime/bus || -S $runtime/systemd/private ]]
-}
-
 # --- recovery -------------------------------------------------------------------------------
 
 scope_is_pane_specific() { # cgroup path (without "0::")
@@ -300,11 +283,15 @@ scope_is_pane_specific() { # cgroup path (without "0::")
 }
 
 kill_scope() {
-	local attempt
+	local attempt procs
 	systemctl --user kill --signal=SIGKILL "$SCOPE_UNIT" >/dev/null 2>&1 || true
-	# Retry for at most REAP_WAIT_SECONDS (0.2s per attempt).
+	# Retry for at most REAP_WAIT_SECONDS (0.2s per attempt). cgroupfs reports a
+	# size of 0 for cgroup.procs, so the loop has to look at the contents: an
+	# empty or unreadable file means the scope is gone and cannot be observed
+	# any more, which ends the loop without trying cgroup.kill again.
 	for ((attempt = 0; attempt < REAP_WAIT_SECONDS * 5; attempt++)); do
-		[[ -s /sys/fs/cgroup$CGROUP_PATH/cgroup.procs ]] || break
+		procs=$(cat "/sys/fs/cgroup$CGROUP_PATH/cgroup.procs" 2>/dev/null) || procs=
+		[[ -n $procs ]] || break
 		printf 1 >"/sys/fs/cgroup$CGROUP_PATH/cgroup.kill" 2>/dev/null || true
 		sleep 0.2
 	done
@@ -576,45 +563,50 @@ cmd_run() {
 	PANE_STARTTIME=$(proc_field "$PANE_PID" 22 2>/dev/null) || die "cannot read the pane start time"
 	PANE_SESSION_ID=$(proc_field "$PANE_PID" 6 2>/dev/null) || die "cannot read the pane session id"
 
-	# tmux moves the pane into its transient scope asynchronously; retry briefly
-	# before deciding whether the pane has a dedicated scope. Without a systemd
-	# user manager no scope is ever created, so the polling and its sleeps are
-	# skipped and only the pane's current cgroup is recorded; SCOPE_UNIT stays
-	# empty and recovery uses the session id and start time instead.
+	# The gate is opened in this order. First the record is written with empty
+	# scope fields, so a record exists even when the runner is killed while it is
+	# still blocked below. Opening the write end of the gate fifo blocks until the
+	# pane side (cmd_gate) opens it read-write, and that open is the observable
+	# moment the gate has opened: the pane command is about to run, so tmux has
+	# already made its cgroup move attempt. The pane's cgroup is read once there,
+	# the scope fields are finalised in the record, and only then is `go` written
+	# to start the command. Nothing rewrites the scope fields after that.
 	SCOPE_UNIT=
-	local cgroup path procs attempt
-	if systemd_user_manager_present; then
-		for ((attempt = 0; attempt < SCOPE_WAIT_SECONDS * 10; attempt++)); do
-			cgroup=$(cat "/proc/$PANE_PID/cgroup" 2>/dev/null) || cgroup=0::
-			path=${cgroup#0::}
-			CGROUP_PATH=$path
-			case "$path" in
-				*/tmux-spawn-*.scope)
-					procs=$(cat "/sys/fs/cgroup$path/cgroup.procs" 2>/dev/null || true)
-					if ! printf '%s\n' "$procs" | grep -qx "$TMUX_SERVER_PID" &&
-						! printf '%s\n' "$procs" | grep -qx "$$"; then
-						SCOPE_UNIT=${path##*/}
-						break
-					fi
-					;;
-			esac
-			sleep 0.1
-		done
-	else
-		cgroup=$(cat "/proc/$PANE_PID/cgroup" 2>/dev/null) || cgroup=0::
-		CGROUP_PATH=${cgroup#0::}
-	fi
-
+	CGROUP_PATH=
 	write_record
 
-	printf 'go\n' >"$FIFO_PATH"
+	local cgroup path gate_open=1
+	exec 4>"$FIFO_PATH"
+
+	cgroup=$(cat "/proc/$PANE_PID/cgroup" 2>/dev/null) || cgroup=0::
+	path=${cgroup#0::}
+	CGROUP_PATH=$path
+	case "$path" in
+		*/tmux-spawn-*.scope)
+			if scope_is_pane_specific "$path"; then
+				SCOPE_UNIT=${path##*/}
+			fi
+			;;
+	esac
+	write_record
+
+	# A pane that closed the gate before reading `go` makes this write fail with
+	# EPIPE. The trap keeps the runner alive through that signal (the write itself
+	# still fails, and `|| gate_open=0` keeps `set -e` from exiting on it), so the
+	# run ends through the usual recovery and exit classification instead of
+	# dying here with the command never started and the record left behind.
+	trap 'gate_open=0' PIPE
+	printf 'go\n' >&4 || gate_open=0
+	trap - PIPE
+	exec 4>&-
 
 	local run_start_ns deadline_ns result=ended timeout_stage=
 	local phase=stage1
 	local extend_file="$RECORD_FILE.extend"
 	run_start_ns=$(date +%s%N)
 	deadline_ns=$((run_start_ns + TIMEOUT_SECONDS * 1000000000))
-	while :; do
+	# The wait loop only runs when the command was actually started.
+	while [[ $gate_open == 1 ]]; do
 		if [[ $phase == awaiting-extension && -f $extend_file ]]; then
 			local seconds
 			seconds=$(cat "$extend_file" 2>/dev/null) || seconds=
