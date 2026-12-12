@@ -1,0 +1,42 @@
+# Proposal
+
+## Why
+
+`intent.md` は propose の run の終わりに TUI へ出るが、読み直すにも書き直すにもエディタでファイルを開くしかない (A-2)。範囲の基準をレビューの前に人が確かめて直せる場所にするには、ブラウザで読めて編集でき、編集結果を LLM を経ずに `intent.md` へ戻せる往復が要る。全文をプロンプトで渡す道は無い: `/opsx-update` などのプロンプトテンプレートは引数の改行を空白に置き換えるため複数行の全文を運べず、改行を残して受け取れるのは拡張コマンドのハンドラ (コマンド名の後の文字列) だけである (Pi 1.8.0 で確認済みの前提)。そこで HTML が貼り付け用の文を組み立て、それを新しい拡張コマンド `/spirits-intent-apply` が受け取って `intent.md` を書き換える形にする (A-1)。
+
+## What Changes
+
+- 正本は `intent.md` で、`intent.html` はその作った時点の写しである。`opsx-propose` の run は `agent_before_settle` で結果を記録し、`agent_settled` で中断でもエラーでもないと確かめてから対象 change のディレクトリへ `intent.html` を 1 回書き、そのパスを 1 回通知する (settle 前の境界だけでは書かない)。候補は既存の意図表示 (`harness/intent/transcript.ts`) の購読と共有する追跡器 (`harness/intent/target.ts` へ抽出) で決め、`openspec` CLI が返す change ディレクトリの `intent.md` と一致するときだけ書く。同じ名前で毎回上書きし、CLI の答えを run をまたいで保持しない。(A-1)
+- `intent.md` が無いとき、候補が CLI の指す `intent.md` でないとき (CLI は解決できるが別の場所を指す場合を含む)、対話モードでないとき、書けないときは何もせず、run を失敗にしない。意図表示の購読が縮退した run でも HTML は作らない (観測を共有するため)。HTML の作り直しは apply が `intent.md` を書き換えた後に走り、propose の後の自動生成とは条件を分ける。(A-1)
+- `intent.html` は外部の CSS・JS・フォント・画像を読まない 1 ファイルで、スマホの幅でも読める。script 要素はデータ用の `<script type="application/json">` (`textContent` で読む) と、動作と UI をまとめた 1 個の `<script type="module">` の 2 つだけにする。編集欄は Anchor・やること・やらないこと (1 欄)・完了条件・未決事項の 4 つで現在の内容を初期値とし、依頼の原文は表示のみとしてその下に「追加の依頼」欄を置く。4 項目の本文の行数 (見出し行と空行を除く) を入力中に数えて表示し、60 行を超えたら警告するが組み立ては止めない。生成時点の `intent.md` の SHA-256 を埋め込む。(A-1, A-3)
+- 貼り付け用の文の組み立てを 1 つの JS ファイルの純関数にまとめ、HTML にはソース文字列として埋め込み、bun test にはモジュールとして import する (同じファイルに text import と module import を混ぜるとバンドルが壊れるため、使う側を分ける)。見出しはテンプレート側で固定し、どの欄も変わっておらず追加の依頼も空なら「変更はありません」を出す。(A-1)
+- 新しい拡張コマンド `/spirits-intent-apply` を既存のコマンドの置き場 (`commands/register.ts`) に追加し (新しい層は作らない)、実装は同じ層の `commands/intent-apply.ts` に置く。host はコマンド名を取り除いてハンドラに渡すため受け取る文字列の 1 行目は `<change>` で、解析もテストもその形で行う。change ディレクトリの CLI 解決、SHA-256 の照合、見出し 5 つの順序 (フェンスの中は見ない)、依頼の原文の不変 (disk の節をそのまま前方に保ち、有効なフェンスの追記は 1 個まで。空白・タブ・行末の正規化はしない) を確かめてから `intent.md` を書く。失敗時は何も書かずに理由を通知し、原文の不一致では `intent.md` を直接編集するよう案内する。`intent.md` の保存を優先し、`intent.html` の作り直しだけの失敗は戻さずに成功とは別の通知を出す。次の手順 `/opsx-update <change> intent.md を改訂したので、proposal・design・specs・tasks を新しい intent.md に合わせて直す` を 1 行入力欄に入れる (送信は利用者が行う)。change 解決と HTML の再生成は entry 経由の注入で受け取り、`commands` から `harness` への import は作らない。(A-1)
+- 本仕様の要件「意図の改訂」を MODIFIED にし、利用者の直接編集に加えて HTML で編集した全文を `/spirits-intent-apply` で書く改訂を認める (改訂後にレビューまたは深い検証を行う部分は残す)。同梱スキル `sprt-opsx-intent` の改訂についての文を同じ内容に合わせ、version を上げる。差分 spec には外から見える挙動だけを書き、組み立てを 1 つの純関数に置くこと・script 要素への埋め込み方・配布物に関数の本体が入ることは design と tasks に置く (Decision 5 と tasks 10.1 で約束を保つ)。(A-2)
+- design には、追加する継ぎ目 (モジュール、イベント購読、コマンド、ブラウザへのデータ受け渡し) ごとの対価と撤回条件、および `harness/bundled-skills/index.ts` の `writeFileIfChanged` と共通化しない理由を書く。各 Decision には、その継ぎ目を足さない案で失う挙動と外せる条件を書き、継ぎ目の一覧は索引として残す。(A-4)
+- 追加しない: レビュー結果の HTML 化、localhost での HTTP 配信、`/spirits-intent-apply` 以外の新しいコマンド、HTML から spirits への書き戻し、ブラウザ側の入力の保存、テンプレートの利用者編集、未決事項を項目ごとに回答させる欄、`--store` の識別子の持ち回り、既存の更新手順 (`.pi/prompts/opsx-update.md`、`.pi/skills/openspec-update-change`) の変更、propose 後に `intent.md` を画面に表示する既存挙動の変更、レビュー・深い検証のスキルの変更。(A-3)
+
+## Capabilities
+
+### New Capabilities
+
+(無し)
+
+### Modified Capabilities
+
+- `opsx-intent`: 意図の往復に関する要件を足し、改訂の要件を変える。
+  - MODIFIED「意図の改訂」: 利用者の直接編集に加えて、HTML で編集した全文を `/spirits-intent-apply` で書き込む改訂を認める。改訂の後にレビューまたは深い検証を行うこと、承認の印のような別の仕組みを足さないこと、意図の手順が既存の `intent.md` を書き換えないことはそのまま残す。
+  - ADDED「意図編集 HTML の作成」: 正本が `intent.md` で HTML がその写しであること、run が中断でもエラーでもなく確定して終わった後に 1 回だけ書くこと (settle 前の境界だけでは書かない)、対象の `intent.md` が CLI の指す change のそれであることを確かめて同じディレクトリに書き、パスを 1 回通知すること。対象が無い・一致しない・対話モードでない・書けないときは何もせず run を失敗させない。意図表示の観測が行われない run では HTML も作らない。archive へ一緒に移ることは要求に含めない (CLI の挙動として Impact に書くだけ)。
+  - ADDED「意図編集 HTML の中身」: 外部リソースを読まない 1 ファイル、4 つの編集欄と表示のみの依頼の原文、「追加の依頼」欄、行数のカウント表示と 60 行の警告、生成時点の SHA-256 の埋め込み。
+  - ADDED「貼り付け用の文の組み立て」: 変更なしの判定 (追加の依頼だけなら変更あり)、固定の見出しテンプレート、次の見出しが値の行に居着かないこと。実装 (1 つの純関数・text import と module import の分け方) と配布物の検査は spec から外し、design Decision 5 と tasks 3.x・10.1 に置く。
+  - ADDED「貼り付け用の文の形」: 1 行目 `/spirits-intent-apply <change>` と 2 行目 `sha256: <値>`、内容より長くバッククォート 3 つ以上のフェンス。
+  - ADDED `/spirits-intent-apply` による意図の書き戻し: 形の検証 (受け取る文字列の 1 行目は `<change>`)、CLI による change の解決、SHA-256 の不一致で「HTML が古い」、見出し 5 つの順序 (フェンスの中は見ない)、依頼の原文の不変 (disk の節を前方に保ち有効なフェンスの追記 1 個まで、正規化はしない)、不一致時の直接編集の案内、失敗時は無変更、成功時の書き込み・HTML の再生成・通知・次の手順の入力欄への 1 行、HTML の作り直しだけの失敗は `intent.md` を戻さず別の通知を出すこと。
+
+## Impact
+
+- コード (実際に変更する先): `packages/spirits/src/harness/intent/target.ts` (新規。`transcript.ts` から run ごとの観測と対象解決を抽出し、表示と HTML が同じ追跡器を読む。購読は `transcript.ts` の既存の 1 本まま)、`packages/spirits/src/harness/intent/html.ts` (新規。HTML の組み立て、`intent.md` のエスケープ埋め込み、SHA-256 の付与、対象の一致の判定、`agent_before_settle` と `agent_settled` の購読、ファイル書き込み)、`packages/spirits/src/harness/intent/paste.js` (新規。貼り付け用の文を組み立てるブラウザ側の実体。`html.ts` は Bun の `with { type: "text" }` でソースを取り込み、テストはモジュールとして import する。text と module を 1 ファイルに混ぜると `bun build` が `No matching export` で失敗するため、bun build は src 側 text のみ・テスト側 module のみに置く。型は sibling の `.d.ts` で既定エクスポート = string と名前付きエクスポート = 実関数を宣言する (実測済み))、`packages/spirits/src/harness/intent/transcript.ts` (追跡器への注入。購読と表示の挙動は変えない)、`packages/spirits/src/commands/register.ts` (`/spirits-intent-apply` の登録のみ。option に `resolveChangeRoot` と `renderIntentHtml` を増やす)、`packages/spirits/src/commands/intent-apply.ts` (新規。貼り付けの解析の純関数と apply の手順)、`packages/spirits/src/index.ts` (追跡器・change root 解決関数・`renderIntentHtml` を作り、HTML 層とコマンドへ渡す注入点。`commands` 層と `harness` 層は `verify` を直接 import できず、`commands` から `harness` への import も作らない)、`packages/spirits/src/constants.ts` (コマンド名、`intent.html` のファイル名、行数上限、フェンスの最短長、SHA-256 の接頭辞、通知文と失敗理由の文)、`packages/spirits/src/harness/bundled-skills/sprt-opsx-intent/SKILL.md` (改訂の文と version)。
+- ドキュメント: `docs/spirits-design.md` (intent の挙動とディレクトリツリーに `intent/html.ts` と `intent/paste.js`)、`README.md` / `README.ja.md` / `README.zh.md` / `README.de-CH.md` の `sprt-opsx-intent` の説明に 1 文。
+- ホストの公開面への依存 (使う exports): `ExtensionAPI` の `on("agent_before_settle")` (既存の意図表示と同じ境界。`event.outcome` を run ごとに記録するだけで、`"aborted"` と `"error"` は記録しない) と `on("agent_settled")` (`{ aborted }` だけを運ぶ確定後の境界。`aborted === false` と記録した `outcome === "completed"` が揃うときに 1 回書く — design Decision 1)、`registerCommand` (`RegisteredCommand.handler(args, ctx)` の `args` はコマンド名の後の文字列で改行を保持するが、host が最初のスペースで割ってコマンド名を取り除くため 1 行目は `<change>` になる (`agent-session.js:1791-1795`。Pi 1.8.0 で確認))、`ExtensionContext.ui` の `notify` / `setEditorText` / `getEditorText`。ホストの package.json が公開する entry point だけを扱い、ソースへの差分は 0 件のまま。
+- 固定値・配布物への影響: Pi の版・artifact の sha256・ホスト名・環境変数名は変えない。新しい設定キーと環境変数は足さない。同梱スキル `sprt-opsx-intent` の本文と version が変わるため、同梱ツリーのそのスキルのファイル内容と manifest のスキル側の digest が変わる (書き下ろし先は spirits のリリース版名のツリーで、スキルの `metadata.version` はディレクトリ名にならない — design Migration Plan)。`paste.js` は `Bun.build` の text loader でバンドルにインライン化される (実測: `bun build --target=bun` で関数本体がバンドル文字列に入る) ので、単一バンドル配布のまま追加ファイルは出ない。`intent.html` は change のディレクトリに書く利用者側のファイルで、配布物には含めない。
+- テスト: `packages/spirits/test/harness-intent-html.test.ts` (新規。フィクスチャからの HTML 生成、script 要素が 2 個で閉じタグも 2 個、外部リソース参照 0 件、編集欄 4 つの初期値、原文が編集欄にならないこと、SHA-256 の埋め込み、`</script>` を含む内容、フェンスの中の `##` での節の切り出しの崩れ、正常完了での書き込み 1 回、settle 前だけでは書かない、`aborted` / `error` / 対象不一致 (CLI が解決できるが違う場所を指す場合を含む) / 対話モード以外 / 書き込み失敗で何も起きず run も失敗しない、意図表示の購読が無い run では HTML も作らない、変更名を明示しない propose で観測から候補が決まる)、`packages/spirits/test/harness-intent-paste.test.ts` (新規。純関数のみ、text import と混ぜない)、`packages/spirits/test/commands-intent-apply.test.ts` (新規。7.1 の解析の純関数のケースと、`applyIntentRevision` を呼ぶ登録後・副作用のケースを分ける。成功と 5 種の失敗、失敗時の無変更、HTML 再生成だけの失敗の区別通知、入力欄への 1 行)、`packages/spirits/test/managed-commands.test.ts` (登録名の集合に `spirits-intent-apply` を足す)、`packages/spirits/test/extension-degradation.test.ts` (`agent_before_settle` と `agent_settled` の購読数の期待値の更新と、HTML 層の購読が失敗しても他層が生きるケース)、バンドルの内容検査 (貼り付け関数の本体がバンドルへ入っていることを呼び出し行ではなく本文で見る)、`packages/spirits/test/architecture-conventions.test.ts` のベースライン (新規ファイルの追加)。
+- 外部コマンド: change の解決に `openspec status --change <name> --json` を使う (既存の `verify/change-root.ts` を entry 経由で注入)。CLI の不在・非 0 終了・timeout は「対象なし」で、解決した場所は run をまたいで保持しない。propose 自身の openspec の実行は変えない。`intent.html` を置いた change ディレクトリで `openspec validate --strict` と `openspec status` が従来どおり通ることは実測済み (無視される)。archive は change ディレクトリごと移るので `intent.html` も従って行くが、これは openspec CLI の挙動の事実として書き、spirits の保証 (spec の要求) にはしない。
+- 対象外: localhost 配信とレビュー結果の HTML 化、`--store` の識別子の持ち回り、ブラウザ側の状態保持、update の run の後の HTML 再生成、既存の表示・節・スキルの手順の変更。

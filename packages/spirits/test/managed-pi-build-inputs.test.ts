@@ -81,6 +81,35 @@ test("the bundle embeds the version the manifest records", async () => {
 	}
 }, 30_000);
 
+// The paste text is built in the browser, from `harness/intent/paste.js` inlined as a source string
+// (design Decision 5). A text loader that stopped applying to `.js` would leave the call to
+// `buildPasteText` in the bundle and turn the page's button into a `ReferenceError`, so the check looks at
+// the body of one function rather than at a name a call site carries just as well.
+test("the bundle carries the paste builder's body, not only its name", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-paste-"));
+	try {
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const bundle = await readFile(built.bundlePath, "utf8");
+
+		// `fenceFor`'s own arithmetic: one longer than the longest backtick run, never below the floor the
+		// caller handed in (d-verify2 W-3).
+		expect(bundle).toContain("longest + 1 > min ? longest + 1 : min");
+		// A line only the assembler has: the four fields laid down under the template's own headings, with the
+		// break a heading needs and no other.
+		expect(bundle).toContain("whole = breakBefore(whole) + sectionText(headings[index], fields[index].text);");
+		// The payload's first two lines, still inside the function, and built from the caller's own words: the
+		// page passes the command name and the marker prefix rather than this file spelling them (d-verify2
+		// W-3). Inlined as a template literal, so the page's `${…}` reaches the bundle escaped — the shape
+		// this assertion is written in.
+		expect(bundle).toContain('/\\${command} \\${input.changeName}');
+		expect(bundle).toContain('\\${shaPrefix}\\${input.sha256}');
+		// The text loader did its job: the import attribute is gone, the source it stood for is inlined.
+		expect(bundle).not.toContain('with { type: "text" }');
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 60_000);
+
 test("the version check rejects a bundle built for another version", () => {
 	const bundle = `const version = "0.7.0"; export const line = () => version;`;
 	const manifest = firstSupportedManifest({

@@ -10,18 +10,18 @@
 import { expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { asExtensionApi, customEntry, fakeBeforeAgentStartEvent, fakeModel, fakeSourceInfo, fakeSystemPromptOptions, hostEventRegistrar, nextEntryId, slashCommandInfo, withoutEvent } from "./host/fake-pi.ts";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
-import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
+import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, INTENT_HTML_FILE_NAME, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
 import { TODO_ENTRY_TYPE } from "../src/todo/state.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
 import spiritsExtension, { fallbackRoutingPhase } from "../src/index.ts";
 import { createChildModelResolver } from "../src/routing/child.ts";
 import { registerDualModelRouting } from "../src/routing/register.ts";
-import { AUTO_SELECTION, fakeCatalog, FakePi, fakeToolContext, makeCustomEntry, makeInputEvent, makeRequest } from "./routing/fake-pi.ts";
+import { AUTO_SELECTION, fakeCatalog, FakePi, fakeToolContext, makeCustomEntry, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
 import { makeToolContext } from "./support.ts";
 
 const SONNET: PiModel = fakeModel("anthropic", "claude-sonnet-4-5", { name: "Sonnet", api: "anthropic" });
@@ -266,16 +266,17 @@ test("a physical parent model still hands its own model to the child", () => {
 });
 
 /**
- * The refusal two degraded hosts throw for the event the intent transcript and the verify save both
- * settle on. One sentence for one event: the two cases below stand for the same host having lost the
- * same subscription, so a rewording has one place to land (d-verify1 W-2).
+ * The refusal degraded hosts throw for the event the intent transcript, the intent edit page, and the
+ * verify save settle on. One sentence for one event: the cases below stand for the same host having lost
+ * the same subscription, so a rewording has one place to land (d-verify1 W-2).
  */
 const HOST_REFUSES_BEFORE_SETTLE = "agent_before_settle is gone";
 
-// Two layers subscribe to `agent_before_settle`: the intent transcript, which registers right after the
-// routing, and the verify layer's save. A host without that event loses both, says so once each, and
-// keeps the core — the same shape as the other optional layers.
-test("a host that refuses agent_before_settle keeps the core and loses the two layers that settle on it", async () => {
+// Three layers subscribe to `agent_before_settle`: the intent transcript, which registers right after the
+// routing, the edit page that reads the tracker the transcript feeds, and the verify layer's save. A host
+// without that event loses all three, says so once each, and keeps the core — the same shape as the other
+// optional layers.
+test("a host that refuses agent_before_settle keeps the core and loses the three layers that settle on it", async () => {
 	class HostWithoutBeforeSettle extends FakePi {
 		override readonly on: ExtensionAPI["on"] = withoutEvent(this.handlers, "agent_before_settle", HOST_REFUSES_BEFORE_SETTLE);
 	}
@@ -291,6 +292,48 @@ test("a host that refuses agent_before_settle keeps the core and loses the two l
 
 	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(1);
 	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("intent html"))).toHaveLength(1);
+	expect(pi.errors).toEqual([]);
+});
+
+// spec `opsx-intent` / 意図編集 HTML の best-effort: the page's own settle subscription is the second one,
+// so refusing it costs the page and nothing else. The transcript keeps watching the run, the verify save
+// keeps its boundary, and the notice names the page once.
+//
+// The page loses its `agent_settled` subscription with its `agent_before_settle` one, because
+// `registerIntentHtml` throws between the two: three settles remain, and none of them writes a page.
+test("a host that refuses the intent html subscription loses only that layer", async () => {
+	class HostWithoutHtmlSubscription extends FakePi {
+		settles = 0;
+		override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
+			if (event === "agent_before_settle") {
+				this.settles += 1;
+				// The transcript's subscription is the first one, so the page's is the second.
+				if (this.settles === 2) throw new Error(HOST_REFUSES_BEFORE_SETTLE);
+			}
+			const record = hostEventRegistrar(this.handlers, this.unsubscribers) as unknown as (
+				e: string,
+				h: unknown,
+			) => () => void;
+			return record(event, handler);
+		}) as ExtensionAPI["on"];
+	}
+
+	const pi = new HostWithoutHtmlSubscription();
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	expectCoreRegistered(pi);
+	// The transcript's and the verify layer's subscriptions are alive, and the page's `agent_settled` went
+	// with the subscription it failed on.
+	expect(pi.handlersFor("agent_before_settle")).toBe(2);
+	expect(pi.handlersFor("agent_settled")).toBe(3);
+
+	const first = fakeCatalog();
+	await pi.fire("session_start", { reason: "startup" }, first.ctx);
+	await pi.fire("session_start", { reason: "resume" }, first.ctx);
+
+	expect(first.notices.filter((notice) => notice.includes("intent html"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(0);
+	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(0);
 	expect(pi.errors).toEqual([]);
 });
 
@@ -439,8 +482,12 @@ test("a host that refuses the intent transcript subscription loses only that lay
 	const pi = new HostWithoutTranscriptSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The subscription that came after the refused one is alive: the verify layer's settle handler.
-	expect(pi.handlersFor("agent_before_settle")).toBe(1);
+	// Two subscriptions survive the refused one: the edit page's and the verify layer's. The page holds them
+	// and can name nothing with them: the entry publishes the shared tracker only once the display has taken
+	// every subscription it asks for (d-verify1 C-1), which the case below runs end to end.
+	expect(pi.handlersFor("agent_before_settle")).toBe(2);
+	// Four settles remain, in the order they register: routing, the edit page, the commands, verify.
+	expect(pi.handlersFor("agent_settled")).toBe(4);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -448,6 +495,49 @@ test("a host that refuses the intent transcript subscription loses only that lay
 
 	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
 	expect(pi.errors).toEqual([]);
+});
+
+// spec `opsx-intent` / 意図編集 HTML の best-effort: 意図表示の対象の観測が行われない run では HTML も作ら
+// ない. Refusing the display's settle subscription leaves its `input` and `tool_call` readers behind, so a
+// propose is still observed end to end — and a page written from that half-watched display is a file and a
+// notice the specification does not allow (d-verify1 C-1). The entry publishes the shared tracker only once
+// the display has taken every subscription it asks for, so this run ends with one sentence and nothing on
+// disk.
+test("a run whose display lost its settle subscription gets no edit page", async () => {
+	const root = await mkdtemp(join(tmpdir(), "spirits-intent-page-"));
+	const changeRoot = join(root, "openspec", "changes", "add-one");
+	const intent = join(changeRoot, "intent.md");
+	await mkdir(changeRoot, { recursive: true });
+	await writeFile(intent, "## Anchor\n\n- A1: 意図をブラウザで読めるようにする\n", "utf-8");
+
+	const pi = new HostWithoutTranscriptSubscription();
+	// The starter has to be a command pi would really expand, or no step opens and the run proves nothing.
+	pi.slashCommands = [slashCommandInfo("opsx-propose", "prompt")];
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+
+	const start = fakeCatalog({ cwd: root });
+	// The page resolves the change from the directory the session started in, and reads the settle's own
+	// working directory off the same context.
+	const ctx = { ...start.ctx, cwd: root };
+	await pi.fire("session_start", { reason: "startup" }, ctx);
+	expect(start.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
+
+	// A propose that writes the intent and ends on its own terms, which is the shape that writes a page.
+	// One CLI answer is enough: the run observed the file, so only the page asks where the change lives.
+	pi.execAnswers.push({ stdout: JSON.stringify({ changeRoot }), stderr: "", code: 0, killed: false, truncated: false });
+	await pi.fire("input", makeInputEvent("/opsx-propose add-one"), ctx);
+	await pi.fire("tool_call", { type: "tool_call", toolCallId: "call-1", toolName: "write", input: { path: intent } }, ctx);
+	await pi.fire("agent_before_settle", { type: "agent_before_settle", outcome: "completed" }, ctx);
+	await pi.fire("agent_settled", makeSettledEvent(), ctx);
+
+	expect(await Bun.file(join(changeRoot, INTENT_HTML_FILE_NAME)).exists()).toBe(false);
+	// The display is the only layer this session reports losing, and the run finished as though the page had
+	// never been registered.
+	expect(start.notices.filter((notice) => notice.includes(INTENT_HTML_FILE_NAME))).toHaveLength(0);
+	expect(start.notices.filter((notice) => notice.includes("intent html"))).toHaveLength(0);
+	expect(pi.errors).toEqual([]);
+
+	await rm(root, { recursive: true, force: true });
 });
 
 // spec `opsx-intent` / 節を足さない条件: a skill the run cannot read skips the section and leaves every

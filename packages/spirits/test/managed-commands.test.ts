@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage, PiModel } from "../src/types/host.ts";
-import { CLEAR_ENTRY_TYPE, COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, ENV_AGENT_DIR, PI_VIRTUAL_MODEL_API, ROLE_ENTRY_TYPE, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, ROUTING_STATE_ENTRY_TYPE } from "../src/constants.ts";
+import { CLEAR_ENTRY_TYPE, COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_INTENT_APPLY, COMMAND_SPIRITS_ROLE, ENV_AGENT_DIR, PI_VIRTUAL_MODEL_API, ROLE_ENTRY_TYPE, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, ROUTING_STATE_ENTRY_TYPE } from "../src/constants.ts";
 import { alreadyCleared, boundaryCompactionResult, clearBoundaryIndex, clearedMessageCount } from "../src/commands/clear.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import { inheritedRole, roleBadgeLines, roleModelDisplay } from "../src/commands/role.ts";
@@ -716,11 +716,11 @@ test("a first creation through a dangling link inside the working directory land
 });
 
 // spec requirement "managed コマンドの登録": 登録はロードごとに必ず行う。host 側の分岐は無くなったので、
-// entry point を通して 2 コマンドだけを数える (それ以上でもそれ以下でもないことを見る)。
-test("registers spirits-role and spirits-clear on every load", () => {
+// entry point を通して 3 コマンドだけを数える (それ以上でもそれ以下でもないことを見る)。
+test("registers spirits-role, spirits-clear, and spirits-intent-apply on every load", () => {
 	const pi = new FakePi();
 	spiritsExtension(asExtensionApi(pi));
-	expect([...pi.commands.keys()].sort()).toEqual([COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE].sort());
+	expect([...pi.commands.keys()].sort()).toEqual([COMMAND_SPIRITS_INTENT_APPLY, COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE].sort());
 });
 
 // spec scenario "プロジェクト保存はユーザーファイルを変えない" end to end through the entry: the entry

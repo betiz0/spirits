@@ -35,11 +35,14 @@ import { createRoleBadge } from "./commands/role.ts";
 import { registerChangeNameCompletion } from "./commands/change-completion.ts";
 import { registerManagedCommands } from "./commands/register.ts";
 import { registerBashGuard } from "./guard/register.ts";
-import { parseChangeRoot } from "./verify/change-root.ts";
+import { createOpenspecChangeRootResolver, parseChangeRoot } from "./verify/change-root.ts";
+import { OPENSPEC_CLI_NAME } from "./constants.ts";
 import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
 import { registerIntentPrompt } from "./harness/intent/prompt.ts";
+import { registerIntentHtml, renderIntentHtml } from "./harness/intent/html.ts";
 import { registerIntentTranscript } from "./harness/intent/transcript.ts";
+import { createIntentTargetTracker, type IntentTargetTracker } from "./harness/intent/target.ts";
 import { registerContinualHarness } from "./harness/install.ts";
 import { getAgentDir } from "./harness/paths.ts";
 import { DEFAULT_MAX_DEPTH } from "./rlm/depth.ts";
@@ -213,11 +216,55 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// beside it. The two parsers come from sibling layers — routing splits the command line, verify
 	// reads the CLI's answer — and this is the one place allowed to join them (design Decision 5).
 	// Its failure costs the display only: nothing is appended, and no run is made to fail over it.
+	// The tracker is made here and not inside either layer: the display and the edit page have to name the
+	// same `intent.md`, and two observations of one run is how they stop agreeing (design Decision 2).
+	// It is built inside the transcript's own `optional` because a tracker this layer cannot build is a
+	// display this layer does not have, and the page that reads it goes with it.
+	let intentTracker: IntentTargetTracker | undefined;
 	optional(
 		"intent transcript",
-		() => registerIntentTranscript(pi, { phase: routing.phase, parseCommandInput, parseChangeRoot }),
+		() => {
+			const tracker = createIntentTargetTracker({
+				phase: routing.phase,
+				parseCommandInput,
+				parseChangeRoot,
+				exec: (command, args, options) => pi.exec(command, args, options),
+			});
+			registerIntentTranscript(pi, { tracker });
+			// Published only once the display has every subscription it asks for. A host that refuses one of
+			// them leaves the `input` / `tool_call` readers fed and the display itself missing, and a page
+			// written from that half-watched run is a write and a notice the specification does not allow
+			// (spec `opsx-intent` / 意図編集 HTML の best-effort, d-verify1 C-1).
+			intentTracker = tracker;
+		},
 		() => {},
 	);
+
+	// Where a named change lives, read the way the verification steps read it, from the directory the
+	// session started in. The entry builds it because neither the intent layer nor the command surface may
+	// import `verify` — they are siblings of it — and this is the one place allowed to join them
+	// (design Decision 7). The runner binds the session's working directory rather than the process's, so a
+	// session opened inside a repository resolves the change the person is looking at.
+	const resolveChangeRoot = createOpenspecChangeRootResolver({
+		run: async (args, timeoutMs) => {
+			try {
+				const answer = await pi.exec(OPENSPEC_CLI_NAME, [...args], { cwd: sessionCwd, timeout: timeoutMs });
+				if (answer.killed) return { kind: "timeout" } as const;
+				if (answer.code !== 0) return { kind: "exit", code: answer.code, stderr: answer.stderr } as const;
+				return { kind: "output", stdout: answer.stdout } as const;
+			} catch {
+				return { kind: "unavailable" } as const;
+			}
+		},
+	});
+
+	// The intent edit page, written when a propose run ends clean. It registers beside the display because
+	// it reads the tracker the display feeds and writes nothing of its own — a run the display could not
+	// watch is a run this layer has no target for either (design Decision 2). The tracker arrives as it
+	// stands here: undefined while the display has not finished registering, which leaves this layer
+	// subscribed to the settle boundaries and unable to name a file on them. Its failure costs the page
+	// alone: `intent.md` and the display are untouched, and no run is made to fail over a page.
+	optional("intent html", () => registerIntentHtml(pi, { tracker: intentTracker, resolveChangeRoot }), () => {});
 
 	// `/spirits-role` and `/spirits-clear` are the command surface of the bundle: they reach the role, the
 	// step, and the conversation through documented host API, so they are registered on every load and
@@ -235,6 +282,12 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 			patchProjectSettingsPath: (path, value) => patchProjectSettingsPath({ cwd: sessionCwd, path, value }),
 			projectSettingsPathExists: (path) => projectSettingsPathExists({ cwd: sessionCwd, path }),
 			deleteProjectSettingsPathIfPresent: (path) => deleteProjectSettingsPathIfPresent({ cwd: sessionCwd, path }),
+			// `/spirits-intent-apply` reaches the change directory and the page through the same readers the
+			// page layer uses, so the command and the page cannot disagree about where a change is. What a
+			// section of an `intent.md` is needs no wiring any more: both layers read `shared/intent-document.ts`
+			// (design Decision 11, d-verify2 S-1).
+			resolveChangeRoot,
+			renderIntentHtml,
 		}),
 	);
 

@@ -145,6 +145,7 @@ import 許可範囲:
 - **同梱スキル**: バイナリに同梱したスキルは起動時と `/reload` 時に `~/.spirits/agent/bundled-skills/<spirits 版>/` へ書き出し、`resources_discover` の `skillPaths` で pi のスキル探索へ供給する。`sprt-opsx-intent` は propose の run で、依頼の原文、Anchor、やること・やらないこと、完了条件、未決事項を対象 change の `intent.md` に固定する。利用者の `skills/` に同名スキルがあれば利用者版が優先され、同梱版はスキップされる(衝突警告が出る)。`SPIRITS_BUNDLED_SKILLS=0` で書き出しと供給を無効化する。書き出しのたびに現行版ディレクトリの更新時刻を更新し、現行版以外のディレクトリは 7 日以上更新がない場合にだけ best-effort で削除する。書き出し失敗時はそのセッションで供給しない。`spirits_skill_save` / `spirits_skill_delete` は同梱領域を変更・削除しない。判定は書き込み先・削除対象の実体パス(`realpath`)と同梱 root の実体パスを比較して行い、`<agentDir>` が symlink を経由する場合や相対パスで与えられた場合、`skills/` 自体が同梱ディレクトリへの symlink である場合も同梱物を保護する(symlink はリンクだけを削除する)。同梱内容の反映には spirits の再起動が必要で、`/reload` は実行中の版のツリーを書き出し直すだけである
 - **プロンプト**: 既定の code-mode プロンプトを TS 定数として同梱し、`before_agent_start` の `systemPromptOptions.sections` に `spirits` として追加する。上書きは `~/.spirits/agent/prompts/spirits/code-mode.md`(変更前は `.bak`)。`opsx-propose` ステップの run では、同じ `sections` に `spirits_intent` を足し、proposal より先に `intent.md` を作る指示と、pi が読み込んだ有効な `sprt-opsx-intent` の `SKILL.md` 本文・場所を置く(他のステップと `SPIRITS_BUNDLED_SKILLS=0` では足さない)
 - **意図の表示**: `opsx-propose` ステップの run の終わりに、対象の `intent.md` の全文を Markdown で描画するトランスクリプト entry を TUI へ 1 回出す(TUI のみ、1 つの propose で 1 回)。対象は run のあいだに観測した read / write / edit のパスを先に探し、観測が無ければ入力の第一引数を `openspec status` の `changeRoot` に照合する best-effort の補助で決める。entry はカスタム entry なので LLM の文脈に入らず、RPC / print / json では何も追加せず、同梱スキルの有効さに依存しない。解決も読みも失敗したら何も出さず、run は失敗しない
+- **意図編集 HTML**: propose の正常完了後に `intent.md` と同じディレクトリへ `intent.html` を書き、ブラウザで編集した全文を `/spirits-intent-apply` が LLM を経ずに `intent.md` へ戻す。正本は `intent.md` で HTML はその作った時点の写しであり、同じ名前で毎回上書きしてそのパスを 1 回だけ通知する(TUI のみ、`agent_before_settle` で結果を記録し `agent_settled` で中断でもエラーでもないと確かめた後)。対象は意図表示と同じ追跡器 (`harness/intent/target.ts`) で決め、`openspec` CLI が返す change ディレクトリの `intent.md` と一致するときだけ書き、CLI の答えは run をまたいで保持しない。HTML は外部の CSS・JS・フォント・画像を読まない 1 ファイルで、編集欄は 4 項目 (Anchor・やること・やらないこと・完了条件・未決事項のうち原文を除く 4 つ)、依頼の原文は表示のみとしその下に「追加の依頼」欄を置き、行数 (4 つの欄の空行を除くすべての行。欄に節の見出しは入らないので `#` 始まりも本文として数える。上限 60) を入力中に表示して超過は警告だけにする。作った時点の `intent.md` の SHA-256 を改版標識として埋め込む。貼り付け用の文は 1 行目 `/spirits-intent-apply <change>`、2 行目 `sha256: <値>`、続いて全文をフェンスで囲んだもので、組み立ては `harness/intent/paste.js` の純関数 1 本に置く(HTML には text import、テストには module import。同じ specifier を 1 ファイルで混ぜるとバンドルが壊れるため使う側を分ける)。apply は形・change の解決・改版標識・見出し 5 つの順序(見出しの走査はフェンスの中を見ない)・依頼の原文の不変(disk の節を前方に保ち有効なフェンス 1 個の追記まで、正規化はしない)を確かめてから書き、どれか満たさなければ何も書かず理由を通知し、原文の不一致では `intent.md` を直接編集するよう案内する。成功時はその SHA-256 から `intent.html` も作り直し、次の手順 `/opsx-update <change> …` を 1 行入力欄へ入れて送信はしない。HTML の作り直しだけが失敗しても `intent.md` は戻さず、成功時とは別の通知を出す。意図表示の購読が無い run では HTML も作らない。解決できない・一致しない・対話モードでない・読めない・書けないときはファイルも通知も出さず、run を失敗させない
 - **子セッション**: メモリ・スキル・プロンプトは自動配線しない。子へ渡す情報は親が `rlm` の prompt に含める
 - **既存参考実装**: `pi-agenticoding`(spawn / notebook / handoff の文脈管理プリミティブ)を設計参照とする。必要になれば依存として取り込む
 
@@ -279,6 +280,9 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     ├─ package.json          @spirits/core(内部パッケージ,非公開)
 │     ├─ src/
 │     │  ├─ index.ts           拡張エントリ(registerTool 等)
+│     │  ├─ shared/            兄弟層が 1 つの定義を読む共有部 (`spirits:shared`)
+│     │  │  ├─ intent-document.ts intent.md の節の切り出し・フェンス規則・改版標識のダイジェスト
+│     │  │  └─ change-root-answer.ts openspec の change ディレクトリ応答の型
 │     │  ├─ repl/
 │     │  │  ├─ transpile.ts    Bun.Transpiler ラッパ
 │     │  │  ├─ context.ts      vm コンテキスト生成・注入
@@ -297,6 +301,9 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  │  ├─ install.ts      配線(registerTool / before_agent_start)
 │     │  │  ├─ intent/prompt.ts propose の run に足す意図の節
 │     │  │  ├─ intent/transcript.ts propose の終わりに intent.md の全文を TUI へ出す
+│     │  │  ├─ intent/target.ts  表示と意図編集 HTML が同じ intent.md を読む追跡器
+│     │  │  ├─ intent/html.ts    intent.md から意図編集 HTML を組み立て propose の後に書く
+│     │  │  ├─ intent/paste.js   貼り付け用の文を組み立てるブラウザ側の実体
 │     │  │  ├─ memory.ts       note / メモリ要約
 │     │  │  ├─ goal.ts         goal() ホスト関数
 │     │  │  ├─ skills.ts       skill CRUD

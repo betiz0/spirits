@@ -54,6 +54,7 @@
   "spirits:guard": ["packages/spirits/src/guard/"],
   "spirits:verify": ["packages/spirits/src/verify/"],
   "spirits:shared": [
+    "packages/spirits/src/shared/",
     "packages/spirits/src/config.ts",
     "packages/spirits/src/constants.ts",
     "packages/spirits/src/env-defaults.ts",

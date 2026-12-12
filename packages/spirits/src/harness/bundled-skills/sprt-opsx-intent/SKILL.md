@@ -3,7 +3,7 @@ name: sprt-opsx-intent
 description: propose の run で、依頼の原文から対象 change の intent.md を作り、範囲の基準を固定する。新しく作った change にだけ書き、既存の change と手動起動では読むだけにする計画専用のスキル。
 disable-model-invocation: true
 metadata:
-  version: "1.0"
+  version: "1.1"
   targets: "spirits"
 ---
 
@@ -17,7 +17,7 @@ propose の run で、proposal より先に対象 change の `intent.md` を作�
 - change は作らない。change のディレクトリが無ければ何も書かず、理由を報告する。
 - 書くのは、その run で propose が新しく作った change だけとする。
 - 既存の change と `/skill:sprt-opsx-intent` の手動起動では、`intent.md` を読むだけで書かない。
-- 既存の `intent.md` は書き換えない。改訂は利用者がファイルを直接編集し、後にレビューまたは深い検証を実行して行う。
+- 既存の `intent.md` はこの手順では書き換えない。改訂は利用者がファイルを直接編集し、または `intent.md` と同じディレクトリの意図編集 HTML (`intent.html`) で編集した全文を `/spirits-intent-apply` で書き込んで行う。どちらの改訂の後も、レビューまたは深い検証を実行する。
 - 利用者に質問しない。コードを読んでも決まらない範囲の境目は「未決事項」に書く。propose 自身が change の作成前に行う確認は変えない。
 
 本文中の相対パスは、読み込まれたこの `SKILL.md` の場所を基準に解決する。

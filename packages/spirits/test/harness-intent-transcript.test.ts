@@ -6,7 +6,8 @@ import { createReadTool, initTheme } from "@earendil-works/pi-coding-agent";
 import type { EntryRenderOptions, ExecResult, ExtensionContext, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
 import { asExtensionApi, customEntry, fakeContext, fakeSessionManager, nextEntryId, slashCommandInfo } from "./host/fake-pi.ts";
 import { registerIntentPrompt } from "../src/harness/intent/prompt.ts";
-import { observedPath, registerIntentTranscript } from "../src/harness/intent/transcript.ts";
+import { registerIntentTranscript } from "../src/harness/intent/transcript.ts";
+import { createIntentTargetTracker, observedPath } from "../src/harness/intent/target.ts";
 import { createRoutingPhase, parseCommandInput, spiritsStepEntry } from "../src/routing/phase.ts";
 import { parseChangeRoot } from "../src/verify/change-root.ts";
 import { ENV_BUNDLED_SKILLS, INTENT_TRANSCRIPT_ENTRY_TYPE, STEP_ENTRY_TYPE, STEP_NAME_OPSX_PROPOSE } from "../src/constants.ts";
@@ -75,6 +76,19 @@ class BranchRecordingHost extends FakePi {
 	}
 }
 
+/**
+ * The target tracker the entry would hand this layer: the observation is no longer the display's own,
+ * so every harness here builds one over the same phase and the same fake `exec` (task 2.1).
+ */
+function trackerFor(pi: FakePi, phase: ReturnType<typeof phaseOf>) {
+	return createIntentTargetTracker({
+		phase,
+		parseCommandInput,
+		parseChangeRoot,
+		exec: (command, args, options) => pi.exec(command, args, options),
+	});
+}
+
 /** A host that refuses renderers, which is the one failure the layer must not subscribe past. */
 class RendererRefusingHost extends FakePi {
 	override registerEntryRenderer(): void {
@@ -119,7 +133,7 @@ function harness(options: {
 		cwd: options.cwd ?? "/work",
 		sessionManager: fakeSessionManager({ getBranch: () => [...branch] }),
 	});
-	registerIntentTranscript(asExtensionApi(pi), { phase: phaseOf(state), parseCommandInput, parseChangeRoot });
+	registerIntentTranscript(asExtensionApi(pi), { tracker: trackerFor(pi, phaseOf(state)) });
 	return { pi, ctx, state, branch };
 }
 
@@ -191,7 +205,7 @@ function routingHarness(options: { branch: SessionEntry[]; cwd: string; commands
 	pi.on("session_tree", (_event, ctx) => {
 		phase.followStepRecord(spiritsStepEntry(ctx.sessionManager.getBranch()));
 	});
-	registerIntentTranscript(asExtensionApi(pi), { phase, parseCommandInput, parseChangeRoot });
+	registerIntentTranscript(asExtensionApi(pi), { tracker: trackerFor(pi, phase) });
 	let branch = options.branch;
 	const ctx = fakeContext({
 		mode: "tui",
@@ -562,7 +576,7 @@ test("an observed path that cannot be read shows nothing and fails nothing", asy
 
 test("the renderer is registered, and draws a component without throwing", () => {
 	const pi = new FakePi();
-	registerIntentTranscript(asExtensionApi(pi), { phase: phaseOf(phaseState(STEP_NAME_OPSX_PROPOSE)), parseCommandInput, parseChangeRoot });
+	registerIntentTranscript(asExtensionApi(pi), { tracker: trackerFor(pi, phaseOf(phaseState(STEP_NAME_OPSX_PROPOSE))) });
 
 	const renderer = pi.entryRenderers.get(INTENT_TRANSCRIPT_ENTRY_TYPE);
 	expect(renderer).toBeInstanceOf(Function);
@@ -582,7 +596,7 @@ test("the renderer draws the whole intent, the body's last line included, while 
 	// one has to initialize it the way the host does before it can be rendered.
 	initTheme(undefined, false);
 	const pi = new FakePi();
-	registerIntentTranscript(asExtensionApi(pi), { phase: phaseOf(phaseState(STEP_NAME_OPSX_PROPOSE)), parseCommandInput, parseChangeRoot });
+	registerIntentTranscript(asExtensionApi(pi), { tracker: trackerFor(pi, phaseOf(phaseState(STEP_NAME_OPSX_PROPOSE))) });
 	const renderer = pi.entryRenderers.get(INTENT_TRANSCRIPT_ENTRY_TYPE);
 	const body = "# Intent\n\n## Anchor\n\n- 依頼の原文\n\n末尾の行です。\n";
 	const entry = customEntry(INTENT_TRANSCRIPT_ENTRY_TYPE, { path: "/work/intent.md", content: body }, nextEntryId());
@@ -598,7 +612,9 @@ test("the renderer draws the whole intent, the body's last line included, while 
 test("a runtime that refuses the renderer never subscribes, so nothing is ever appended", () => {
 	const pi = new RendererRefusingHost();
 
-	expect(() => registerIntentTranscript(asExtensionApi(pi), { phase: phaseOf(phaseState(STEP_NAME_OPSX_PROPOSE)), parseCommandInput, parseChangeRoot })).toThrow();
+	expect(() =>
+		registerIntentTranscript(asExtensionApi(pi), { tracker: trackerFor(pi, phaseOf(phaseState(STEP_NAME_OPSX_PROPOSE))) }),
+	).toThrow();
 
 	expect(pi.handlersFor("agent_before_settle")).toBe(0);
 	expect(pi.handlersFor("input")).toBe(0);
@@ -761,7 +777,7 @@ test("the displayed entry is stored and projects to no context message", async (
 		cwd: root,
 		sessionManager: fakeSessionManager({ getBranch: () => [...pi.branch] }),
 	});
-	registerIntentTranscript(asExtensionApi(pi), { phase: phaseOf(state), parseCommandInput, parseChangeRoot });
+	registerIntentTranscript(asExtensionApi(pi), { tracker: trackerFor(pi, phaseOf(state)) });
 
 	await sendInput(pi, ctx, state, "/opsx-propose add-one");
 	await pi.fire("tool_call", toolCallEvent("write", { path: file }), ctx);

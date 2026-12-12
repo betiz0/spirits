@@ -24,7 +24,9 @@ import type { RoutingSettings } from "../config.ts";
 import {
 	CLEAR_ENTRY_TYPE,
 	COMMAND_SPIRITS_CLEAR,
+	COMMAND_SPIRITS_INTENT_APPLY,
 	COMMAND_SPIRITS_ROLE,
+	INTENT_APPLY_UNAVAILABLE_REASON,
 	MODEL_ROLES,
 	MODEL_ROLE_STRONG,
 	ROLE_ENTRY_TYPE,
@@ -40,6 +42,8 @@ import {
 	THINKING_LEVELS,
 	isRoutingModel,
 } from "../constants.ts";
+import type { ChangeRootAnswer } from "../shared/change-root-answer.ts";
+import { applyIntentRevision } from "./intent-apply.ts";
 import type { RoutingPhase } from "../routing/phase.ts";
 import { stepEntryDisposition } from "../routing/phase.ts";
 import { resolveRequestRole } from "../routing/router.ts";
@@ -146,6 +150,17 @@ export interface ManagedCommandsDeps {
 	patchProjectSettingsPath?: (path: SettingsPath, value: unknown) => void;
 	projectSettingsPathExists?: (path: SettingsPath) => boolean;
 	deleteProjectSettingsPathIfPresent?: (path: SettingsPath) => boolean;
+	/**
+	 * The two readers `/spirits-intent-apply` needs and cannot reach itself: `verify` and `harness` are both
+	 * sibling layers, so the entry point hands the change resolution and the intent page builder over here
+	 * (design Decision 11). Absent, the command is still registered and says it has nothing to write with.
+	 *
+	 * The intent's own shape — its sections, its fences, the marker's digest — is not on this list. It came
+	 * here as a third injection while the definition sat in `harness`, and it lives in
+	 * `shared/intent-document.ts` now, which both layers may read (d-verify2 S-1, S-2, W-3).
+	 */
+	resolveChangeRoot?: (changeName: string) => Promise<ChangeRootAnswer>;
+	renderIntentHtml?: (html: { changeName: string; content: string; sha256: string }) => string;
 	/**
 	 * The clocks of the step-start confirmation, in milliseconds.
 	 *
@@ -516,6 +531,43 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			deps.phase.endStep();
 			drawBadge(ctx);
 			ctx.ui.notify("conversation cleared from the model context", "info");
+		},
+	});
+
+	// `/spirits-intent-apply` is the way back from the intent edit page. It is registered with the rest of
+	// the surface rather than as a layer of its own: the command list would otherwise live in two places
+	// (design Decision 11). The two readers it cannot reach itself come from the entry, and a wiring that
+	// hands it none gets one notice rather than a half-written file.
+	pi.registerCommand(COMMAND_SPIRITS_INTENT_APPLY, {
+		description: "Write the intent you edited in intent.html back to intent.md",
+		handler: async (args, ctx) => {
+			if (deps.resolveChangeRoot === undefined || deps.renderIntentHtml === undefined) {
+				ctx.ui.notify(INTENT_APPLY_UNAVAILABLE_REASON, "error");
+				return;
+			}
+			const result = await applyIntentRevision({
+				args,
+				cwd: ctx.cwd,
+				resolveChangeRoot: deps.resolveChangeRoot,
+				renderHtml: deps.renderIntentHtml,
+			});
+			switch (result.kind) {
+				case "applied": {
+					ctx.ui.notify(result.notice, "info");
+					// The next step is put in front of the person and never sent for them: the plan artifacts
+					// come after the intent, and running that update is their call.
+					ctx.ui.setEditorText(result.nextStep);
+					return;
+				}
+				case "intent-saved-page-stale": {
+					ctx.ui.notify(result.notice, "warning");
+					return;
+				}
+				case "rejected": {
+					ctx.ui.notify(result.reason, "warning");
+					return;
+				}
+			}
 		},
 	});
 

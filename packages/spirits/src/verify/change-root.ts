@@ -23,6 +23,7 @@ import {
 	OPENSPEC_CLI_TIMEOUT_MS,
 	OPENSPEC_CLI_UNAVAILABLE_REASON,
 } from "../constants.ts";
+import type { ChangeRootAnswer } from "../shared/change-root-answer.ts";
 
 /** What one CLI run answers: its stdout, a non-zero exit, a timeout, or no process at all. */
 export type OpenspecRun =
@@ -34,17 +35,12 @@ export type OpenspecRun =
 /** Runs one openspec command and waits at most the timeout for it. Injectable by design. */
 export type OpenspecRunner = (args: readonly string[], timeoutMs: number) => Promise<OpenspecRun>;
 
-/** Why a resolution stopped, in the words the tool hands back to the model. */
-export interface ResolveFailure {
-	kind: "error";
-	reason: string;
-}
-
-/** Where a named change lives, or why this does not know. */
-export type ChangeRootResult = { kind: "ok"; changeRoot: string } | ResolveFailure;
+// Where a change lives, or why this does not know, is the shared `ChangeRootAnswer`: the intent tracker and
+// `/spirits-intent-apply` decide writes from that answer and may not import this layer, so while the union
+// lived here each of them wrote its own copy of it (d-verify2 W-3). Only the runner stays in this layer.
 
 /** Resolves one change name to its directory; `storeId` is only for an explicitly named store. */
-export type ChangeRootResolver = (changeName: string, storeId?: string) => Promise<ChangeRootResult>;
+export type ChangeRootResolver = (changeName: string, storeId?: string) => Promise<ChangeRootAnswer>;
 
 /** What one change-name read answered: the names, or why the list could not be read. */
 export type ChangeNameList = { kind: "ok"; names: string[] } | { kind: "error"; reason: string };
@@ -105,7 +101,7 @@ function unusable(run: OpenspecRun): string | undefined {
 }
 
 /** Read `changeRoot` out of `openspec status --change <name> --json` output. */
-export function parseChangeRoot(stdout: string): ChangeRootResult {
+export function parseChangeRoot(stdout: string): ChangeRootAnswer {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(stdout);

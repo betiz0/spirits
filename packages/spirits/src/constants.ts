@@ -478,6 +478,16 @@ export const STEP_ENTRY_TYPE = "spirits_step";
 export const COMMAND_SPIRITS_CLEAR = "spirits-clear";
 
 /**
+ * Command that writes a browser-edited `intent.md` back to disk without an LLM in the way.
+ *
+ * The host splits a command line on its first space and keeps the rest for the handler
+ * (`agent-session.js:1791-1795`), so the handler's `args` start with the change name on the first line
+ * and keep every newline after it — which is the only reason this command exists: a prompt template
+ * replaces the newlines of its arguments with spaces and cannot carry a multi-line intent.
+ */
+export const COMMAND_SPIRITS_INTENT_APPLY = "spirits-intent-apply";
+
+/**
  * spirits-owned session entry marking a conversation boundary written by `/spirits-clear`. Entries
  * before the newest one on the branch are dropped from the LLM context. Data: `{ at }`.
  */
@@ -1420,6 +1430,149 @@ export const OPENSPEC_CLI_TIMEOUT_REASON = "the openspec CLI did not answer befo
  * drawn (design Decision 2).
  */
 export const INTENT_TRANSCRIPT_ENTRY_TYPE = "spirits_intent_transcript";
+
+// ---------------------------------------------------------------------------
+// Intent edit HTML (`intent.html` and `/spirits-intent-apply`)
+// ---------------------------------------------------------------------------
+
+/**
+ * The file the intent lives in, named once for the path match, the fallback's join, and the write.
+ *
+ * The intent layer matches a candidate against it and `/spirits-intent-apply` joins it onto a resolved
+ * change directory, and those two readers are sibling layers — so the name is a constant, not a string each
+ * of them spells (d-verify2 W-3).
+ */
+export const INTENT_FILE_NAME = "intent.md";
+
+/**
+ * The generated twin of `intent.md`, written next to it in the change's directory.
+ *
+ * It is a snapshot of the intent at generation time and not the intent itself: `intent.md` stays the
+ * source of truth, and everything the browser hands back has to pass the checks in
+ * `commands/intent-apply.ts` before it lands there.
+ */
+export const INTENT_HTML_FILE_NAME = "intent.html";
+
+/**
+ * The five headings of `intent.md`, in the order the intent skill writes them.
+ *
+ * They are the shape the HTML reads and the shape `/spirits-intent-apply` accepts, so the list lives
+ * here rather than in either reader: the first four are the HTML's editable fields and the last one,
+ * {@link INTENT_REQUEST_HEADING}, is display-only (spec `opsx-intent` / 意図編集 HTML の編集欄).
+ */
+export const INTENT_SECTION_HEADINGS: readonly string[] = [
+	"## Anchor",
+	"## やること・やらないこと",
+	"## 完了条件",
+	"## 未決事項",
+	"## 依頼の原文",
+];
+
+/** The heading of the section nobody edits: the request as it was asked ({@link INTENT_SECTION_HEADINGS}). */
+export const INTENT_REQUEST_HEADING = "## 依頼の原文";
+
+/**
+ * The label of the one field that adds to the request instead of editing it.
+ *
+ * `intent.md` is never edited by the browser, so a wider scope arrives as a fenced block appended
+ * under the request's own text (design Decision 8), and this line names it.
+ */
+export const INTENT_EXTRA_REQUEST_LABEL = "追加の依頼";
+
+/** The intent body's line ceiling: the same ceiling the intent skill, the review, and the deep verify name. */
+export const INTENT_LINE_LIMIT = 60;
+
+/** The shortest fence this change will write or read, in backticks. */
+export const INTENT_FENCE_MIN = 3;
+
+/**
+ * The prefix of the revision marker line in a paste text.
+ *
+ * The marker is the SHA-256 of the `intent.md` as it stood when its HTML was generated, so the prefix
+ * is part of the wire form `/spirits-intent-apply` parses (spec 貼り付け用の文の形).
+ */
+export const INTENT_APPLY_SHA_PREFIX = "sha256: ";
+
+/** Sent once after `intent.html` is written: it carries the path of the file, in place of `{path}`. */
+export const INTENT_HTML_NOTICE = "spirits: intent edit page written to {path}";
+
+/** Sent when the revision marker of a pasted text does not match the `intent.md` on disk. */
+export const INTENT_HTML_STALE_NOTICE =
+	"spirits: this intent edit page is stale: intent.md changed since it was generated. Open the page for the current intent.md again.";
+
+/** Sent when a pasted text is not `/spirits-intent-apply`'s own form. `{reason}` says which part. */
+export const INTENT_APPLY_SHAPE_REASON =
+	"spirits: this is not an intent edit payload. It has to be the text the intent edit page builds: the change name, a \"sha256: <64 hex digits>\" line, then the whole intent inside a fence.";
+
+/** Sent when the payload names no change. */
+export const INTENT_APPLY_NO_CHANGE_REASON = "spirits: the intent edit payload names no change on its first line.";
+
+/** Sent when the revision marker line is missing, malformed, or not alone on its line. */
+export const INTENT_APPLY_SHA_REASON =
+	"spirits: the intent edit payload has no valid revision marker. Its second line has to be \"sha256: <64 hex digits>\" and nothing else.";
+
+/** Sent when the payload opens no fence, closes none, or closes one shorter than its content needs. */
+export const INTENT_APPLY_FENCE_REASON =
+	"spirits: the intent edit payload has no whole intent inside a fence, or the fence is shorter than its content.";
+
+/** Sent when the change resolves but holds no `intent.md` this payload could be revising. */
+export const INTENT_APPLY_READ_REASON =
+	"spirits: this change has no intent.md to revise, so nothing was written.";
+
+/** Sent when the command is registered in a runtime that handed it nothing to write with. */
+export const INTENT_APPLY_UNAVAILABLE_REASON =
+	"spirits: /spirits-intent-apply is unavailable in this runtime: it could not be given the change resolver and the intent page builder.";
+
+/**
+ * Sent when `intent.md` would not take the write.
+ *
+ * It says nothing about what the file holds now, because this command opens the destination and writes it
+ * in one step: an I/O failure after the open can leave the file empty or half-written (design Decision 12,
+ * d-verify1 C-6). So the notice sends the person to the file rather than promising that nothing moved.
+ */
+export const INTENT_APPLY_WRITE_REASON =
+	"spirits: intent.md could not be written. Check what intent.md holds now, and edit it directly if the text is broken.";
+
+/** Sent when the payload's five headings are missing, repeated, or out of order. */
+export const INTENT_APPLY_HEADINGS_REASON =
+	"spirits: the intent edit payload does not hold the five intent headings in order (Anchor, やること・やらないこと, 完了条件, 未決事項, 依頼の原文).";
+
+/**
+ * Sent when the payload's request section is not the one on disk, with at most one appended fence.
+ *
+ * The request is the scope's ground truth, so the check compares bytes and normalises nothing: a tab an
+ * editor turned into spaces and a CR it turned into an LF are differences, and the terminal does both
+ * (design Decision 8). Any words this command cannot account for produce this notice, and the only way left
+ * is editing the file itself. What the file itself holds is no reason to refuse it (spec 改訂の判定,
+ * d-verify3 C-1).
+ */
+export const INTENT_APPLY_EDIT_DIRECTLY_REASON =
+	"spirits: the request section of this payload differs from intent.md, so nothing was written. The request is compared byte for byte; edit intent.md directly to change it.";
+
+/** Sent after a successful apply. */
+export const INTENT_APPLY_NOTICE =
+	"spirits: intent.md rewritten, and intent.html rebuilt from it. The next step is in the input field; send it when you are ready.";
+
+/**
+ * Sent when `intent.md` was written and only the HTML regeneration failed.
+ *
+ * The intent is not taken back for a page that would not write (design Decision 12), so the notice has to
+ * say so, and it cannot call the page stale while it does: the write opens its destination and writes it in
+ * one step, so a failure can leave the previous page, an empty one, or a half-written one (design
+ * Decision 9), and a change that never had a page has none at all. What `intent.html` holds, and whether it
+ * holds anything, is the part this command does not promise (spec 成功時の挙動, d-verify3 S-2).
+ */
+export const INTENT_APPLY_HTML_FAILED_NOTICE =
+	"spirits: intent.md is saved, but intent.html could not be regenerated: what that page holds now, and whether it exists at all, is not guaranteed. Edit intent.md directly, or propose again to have the page rewritten.";
+
+/**
+ * The line `/spirits-intent-apply` puts in the input field after a success, in place of `{change}`.
+ *
+ * It lands in the field and is never sent: the plan artifacts come after the intent, and whether to run
+ * that update is the person's call (spec 成功時の挙動).
+ */
+export const INTENT_APPLY_NEXT_STEP =
+	"/opsx-update {change} intent.md を改訂したので、proposal・design・specs・tasks を新しい intent.md に合わせて直す";
 
 // ---------------------------------------------------------------------------
 // Change name completion (`%` in the input field)
