@@ -1,6 +1,36 @@
 import { expect, test } from "bun:test";
-import { ACTION_GUARD_MODE_ENFORCE, ACTION_GUARD_MODE_OFF, ACTION_GUARD_MODE_WARN, DEFAULT_MEMORY_FILE_LINE_LIMIT, DEFAULT_MEMORY_INJECTION_CHAR_LIMIT, DEFAULT_MEMORY_PREVIEW_LINES, DEFAULT_TODO_MAX_LINES, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_BUNDLED_SKILLS, ENV_MEMORY_CHAR_LIMIT, ENV_MEMORY_LINE_LIMIT, ENV_MEMORY_PREVIEW_LINES, ENV_TODO_MAX_LINES, ENV_TODO_TOGGLE_KEY } from "../src/constants.ts";
-import { loadConfig, readActionGuardMode, readDefaultRoleSetting, readRoutingSettings, readStrongModelSetting, resolveTodoConfig } from "../src/config.ts";
+import { ACTION_GUARD_MODE_ENFORCE, ACTION_GUARD_MODE_OFF, ACTION_GUARD_MODE_WARN, DEFAULT_INTENT_HTML_ADDRESS, DEFAULT_INTENT_HTML_PORT, DEFAULT_MEMORY_FILE_LINE_LIMIT, DEFAULT_MEMORY_INJECTION_CHAR_LIMIT, DEFAULT_MEMORY_PREVIEW_LINES, DEFAULT_TODO_MAX_LINES, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_BUNDLED_SKILLS, ENV_INTENT_HTML_ADDRESS, ENV_INTENT_HTML_PORT, ENV_MEMORY_CHAR_LIMIT, ENV_MEMORY_LINE_LIMIT, ENV_MEMORY_PREVIEW_LINES, ENV_TODO_MAX_LINES, ENV_TODO_TOGGLE_KEY } from "../src/constants.ts";
+import { loadConfig, readActionGuardMode, readDefaultRoleSetting, readIntentHtmlListen, readRoutingSettings, readStrongModelSetting, resolveTodoConfig } from "../src/config.ts";
+
+test("intent html listen defaults when unset", () => {
+	expect(readIntentHtmlListen({})).toEqual({ address: DEFAULT_INTENT_HTML_ADDRESS, port: DEFAULT_INTENT_HTML_PORT });
+	expect(DEFAULT_INTENT_HTML_ADDRESS).toBe("0.0.0.0");
+	expect(DEFAULT_INTENT_HTML_PORT).toBe(4738);
+});
+
+// 未設定・空・整数でない・0・1 未満・65535 超のポートは既定へ戻し、通知はしない (design Decision 2).
+test("intent html listen falls back when the port is unreadable", () => {
+	for (const value of ["", "abc", "0", "65536", "99999999999999999999", "1.5", "-1", "+4738", " 4738"]) {
+		expect(readIntentHtmlListen({ [ENV_INTENT_HTML_PORT]: value }).port, value).toBe(DEFAULT_INTENT_HTML_PORT);
+	}
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_PORT]: "1" }).port).toBe(1);
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_PORT]: "65535" }).port).toBe(65535);
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_PORT]: "04738" }).port).toBe(4738);
+});
+
+test("intent html listen keeps 0.0.0.0", () => {
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_ADDRESS]: "0.0.0.0" })).toEqual({
+		address: "0.0.0.0",
+		port: DEFAULT_INTENT_HTML_PORT,
+	});
+	// 空でないアドレスは有効性を判定せずそのまま返す。特定の IP はそのアドレスだけで待つ (spec 意図編集 HTML の待ち受け).
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_ADDRESS]: "192.0.2.10" }).address).toBe("192.0.2.10");
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_ADDRESS]: "not-a-resolvable-address" }).address).toBe(
+		"not-a-resolvable-address",
+	);
+	// 空のアドレスは既定へ戻る。
+	expect(readIntentHtmlListen({ [ENV_INTENT_HTML_ADDRESS]: "" }).address).toBe(DEFAULT_INTENT_HTML_ADDRESS);
+});
 
 test("defaults when unset", () => {
 	expect(loadConfig({})).toEqual({

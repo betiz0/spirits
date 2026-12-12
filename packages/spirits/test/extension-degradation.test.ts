@@ -272,10 +272,12 @@ test("a physical parent model still hands its own model to the child", () => {
  */
 const HOST_REFUSES_BEFORE_SETTLE = "agent_before_settle is gone";
 
-// Three layers subscribe to `agent_before_settle`: the intent transcript, which registers right after the
-// routing, the edit page that reads the tracker the transcript feeds, and the verify layer's save. A host
-// without that event loses all three, says so once each, and keeps the core — the same shape as the other
-// optional layers.
+// Four subscriptions stand on `agent_before_settle`, held by three optional layers: the intent
+// transcript, which registers right after the routing, the edit page that reads the tracker the
+// transcript feeds, and the verify layer's save **and** its report block. The block registers at the end
+// of the save's own registration, so a host that refuses the event loses both under that layer's one
+// notice. A host without that event loses all three layers, says so once each, and keeps the core — the
+// same shape as the other optional layers.
 test("a host that refuses agent_before_settle keeps the core and loses the three layers that settle on it", async () => {
 	class HostWithoutBeforeSettle extends FakePi {
 		override readonly on: ExtensionAPI["on"] = withoutEvent(this.handlers, "agent_before_settle", HOST_REFUSES_BEFORE_SETTLE);
@@ -298,7 +300,7 @@ test("a host that refuses agent_before_settle keeps the core and loses the three
 
 // spec `opsx-intent` / 意図編集 HTML の best-effort: the page's own settle subscription is the second one,
 // so refusing it costs the page and nothing else. The transcript keeps watching the run, the verify save
-// keeps its boundary, and the notice names the page once.
+// and its report block keep their boundary, and the notice names the page once.
 //
 // The page loses its `agent_settled` subscription with its `agent_before_settle` one, because
 // `registerIntentHtml` throws between the two: three settles remain, and none of them writes a page.
@@ -322,9 +324,9 @@ test("a host that refuses the intent html subscription loses only that layer", a
 	const pi = new HostWithoutHtmlSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The transcript's and the verify layer's subscriptions are alive, and the page's `agent_settled` went
-	// with the subscription it failed on.
-	expect(pi.handlersFor("agent_before_settle")).toBe(2);
+	// The transcript's and the verify layer's two subscriptions (the save and its report block) are alive,
+	// and the page's `agent_settled` went with the subscription it failed on.
+	expect(pi.handlersFor("agent_before_settle")).toBe(3);
 	expect(pi.handlersFor("agent_settled")).toBe(3);
 
 	const first = fakeCatalog();
@@ -461,8 +463,8 @@ test("a host that refuses the intent subscription loses only that layer", async 
 });
 
 // spec `opsx-intent` / 意図表示の発火条件: the transcript layer registers right after the intent
-// section, so its `agent_before_settle` subscription is the first one and the verify layer's comes
-// after it. Refusing the first costs the display and leaves the save wired.
+// section, so its `agent_before_settle` subscription is the first one and the verify layer's two come
+// after it. Refusing the first costs the display and leaves the save and its report block wired.
 class HostWithoutTranscriptSubscription extends FakePi {
 	settles = 0;
 	override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
@@ -482,10 +484,11 @@ test("a host that refuses the intent transcript subscription loses only that lay
 	const pi = new HostWithoutTranscriptSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// Two subscriptions survive the refused one: the edit page's and the verify layer's. The page holds them
-	// and can name nothing with them: the entry publishes the shared tracker only once the display has taken
-	// every subscription it asks for (d-verify1 C-1), which the case below runs end to end.
-	expect(pi.handlersFor("agent_before_settle")).toBe(2);
+	// Three subscriptions survive the refused one: the edit page's, and the verify layer's save and report
+	// block. The page holds them and can name nothing with them: the entry publishes the shared tracker only
+	// once the display has taken every subscription it asks for (d-verify1 C-1), which the case below runs
+	// end to end.
+	expect(pi.handlersFor("agent_before_settle")).toBe(3);
 	// Four settles remain, in the order they register: routing, the edit page, the commands, verify.
 	expect(pi.handlersFor("agent_settled")).toBe(4);
 

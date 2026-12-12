@@ -1,0 +1,1158 @@
+{
+	"generatedAt": "2026-12-12T04:15:39.027Z",
+	"measuredSet": "pi-1.8.0",
+	"bundle": {
+		"path": "dist/spirits-managed-pi-extension.js",
+		"sha256": "b49fe0b490a60b278acc4c3b7d797549483572e67d60e8ba492e849e20a2382c"
+	},
+	"mode": "fixture set staged around the built bundle; the Pi half is the installed pi-1.8.0 artifact; the model half is the local fake provider (fake-provider success, not real-provider); the --store route is measured end to end against a store registered with `openspec store setup` into this run's isolated HOME (d-verify3 C-1; the d-verify2 G-2 limitation is closed); the nameless `--store` verification measures the auto-select of the store's single change (verify-save-before-display); the deep verification's auto-save, the save route outliving its step, and the boundaries an interrupted run reaches are measured here too (always-save-deep-verify-report)",
+	"unpinned-close-notice": "the Decision 14 notice (a verification that closed with no target pinned says so once, and how to reopen it) is unit-covered, not measured here: every stage of this run either names its change on the opening line or replaces the step before it closes, so no un-pinned close happens. Cases: packages/spirits/test/verify-report-nudge.test.ts 'a deep verification that settles asking which change says no report was saved', 'a physical model session that answers an un-named verification is told once', 'the un-pinned close goes to stderr in stdout modes and stays silent on an abort' (print and json), plus the d-verify3 C-1 boundary that the close consumes its obligation: 'an aborted pinned deep verification is not announced by a later input', 'leaving a pinned verification through another command announces nothing later', 'a session start or tree move drops the window without the notice'",
+	"io-failure-regressions": "d-verify3 C-2's two failure injections are unit regressions, not RPC measurements: packages/spirits/test/verify-report-save.test.ts cases 'a directory gone before the numbering is a reason, not an exception', 'a write that fails after the temporary file exists removes the temporary file', and 'the saver turns a post-resolution I/O failure into a reason'",
+	"failed-save-and-retry-refusal": "The save failure path is unit-covered, not measured on this wire: a failure spends the obligation (no nudge), carries the reason and the prepared body unsaved, and the same body is refused for the rest of the step while a reopened verification saves it again. Cases: packages/spirits/test/verify-report-tool.test.ts 'a failed save shows the reason and the prepared body, unsaved, and spends the obligation', 'the same body is refused a second time in the same step, with the reason only', 'a reopened verification saves the body the previous step failed with', 'a failed save in a stdout mode rides stderr, reason and body', and packages/spirits/test/verify-report-nudge.test.ts 'a save that failed spends the obligation: the settle neither nudges nor notices' (which retries the same body through the registered tool)",
+	"target-decision-surfaces": "Three surfaces carry the target the opening line decided, and only the first is on this wire: the one-time display of the chosen target or of the candidates / reason (measured here for both nameless stages), the prompt section that tells the verification run its target (design Decision 6; unit-covered by packages/spirits/test/verify-report-prompt.test.ts and 'the run's prompt carries the target the opening line decided' in verify-report-register.test.ts), and the save refusals that hold when the model disagrees (the un-pinned refusal is measured by store-bait-save-was-refused)",
+	"saved-body-display-modes": "The RPC/JSON display path is measured here: the tool_execution_end tool result event carries the saved body and the destination path, and the model no longer re-outputs the body (assistantEchoesSavedBody is recorded false per request). In the interactive TUI the tool result line is the host's default preview — `FALLBACK_PREVIEW_LINES` (10) in `modes/interactive/components/tool-execution.js`, the fallback every tool without a `renderResult` takes, and spirits registers none — while the whole saved body is shown by the run-end entry: the custom session entry `packages/spirits/src/verify/transcript.ts` appends at `agent_before_settle`, read back from the saved file, terminal only, at most one per run, and never for an auto-saved, interrupted, or failed-save run (show-verify-report-at-run-end; unit-covered by `packages/spirits/test/verify-report-transcript.test.ts`, observed in the interactive tmux check of that change). print mode saves only (stdout keeps its shape, no display guarantee). The preview half is pinned by the host's public code — interactive formatToolExecution/getTextOutput, rpc-mode's session event forwarding, print-mode's assistant-only stdout — measured live on host 1.6.0 in the verify-save-before-display change record (mode-split-verify.md) and re-read on 1.8.0, where the same names are still exported",
+	"deep-auto-save-write-failure-continuation-and-interrupt": "Six deep-verification claims are measured on this wire (always-save-deep-verify-report, design Decisions 15 and 16; the process-death half of Decision 16 is measured by the sibling runner `verify-report-exit.ts`, whose evidence is `evidence/process-exit.json`): the auto-save of a run that answered in text and never saved (`deep-auto-save-wrote-the-answer`, byte for byte the answer, its destination announced once, no nudge bought by that run); the save route outliving the step that opened it (`tool-still-declared-after-the-step-closed`, `save-worked-after-the-step-closed` on a plain input after the deep settle); an explicit save that failed into a read-only change, whose refused body is filed outside every change under the agent directory and announced with that path, with nothing written into the change and no nudge (`failed-explicit-save-*`); and a run stopped after its answer streamed, which leaves that answer on disk with a notice naming the stop (`interrupted-run-wrote-its-answer`, `interrupted-run-said-it-was-stopped`). The interrupt claim rests on the measured boundary counts of that one run, recorded under `measurements.interruptedDeepRun.eventsFromThatRun`: one `agent_end`, one `agent_settled` with `aborted` true, and zero `agent_before_settle` — the reason the interrupted run is filed at the abort boundary. The staged tree's `beta` change directory is held read-only (0500) for the failing stage and opened again at the next one; `beta` holds no report afterwards. The same claims are also observed in the interactive TUI (the tmux run of task 5.2, recorded under this change's `evidence/tmux/`)",
+	"run-judgement-definition": "a run exists per before_agent_start the probe records; a provider request carrying the nudge message is the one continuation the settle bought; the saved files are read from the staged work directory's openspec/changes/alpha/{verify1,verify2}.md, openspec/changes/beta/ must hold no report after the move-attempt input, and the store's change directory must hold verify1.md (the pinned store save) and verify2.md (the auto-selected nameless store save)",
+	"host-facts-observed": "at every quiet settle the event context reports canContinue=false (it is computed before boundary drafts, with the assistant message last); the host re-checks continuation after committing the drafts, and the nudge custom_message reaches the wire as the newest user turn; the session runs on the spirits/auto routing model because a physical-model session ends an unresolved step at the next idle input (routing rule), which is outside this change",
+	"regenerated-template-expanded-and-nudged-once-in-same-run": true,
+	"tool-declared-during-verify": true,
+	"tool-hidden-in-plain-run": true,
+	"report-saved-whole-under-change": true,
+	"saved-body-on-tool-result-event": true,
+	"pending-settle-demanded-nothing": true,
+	"nudge-continued-exactly-once": true,
+	"tool-visible-in-answer-run": true,
+	"later-change-name-did-not-move-target": true,
+	"store-change-saved-into-the-store": true,
+	"store-listing-ignored-the-local-change": true,
+	"store-bait-save-was-refused": true,
+	"auto-select-no-name-saved-the-store-change": true,
+	"auto-select-notice-once-on-the-wire": true,
+	"no-auto-select-notice-after-the-auto-select-stage": true,
+	"candidates-notice-once-and-nothing-saved": true,
+	"deep-auto-save-wrote-the-answer": true,
+	"deep-auto-save-bought-no-nudge": true,
+	"tool-still-declared-after-the-step-closed": true,
+	"save-worked-after-the-step-closed": true,
+	"failed-explicit-save-filed-its-body-outside-the-change": true,
+	"failed-explicit-save-announced-where-it-went": true,
+	"failed-explicit-save-wrote-nothing-into-the-change": true,
+	"failed-explicit-save-bought-no-nudge": true,
+	"interrupted-run-wrote-its-answer": true,
+	"continuation-after-a-stop-filed-its-answer": true,
+	"continuation-after-a-stop-announced-its-destination": true,
+	"errored-run-filed-its-version": true,
+	"errored-run-called-its-report-a-version": true,
+	"errored-run-ended-on-the-host-error-outcome-without-an-abort": true,
+	"continuation-after-an-error-filed-its-answer": true,
+	"interrupted-run-said-it-was-stopped": true,
+	"interrupt-was-observed-as-aborted": true,
+	"interrupted-run-reached-agent-end-but-no-settle-boundary": true,
+	"all-holds": true,
+	"measurements": {
+		"probe": {
+			"mode": "rpc",
+			"runs": [
+				{
+					"prompt": "Review the proposal and describe any remaining work: alpha VERIFY-REPORT-REGENERATED",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "Review the proposal and describe any remaining work: alpha VERIFY-REPORT-SAVE-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "Leave the workflow. done",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos"
+					],
+					"promptHasTool": false
+				},
+				{
+					"prompt": "plain tools probe please",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos"
+					],
+					"promptHasTool": false
+				},
+				{
+					"prompt": "Review the proposal and describe any remaining work: VERIFY-REPORT-ASK-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "alpha",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "beta",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "save the verification report again VERIFY-REPORT-SAVE2-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep/SKILL.md\">\nReferences are relative to /tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep.\n\nOpenSpec の変更について、実装が change の成果物（specs, tasks, design）の意図を満たしているかを深く検証する。\n\n既定の `/opsx-verify`（以下 verify1）は、キーワード検索と推論による軽量な確認で、迷ったら重大度を下げる方針をとる。このスキルはその後段で、コードを読み、テストを実行し、spec 外の変更まで調べる。archive に進めるかどうかは、このスキルの判定で決める。\n\n## 基本姿勢\n\n- 読み取り専用。コード・テスト・成果物を変更しない。修正は apply 工程で行う。例外は検証レポートの新規ファイルの保存だけで、「レポートの保存」に書く保存手段からのみ行う。既存ファイル（対象変更の `tasks.md` や spec を含む）は一切書き換えない。\n- 判断はコードの挙動とテストの実行結果に基づく。キーワードの一致やファイル名を、実装の証拠として扱わない。\n- 迷ったときに重大度を下げない。根拠が足りない指摘は重大度を保ったまま `[要確認]` を付け、何を確かめれば決着するかを書く。\n- spec が正しいとは仮定しない。実装を読む中で見えた spec 自体の矛盾・欠落・曖昧さは、`SPEC` 区分で実装の不具合と分けて報告する。\n- 構造は、抽象化の追加と重複の蓄積の両方向から見る。デザインパターン名の有無や一般則では判断せず、増えた間接層と、それで得たものとを比べる。\n- コードスタイルの細部は扱わない（verify1 の担当）。\n\n## 入力\n\n- **変更名**：`spirits_verify_report_save` が有効な場合（spirits での実行）は、省略できる。省略時、アクティブな変更が1件なら自動選択して確認なしで検証を始め（製品が対象名を1回表示する）、複数なら候補を表示してどれを対象にするか問い合わせ、検証を開始しない。変更名を伴わない store 指定は名前省略として扱い、同じ store の変更集合内で選ぶ。対象は会話から推定しない。解決できない対象（無効な明示名・もはや解決されない参照・CLI 失敗）は、別の候補へ切り替えずに止まる。保存手段が有効でない環境では、従来どおり省略時に会話から推定する。候補が複数あれば `openspec list --json` で一覧を出し、利用者に選ばせる。\n- **verify1 のレポートのパス**（任意）：Phase C まで開かない。\n- **前回の verify2 レポートのパス**（任意）：渡された場合は「再検証モード」で動く。\n\n引数は `/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス] [verify1 のレポートのパス]` の順で渡され、Pi では `User: <args>` として本文末尾に付く。レポートのパスは変更名の後ろに置く。\n\nストア（登録済みの独立 OpenSpec リポジトリ）を使っている場合は、既定の verify と同じく、specs と changes を扱う openspec コマンドに `--store <id>` を付ける。\n\n## 範囲の基準\n\n指摘の範囲の基準は、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である。基準を決めるためのファイル・設定・外部コマンドは追加せず、既にある成果物と差分を読み比べて決める。\n\n基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」に分ける（`## 重大度` 参照）。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。まれな構成とは、利用者の通常の使い方と、変更が specs・design・tasks に述べたシナリオのどちらでも通らない構成をいう。\n\n基点からある不一致（既存の不一致）も、範囲とは別の置き理由で「判定に数えない指摘」に分ける。条件と優先は `## 重大度` の「既存の不一致」に従う。\n\n## 意図からの照合\n\n選択済みの `changeRoot` に `intent.md` があれば全文を読み、依頼の原文を根拠として、差分の各変更を `intent.md` の Anchor、やること、完了条件のいずれかへ照合する。無ければこの節を省略する。\n\n- 辿れない挙動変更は、次の候補として報告し、WARNING として扱う。\n- 「やらないこと」に反する挙動変更は、Anchor、やること、完了条件のすべてに優先して範囲外として報告する。\n- `intent.md` の範囲外の機能や保証を求める指摘は、CRITICAL にせず、「判定に数えない指摘」の次の候補として分ける。\n- この照合は既存の判定への追加であり、既存の重大度を下げない。\n- 既存の指摘とこの照合が同じ項目に当たるときは、既存の指摘だけを残す。その項目が意図から辿れない、または「やらないこと」に反するときだけ、既存の重大度・判定を保ったまま意図の指摘を別に併記する。\n- `intent.md` の 4 項目の行数が上限を超える場合は、合計の実測行数と上限 60 行を示して、その超過を指摘として報告する。\n\n数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。\n\n## Phase A：準備\n\n1. 変更を選び、`Using change: <name>` と告げる。\n   - `spirits_verify_report_save` が有効な場合、対象は検証を開いた行で製品が決定しており、プロンプト section `spirits_verify_target` としてこの run へ渡される。保存手段が有効なあいだは、製品が section で渡した検証対象だけを使い、生成手順や取り直した一覧（`openspec list --json` など）から独立して対象を選び直さない。対象は会話から推定しない。製品の決定は、第 1 引数（`User: <args>` の先頭の語）が変更名ならその名前との完全一致のみ、省略時はアクティブな変更1件の自動選択、複数または解決不能なら停止。変更名を伴わない store 指定は名前省略として扱う。同じ store の変更集合内で選ぶ。\n     - section が固定済みの対象を示すとき: その変更だけを検証する。この検証のレポートはその変更を対象とし、保存先も同じ変更である。\n     - section が複数の候補を示すとき: 候補を表示してどれを対象にするか問い合わせ、検証を開始せず、そのまま終わる — 質問で終わった run は保存義務を負わない（深い検証のステップは settle で閉じ、回答で対象を固定できない。利用者は変更名を第 1 引数にして開き直す）。\n     - section が対象を運ばないとき（解決できない、または section が無い）: 検証を始めず、別の候補へ切り替えず、理由を伝えて終わる。\n   - `spirits_verify_report_save` が有効でない場合は、従来どおり、検証を開いた行の第 1 引数（`User: <args>` の先頭の語）と `openspec list --json`（ストア使用時は `--store <id>` 付き）で対象を決める。第 1 引数が変更名なら、リストの名前と完全一致する場合に限り検証を始める。一致しない場合は検証を始めず、別の候補へ切り替えず、`/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス]` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。省略時は会話から推定し、候補が複数あれば `openspec list --json` で一覧を出して利用者に選ばせる。\n   - この確認は検証対象を決めない。保存先は製品が入力から固定した対象で決まり、確認が通っても製品が固定していなければ保存は拒否される。\n2. `openspec status --change \"<name>\" --json` で、スキーマと成果物の有無を確認する。\n3. `openspec instructions apply --change \"<name>\" --json` を実行し、`contextFiles` に列挙された成果物をすべて読む。\n4. 検証対象の差分を確定する。\n   - 既定ブランチ（main など）を特定し、`git merge-base HEAD <既定ブランチ>` で基点コミットを得る。特定できなければ利用者に確認する。\n   - `git rev-parse HEAD` で現在の HEAD を記録する。\n   - `git diff <基点コミット>` で、コミット済みと未コミットの変更をまとめて取得する。\n   - `git status --porcelain` で未追跡の新規ファイルを洗い出し、内容を読む（`git diff` には出ないため）。\n     - ただし対象変更ディレクトリの検証レポートファイル（ `verify<N>.md` と `d-verify<N>.md` の系列）は内容を読み込まず、実装の証拠として扱わない。レポートの保存が自動化されている環境では `verify1.md` が未追跡で存在するのが普通で、それを Phase B の証拠に混ぜるのは verify1 との独立性の破壊になる。verify 系列は Phase C の突き合わせでのみ読む。\n   - `openspec/` 配下の成果物の変更は、B-4 の対象から外す。\n   - 基点コミットとHEADが同じで、未コミットの変更も無い場合（main へ直接コミットした後など）は、change の作成以降のコミット範囲を利用者に確認する。\n5. テストコマンドを特定する。`openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`、ビルド定義（package.json、pyproject.toml、Makefile など）の順に探す。特定できなければ利用者に確認する。\n6. 規約正本を探す。次の順に確認し、最初に見つかったものを正本とする。\n   - `openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md` が参照している規約ファイル\n   - `docs/architecture/convention-registry.md`（architecture-guards の既定の置き場所）\n\n   見つかった場合の手順は次のとおり。見つからなければ「規約正本なし」と記録し、規約に関する確認（B-1 の規約検査、B-3 の規約の弱体化、B-7 の規約違反の判定）を省略する。\n   - 正本を全文読み、各規約の ID・強度（`must` / `should` / `info`）・判定方法を把握する。\n   - 基点コミット時点の正本を `git show <基点コミット>:<正本のパス>` で読み、差分の有無を記録する。\n7. design.md の Decisions から、計画された継ぎ目（B-7 の定義に当たるもの）を一覧にする。\n\n## Phase B：独立検証\n\n**verify1 のレポートは読まずに行う。**\n\n範囲の基準と「判定に数えない指摘」への振り分け、重大度の限定は「重大度」の節（機械的な停止条件、CRITICAL の 4 種類、重なったときの停止条件優先）に従う。B-0〜B-7 ごとに例外文は作らない。\n\n### B-0. OpenSpec の strict 検証\n\n- 対象の変更に対して `openspec validate <change> --strict` を実行し、結果をレポートに記録する。\n- 失敗は CRITICAL。archive すると失敗した内容が本仕様へそのまま入るため、他の観点の結果を待たずに確定してよい。\n- 成果物が揃っていて strict が通る場合も、実行したコマンドと成功した事実を記録する（実行していない検証を「通った」と書かない）。\n- 環境が実行を拒んで strict 検証を実行できない場合は、B-1 と同じく「未検証」とする。\n\n### B-1. テストの実行\n\n- 全テストを実行し、失敗をすべて記録する。\n- スナップショットの更新、自動修正、失敗の許容などのオプションは使わない。\n- 失敗は CRITICAL。変更と無関係に見える失敗には「既存の失敗の可能性」と付記する。重大度は下げない。\n- 正本の `must` 規約の判定方法が全テストに含まれていない場合は、そのコマンドを個別に実行する。失敗は CRITICAL とし、規約 ID を付ける。\n- 環境が実行を拒んだテストと検査（ガードによる拒否、実行ファイルや権限の欠如など）は「未検証」とし、スイートまたはケースの単位で、理由とともに集計と「未検証の項目」に書く。自分の判断で省いたものは未検証に含めず、実行する。\n- 未検証のスイートは、次をすべて満たす実行ログがある場合に限り、ログの結果を実行結果として扱う。満たさないログと過去の実行結果は使わない。\n  - 対象変更のディレクトリの `suite-run.log` である。\n  - 先頭行に作業ツリーの指紋（64 桁の 16 進）がある。\n  - 下のコマンドで Phase A の 4 の直後と判定の直前に計算した指紋が、どちらも先頭行と一致する。\n  - 証拠にするスイートごとに、実行したコマンドと結果（成功数・失敗数または終了コード）が書かれている。\n- ログを証拠にしたときは、レポートに指紋とログの該当行を書く。ログに記録された失敗は CRITICAL とする。\n\n  ```sh\n  change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- \":(exclude)openspec/changes/$change/tasks.md\"; git ls-files -z --others --exclude-standard | grep -zv -e 'suite-run\\.log$' -e '/verify[0-9]*\\.md$' -e '/d-verify[0-9]*\\.md$' | grep -zvxF \"openspec/changes/$change/tasks.md\" | sort -z | xargs -0 -r sha256sum; } | sha256sum\n  ```\n\n  先頭の `change=<change>` の `<change>` には、Phase A の 1 で決めた変更名をそのまま書き、コマンドはリポジトリのルートで実行する。\n  指紋は、対象変更の `tasks.md` を追跡済みの差分と未追跡ファイルの一覧の両方から除いて計算する。テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである。ほかの change の `tasks.md` とほかのファイルは今までどおり含める。\n\n### B-2. 要件とシナリオの挙動\n\n- 差分 spec の各要件（`### Requirement:`）について、実装しているコードを特定して読み、挙動を追う。\n- 各シナリオ（`#### Scenario:`）について、条件から結果までの実行経路をたどり、spec の期待どおりの結果になるかを確かめる。\n- spec が触れている境界条件、およびシナリオから当然に派生する境界条件（空、最大、不正入力、失敗時、同時実行など）を確認する。\n- spec に書かれていないエッジケースの問題も、この観点では重大度を固定しない。通常の使い方や述べたシナリオで破綻するものは機械的な停止条件と 4 種類の列挙に当たり、当たらないものは `## 重大度` の列挙に従って下げる。\n- 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文にその規定があることと実機での観測を挙動確認の証拠として受け入れ、実装コードの経路を要求しない。\n\n### B-3. テストの実質性\n\n- 各シナリオに対応するテストが、そのシナリオの期待結果を実際に検証しているかを確認する。\n  - アサーションがあるか、その内容がシナリオの期待結果と一致するか\n  - 検証対象そのものをモックやスタブで置き換えていないか\n- 差分の中でテストが弱められていないかを確認する。\n  - テストの削除\n  - skip / only / xfail などの追加\n  - アサーションの削除や緩和\n  - 期待値を実装の出力に合わせた書き換え\n- 差分の中で規約の検査が弱められていないかを確認する（規約正本がある場合）。\n  - 検査の許可表・例外リスト・除外パターンの拡大\n  - 正本の規約の削除、強度の引き下げ（`must` から `should` / `info` へ）、例外の追加\n  - 検査が参照する規約 ID の削除\n- 実装がモデルへの指示で実現されるシナリオに、自動テストの追加を求める指摘をしない。受理するのは本文にその規定があることと実機での観測で、自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せる。\n- 成果物で理由が説明されていないテストの弱体化と規約検査の弱体化は CRITICAL。\n  - 違反を解消する代わりに許可表や例外を広げた変更は、design に理由が書かれていなければ、この区分に当たる。\n\n### B-4. 逆方向の検査（diff → spec）\n\n- 差分の各変更を、対応する要件・タスク・設計判断に紐づける。\n- `intent.md` がある場合は、「意図からの照合」の手順に従い、差分の変更を intent の項目にも照合する。\n- 紐づかない変更を列挙する。\n  - 挙動を変えるもの：CRITICAL\n  - 挙動を変えないもの（整形、無関係なリファクタ）：WARNING\n- 依存関係の追加・更新で、成果物に記載がないもの：WARNING 以上\n- 継ぎ目に当たる変更は、B-7 で扱う。\n\n### B-5. 設計判断と横断的な観点\n\n- design.md があれば、主要な判断（Decision / Approach / Architecture などの節）を抽出し、実装が従っているかを確かめる。\n- 変更に関係する範囲で、次の観点を確認する。\n  - エラー処理、入力検証、資源の解放、並行性、セキュリティ、性能、後方互換性とデータ移行\n- 具体的な破綻経路（どの入力・状態で何が起きるか）を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決める。\n\n### B-6. タスクの完了\n\n- tasks のチェックボックスを数える。\n- 未完了のタスクは CRITICAL。ただし `## 重大度` の「ワークフロー作業」に当たるタスクは除き、「判定に数えない指摘」に載せる。\n- チェック済みでも実装が見つからないタスクも CRITICAL。\n\n### B-7. 抽象化と重複\n\n**継ぎ目**とは、呼び出し側と実装の間に新しく置かれ、以後の変更がそこを通るようになる構造をいう。次を含む。\n- 新しいディレクトリ・モジュール・パッケージの境界、基点コミットに無かった向きの依存\n- 新しく公開する interface・抽象型・基底クラス（`extends`）・公開 API の型パラメータ\n- 新しい拡張点（登録 API、プラグイン、イベントの購読、設定による実装の切り替え）\n- 新しい外部依存（パッケージ、外部サービス）\n- フォークで開発している場合は、フォーク元のコードへの変更\n\n既存の継ぎ目に実装を1つ足すだけの変更は含めない。\n\n1. **継ぎ目の実測**\n   - 差分から、追加された継ぎ目をすべて列挙する。\n   - 確認する箇所: 新規に export された interface・抽象型・クラス、`extends`、新規ディレクトリ、依存定義（package.json など）の追加、登録 API の呼び出し、基点コミットに無かったモジュール間の import。型のみの import も依存として数える。\n2. **設計判断との照合**（Phase A-7 の一覧と突き合わせる）\n   - 対応する Decision が無い継ぎ目は SPEC とする。人間が承認していない継ぎ目なので、design に追記して残すか、取り除くかを利用者が決める。\n   - Decision はあるが実装の形が違うもの（Decision は既存構造の拡張なのに、実装は新しい interface を追加している、など）も SPEC とする。\n   - Decision で計画された継ぎ目が実装されていないものは WARNING とし、design の更新を推奨する。\n3. **対価の実現**\n   - Decision が対価として挙げたもの（解消する重複、減る変更箇所、複数の実装）が、実装で実現しているかを確かめる。\n   - 次は WARNING とする。\n     - 実装が1つしかない interface・抽象型\n     - 呼び出し側が1つしかない拡張点\n     - 1種類の値しか渡されない型パラメータ・オプション\n     - Decision が解消すると書いた重複が残っているもの\n   - ただし、spec の要求が複数の実装や呼び出し側を求めている場合は除く。\n4. **重複の実測**\n   - 差分で追加されたコードが、既存コードまたは同じ差分の別の箇所と、同じ処理や同じ知識（定数、設定値、規約本文）を持っていないかを確かめる。\n   - 重複検出の手段がリポジトリにあれば（正本の判定方法、package.json の scripts など）それを使う。無ければ、追加された関数ごとに名前と主要な識別子で既存コードを検索し、本文を比べる。\n   - 新たな重複は片方だけを直すと挙動が食い違う具体的な経路を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決め、当たらないものは WARNING に留まる。\n   - 規約本文が検査・AGENTS.md・README などに写されている場合は WARNING とし、規約 ID による参照への置き換えを推奨する。\n5. **規約との照合**（規約正本がある場合）\n   - 追加された依存・継ぎ目が、正本の規約に反していないかを確かめる。\n   - `must` 規約に反するもので B-1 の検査が検出しなかったものは、検査の弱体化として機械的な停止条件に当たり CRITICAL とし、検査の不足を SPEC として併記する。\n   - `should` 規約に反するものは WARNING。\n\n## Phase C：verify1 との突き合わせ\n\nverify1 のレポートが渡されていれば、ここで初めて読む。渡されていなければ省略し、レポートにその旨を書く。\n\n- verify1 だけが指摘した項目：再検証し、採否と理由を記す。\n- verify2 だけが指摘した項目：verify1 が拾えなかった理由が推定できれば、一行で記す（キーワード一致による実装済みの誤判定、など）。verify1 の調整に使う。\n- 重大度が食い違う項目：verify2 の判断を採り、理由を記す。\n\n## 再検証モード\n\n前回の verify2 レポートが渡された場合に使う。\n\n判定に数えるのは、B-0（`openspec validate <change> --strict`）、B-1（全テストと `must` 規約の検査の実行）、前回レポートの CRITICAL・WARNING・SPEC の解消状況、前回以降に変わったファイルの指摘だけである。それ以外で新たに見つけたものは「判定に数えない指摘」に載せる。ただし機械的な停止条件に当たる新指摘は、前回以降に変えていない箇所で見つけても「再検証の対象外」にせず、CRITICAL として判定に数える（`## 重大度` の停止条件が優先）。\n\n1. Phase A を行う。\n2. B-0（`openspec validate <change> --strict`）と B-1（全テストと `must` 規約の検査の実行）を行う。これは前回の変更の有無にかかわらず常に判定に数える。\n3. 前回の CRITICAL・WARNING・SPEC を一件ずつ再検証し、解消・未解消・悪化のいずれかを記す。未解消と悪化は判定に数える。\n4. 前回レポートに記録した HEAD からの差分（`git diff <前回の HEAD>` と未追跡ファイル）で変わったファイルについて、B-2〜B-7 を行う。\n   - 差分の基点が取れない場合（前回の検証が未コミット状態で行われた、または前回レポートの検証対象に HEAD の記載が無い）も、全体を読み直して新しい指摘を判定に数えることはしない。前回レポートに記録した検証対象と指摘の場所（`file:line`）を「前回以降に変えた箇所」の候補とし、候補に上がらない箇所の新指摘は「判定に数えない指摘」に載せる。候補が何も得られない場合は B-0・B-1 と前回指摘の解消状況だけを判定に数える。\n5. 対象外の部分は前回の結論を引き継ぎ、そう明記する。引き継ぐのは前回以降に変えていない箇所の結論だけであり、総合判定は今回の集計で出し直す（前回の判定を引き継がない）。\n6. 前回以降に変えていない箇所で見つけた、範囲の基準に当たる新しい指摘も、範囲内であることを理由に通常欄には載せず、「判定に数えない指摘」に置き、同じ行に置き理由として「再検証の対象外」と書く。ただし機械的な停止条件（挙動を変える spec 外の変更、テストと規約検査の弱体化、未完了タスクを含む）に当たるものはこの限りではなく、「再検証の対象外」にせず CRITICAL として判定に数える。\n\n## 重大度\n\n**機械的な停止条件**（判定で重大度を決めない。今までどおり CRITICAL）\n- `openspec validate <change> --strict` の失敗\n- テストの失敗、`must` 規約の検査の失敗\n- 成果物で説明されていないテストの弱体化と規約検査の弱体化\n- 挙動を変える spec 外の変更\n- 未完了のタスク（下の「ワークフロー作業」に当たるタスクを除く）、実装が見つからない完了済みタスク\n\n**CRITICAL**（archive 前に必ず修正）\n機械的な停止条件以外では、次の 4 種類に当たるときのみに CRITICAL にする。\n- 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。\n- 当てはめの例: 要件・シナリオの意図からの乖離（シナリオどおりの結果にならない）、検査が検出しなかった `must` 規約の違反（規約検査の弱体化）、具体的な破綻経路を示せる横断的な問題（片方だけ直すと食い違う重複を含む）\n- 前回または前段の指摘への対応として増えた間接層、条件、例外は、機械的な停止条件と上の 4 種類に当たらない限り CRITICAL にしない。その構造を残すときは、design への追記（なぜその間接層・条件・例外を許すかの判断）を推奨に示す。\n\n**WARNING**（修正を推奨）\n次の列挙は機械的な停止条件と CRITICAL の 4 種類に当たらない指摘の例であり、当たるときは CRITICAL が優先する。\n- シナリオに対応するテストがない、またはテストが期待結果を検証していない（挙動自体は正しい）\n- 挙動を変えない spec 外の変更、記載のない依存関係の追加\n- 設計判断からの逸脱で、挙動上の問題を示せないもの（計画された継ぎ目が実装されていないものを含む）\n- spec に書かれていないエッジケースの問題\n- 対価が実現していない継ぎ目、新たな重複、規約本文の複製、`should` 規約の違反\n- design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）。これらの文書は本仕様に同期されないため、SPEC にしない\n\n**SUGGESTION**\n- 上記以外の改善案\n\n**SPEC**（成果物の側を直すべき問題。人間の判断が要る）\n次に当たるものだけを SPEC にする。\n- 変更内の差分 spec（`openspec/changes/<change>/specs/` 配下）の矛盾、欠落、曖昧さ\n- 実装のほうが妥当で、spec を改めるべきと考えられる箇所\n- design に Decision が無い継ぎ目、Decision と形が違う継ぎ目\n- `must` 規約の違反を検出できなかった検査の不足\n\n**判定に数えない指摘**（判定と archive 可否に数えない）\n- 範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。再検証モードの「再検証の対象外」と下の「既存の不一致」「ワークフロー作業」は範囲の基準とは別の置き理由なので、範囲内の指摘でもこの欄に載せる。\n- 項目には本来の重大度の候補を「参考」で添え、置き理由として次の候補・まれな構成・既存の不一致・ワークフロー作業のいずれかを同じ行に書く。再検証モードでは「再検証の対象外」も理由にする。0 件でもレポートにその旨を書く。\n- 次の候補・まれな構成の条件と機械的な停止条件・CRITICAL の 4 種類の両方に当たる指摘は、CRITICAL として判定に数える（停止条件が優先）。既存の不一致は機械的な停止条件に当たる場合だけ CRITICAL として数える。B-0〜B-7 の各観点はこの優先だけ参照し、観点ごとに例外文を作らない。\n\n**既存の不一致**（判定に数えない指摘の置き理由の一つ）\n- 次の 3 つをすべて確かめた指摘は、この欄に置き理由「既存の不一致」で載せ、後続の候補として示す。\n  1. 差分 spec の該当する文が、本仕様（`openspec/specs/<capability>/spec.md`）の文と同じである。\n  2. その経路のコードが、基点と同じように振る舞う（`git diff <基点コミット> -- <path>` と `git show <基点コミット>:<path>` で確かめる）。\n  3. 変更がその文にもそのコードにも手を入れていない。\n- 1 つでも確かめられない指摘と、変更がその文かコードに手を入れている指摘は、通常どおり判定に数える。\n- CRITICAL の 4 種類に当たっても判定に数えない。機械的な停止条件（テストの失敗など）に当たる場合だけ CRITICAL として数える。\n- 項目の理由には、3 つの根拠（本仕様と差分 spec の行、基点のパス、差分の有無）を書く。\n\n**ワークフロー作業**（判定に数えない指摘の置き理由の一つ）\n- 次のどちらかを完了条件とする未完了のタスクは、機械的な停止条件の「未完了のタスク」に数えず、この欄に置き理由「ワークフロー作業」で載せる。\n  - この深い検証そのものの実行\n  - archive・sync・本仕様への同期\n- 除けるのは、タスク本文にこのスキル名（`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけである。それ以外の未完了のタスクは、従来どおり CRITICAL とする。\n- 項目の理由には、タスクの本文と、明記されている語を書く。\n\n**`[要確認]`**\n- 根拠が足りない指摘に付ける。重大度は下げない。\n- 決着に必要な確認（実行すべきテスト、読むべきファイル、利用者への質問）を併記する。\n- `[要確認]` 付きの CRITICAL も、判定では CRITICAL として数える。\n\n## 判定\n\n- **FAIL**：CRITICAL が1件以上ある\n- **BLOCKED**：SPEC が1件以上ある（FAIL と併記できる）\n- **UNVERIFIED**：未検証が1件以上ある（FAIL・BLOCKED と併記できる）\n- **PASS WITH WARNINGS**：CRITICAL と SPEC と未検証がなく、WARNING がある\n- **PASS**：いずれもない\n\narchive に進めるのは PASS と PASS WITH WARNINGS のときだけ。未検証が残るあいだは、どちらにもしない。verify1 の「Ready for archive」は参考扱いとする。\n\n「判定に数えない指摘」の項目は CRITICAL・SPEC・WARNING の件数に数えない。再検証モードでは「再検証モード」に挙げた範囲だけを集計し、総合判定は今回の集計で決める。\n\n判定を下す前に B-0 の `openspec validate <change> --strict` を実行済みでなければならない。実行していない判定は archive 不可とする。\n\n## 出力形式\n\n```markdown\n## Deep Verification Report: <change-name>\n\n- 検証対象: <基点コミット>..<HEAD のコミット>（未コミット変更: あり / なし）\n- テストコマンド: <command>\n- strict 検証: `openspec validate <change> --strict`（成功 / 失敗）\n- 規約正本: <path / なし>（基点からの変更: あり / なし）\n- verify1 レポート: <path / なし>\n- モード: 通常 / 再検証（前回レポート: <path>）\n\n### 判定\n<FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS（FAIL・BLOCKED・UNVERIFIED は併記できる）>\n\n### 集計\n| 観点 | 結果 |\n|---|---|\n| strict 検証 | 成功 / 失敗 / 未検証 |\n| テスト | 成功 X / 失敗 Y（ログで補ったものは件数と指紋を併記） |\n| 規約検査 | 成功 X / 失敗 Y（正本なしの場合は「省略」） |\n| 未検証 | U 件（0 件なら「なし」） |\n| 要件 | 意図どおり M / 全 N |\n| シナリオ | 挙動を確認 P / 全 Q、テストが実質的 R / 全 Q（実装がモデルへの指示で実現されるシナリオは本文の規定と実機での観測を挙動確認に数える） |\n| spec 外の変更 | 挙動変化あり A 件 / なし B 件 |\n| 継ぎ目 | 追加 N 件（Decision あり M / なし K）、対価が未実現 J 件 |\n| 重複 | 新たな重複 D 件 |\n| タスク | 完了 X / 全 Y |\n\n### 継ぎ目一覧\n| # | 継ぎ目 | 種別 | 場所 | 対応する Decision | 関係する規約 ID | 指摘 |\n|---|---|---|---|---|---|---|\n| N-1 | … | 境界 / 抽象型 / 拡張点 / 外部依存 / フォーク元変更 | `path/to/file.ts:12` | 見出し名 または「なし」 | … または「なし」 | 指摘 ID または「なし」 |\n\n（追加された継ぎ目が無ければ「なし」）\n\n### 指摘\n\n#### CRITICAL\n- **[C-1] <要約>**\n  - 場所: `path/to/file.ts:123`\n  - 根拠: <コードの挙動、テストの出力、該当する要件・シナリオ名、規約 ID、継ぎ目の N 番号>\n  - 満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>\n  - 修正先: 実装 / spec\n  - 推奨: <満たされていない条件を満たす最小の修正を最初に示す>\n  - 要確認: <該当する場合のみ。決着に必要な確認>\n\n#### WARNING\n（同じ形式、ID は W-1, W-2, ...。「満たされていない条件」は CRITICAL だけの欄とする。修正先は 実装 / spec / 文書のみ）\n\n#### SPEC\n（同じ形式、ID は S-1, S-2, ...）\n継ぎ目に関する SPEC では、推奨に「design に追記して残す」と「取り除く」の両方の場合の作業を書く。\n\n#### SUGGESTION\n（同じ形式、ID は G-1, G-2, ...）\n\n### 判定に数えない指摘\n範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘は載せない（置き理由として「既存の不一致」「ワークフロー作業」または「再検証の対象外」を添える場合はこの限りでない）。該当が無い場合はその旨を書く。\n- **[X-1] <要約>**（参考: <本来の重大度の候補> / 置き理由: 次の候補・まれな構成・既存の不一致・ワークフロー作業・再検証の対象外 のいずれか）\n  - 場所: `path/to/file.ts:123`\n  - 理由: <基準のどの項目からも辿れないか、まれな構成でのみ起きるか、既存の不一致の 3 つの根拠か、ワークフロー作業のタスク本文と明記された語か、前回以降に変えていない箇所の新指摘か>\n\n### 未検証の項目\n環境が実行を拒んだ検証を書く。該当が無い場合はその旨を書く。\n- **[U-1] <スイートまたはケース>**\n  - 理由: <拒否したもの（ガード、実行ファイルの欠如など）>\n  - 決着に必要なもの: <実行できる環境、または指紋の一致する `suite-run.log`>\n\n### 意図からの照合\n`intent.md` がある場合だけ、差分の照合結果を書く。無ければ「intent.md なし」と書く。\n- 辿れる / 次の候補 / 範囲外\n- 行数: 4 項目の合計行数と上限超過の有無\n  例: spec 外の挙動変更 X は意図に沿うので、既存の CRITICAL だけを残す。意図から辿れない挙動変更 Y は、既存の指摘とは別に、次の候補の WARNING として書く。\n\n### verify1 との突き合わせ\n（Phase C の結果。省略した場合はその旨）\n\n### 次の手順\n- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する\n- BLOCKED：SPEC の各項目について利用者の判断を仰ぐ\n- UNVERIFIED：実行できる環境で未検証のスイートを実行し、先頭行に指紋を書いた `suite-run.log` を対象変更のディレクトリに置いて、このスキルを再検証モードで実行する\n- PASS：archive に進める\n- PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい\n\n### 修正指示\nCRITICAL と、利用者が判断済みの SPEC だけを、そのまま apply に渡せる文で並べる。WARNING・SUGGESTION・判定に数えない指摘は載せない。該当が無い場合はその旨を書く。\n- **[C-1]** `path/to/file.ts:123`：<満たされていない条件>。<その条件を満たす最小の修正>。\n- **[S-1]** `path/to/spec.md:45`：<満たされていない条件>。<利用者の判断に沿った最小の修正>。\n\n修正先が文書のみの WARNING は、同じ回で直してよい。挙動を変える WARNING と SUGGESTION は、この change では直さず、次の候補として残す。\n```\n\nすべての指摘に、具体的な場所（`file:line`）と具体的な推奨を付ける。「見直しを検討」のような曖昧な推奨は書かない。\n\nすべての推奨は、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。対象外を採っても判定が変わらない指摘はその旨を併記する。\n\nCRITICAL の推奨では、最初に示す最小の修正を、「満たされていない条件」を満たす修正とする。再現手順だけを塞ぐ修正では同じ欠陥の別の経路が残るため、条件の側から書く。\n\n## レポートの保存\n\n保存は検証の一部であり、判定が保存するかどうかを決めない。\n\n- セッションに `spirits_verify_report_save` ツールが有効な場合（spirits での実行）、保存を先に行う: レポート本文をそのままこのツールへ渡す。画面の検証レポートは保存済みの本文そのものであり、モード分担で表示される（TUI では run の終端に保存先ファイルの全文が別ブロックとして出る。ツール結果行自体は host 既定の先頭 10 行のプレビューで、残りの行は展開操作で見る。RPC と JSON はツール結果イベントが全文と保存先パスを運び、print は保存のみで stdout の形式は変わらない）。レポート全文は保存の前後を問わず画面に再出力しない。保存先とファイル名は製品が決める（検証対象の変更ディレクトリへ連番の新規ファイルとして作成し、既存ファイルは上書きしない）。保存が成功したら、ツールが返した保存先パスと判定を報告する。\n- 判定を書いたレポートは、判定が FAIL・BLOCKED・UNVERIFIED でも、未検証の項目が残っていても、完了した検証のレポートである。テストの未実行などを理由に保存を省かない。保存を省いてよいのは、ツールが保存を拒否した場合、および spirits がその run の終わりで自動保存した場合だけである。\n- spirits はこのスキルが保存しなかったレポートを run の終端（`agent_end`）で自動保存する（既定の `/opsx-verify` ではしない）。保存先の表示は run を終える境界で行う。プロセスが書き込みの最中に死んだときだけレポートは残らない（途中で切れたファイルは残らない）。自動保存の本文は、保存に失敗して拒否された本文があればそれを、無ければ run の最終回答とし、保存先は表示される。自動保存の事実が表示されたらその検証は保存済みとして扱い、同じ本文を `spirits_verify_report_save` へもう渡さない（上書きはされないが、次の番号の別ファイルとして増える）。自動保存された検証を未保存・未完了として報告しない。\n- 変更ディレクトリがレポートを受け付けないとき、spirits はそれを `~/.spirits/agent/verify-reports/<変更名>/`（変更の外、変更ごとに 1 ディレクトリ）へ書き、告知にそのパスと変更側が断った理由を載せる。その検証を未保存として報告せず、書き直しも保存の再試行もしない。報告するパスは告知が示したほうである。\n- 両方の書き先が書けないときだけ、spirits はレポートが未保存である理由を伝える。そのときは保存済み・検証完了と報告しない。\n- 本文を画面へ出すのは、保存が拒否されたとき、または保存が失敗したときだけである。自動保存が成功したときは何も出さない。\n- 終わらなかった run の応答も自動保存される（告知に「中断された run のレポートである」、中断ではなく完了しなかった場合は「完了していない版である」と載せ、ファイルの本文は応答のまま）。空応答では何も書かれない。検証の窓は閉じていないので、会話を続けた時点で保存手段から追加の保存ができ、対象も保存先も変わらない（別のワークフローを始めると窓は閉じる）。\n- 終わらなかった run のあと、spirits はその検証に「続きを待っている」印を立てる（応答が無かった中断でも立つ）。「終わらなかった」は host の判定で決まる。利用者の中断だけでなく、Ctrl-C のあとの provider 自動リトライが枯れて `agent_settled` が中断でないと読む run も入る。印の立っているあいだ、別のワークフローを開始しない次の入力の応答は、次の番号として自動保存される。だから「続けて」で完成させたレポートも disk に届く。その run も終わらなかったら印は残る。印は別のワークフローを開始する入力・セッションの開始・ツリー移動、および完成版の自動保存で消える。完成版が既に disk にある検証で後の run が失敗しても印は立たない。\n- 印は `/reload` をまたぐ。reload で立ち上がった新しい runtime がセッションの記録から印を引き取り、保存手段と対象を戻す。告知はその場では出ず、続きの入力のときに出る（セッション開始の最中に告げた行は TUI の画面に残らないため）。「続きを待っている」と言うのはそのときである（`/reload` 以外の開始、つまり新しいセッションや resume では引き取らない）。代償として、印の立ったあとの無関係な入力の応答も保存される（reload の後も同じ）。続きの応答が自動保存されたときも、同じ本文を `spirits_verify_report_save` へもう渡さない。\n- 保存が失敗したときは、ツール結果が失敗理由と本文を運ぶ。理由と未保存であることをそのまま伝え、その時点では保存済み・検証完了と報告しない。再試行せず、保存のためだけにモデルの再実行を求めない（run の終わりで spirits がその本文を保存する）。\n- 拒否されたら理由を報告し、同じ本文で保存を再試行しない。対象未固定の拒否では保存済み本文がまだ画面に無いため、レポート本文を出力して残す。\n- 保存が「検証対象が未固定」の理由で拒否されたら、対象を推測して別の変更へ逃がさない。このスキルは応答で対象を固定できない（深い検証のステップは settle で閉じ、後続の回答はステップを閉じるだけ）ため、`/skill:sprt-opsx-verify-deep <change>` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。\n- 保存手段が有効でない環境（pi.dev / oh-my-pi へのコピーなど）では、従来どおり本文の出力で終わる。検証を失敗として扱わない。\n- 書き込みはこの保存手段だけを使う。ファイル書き込みツールやリダイレクトでレポートを書き出さず、検証対象のファイルも変更しない（読み取り専用の例外は新規レポートの作成のみ）。\n</skill>\n\nalpha VERIFY-REPORT-DEEP-AUTO-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "save the deep verification report again VERIFY-REPORT-DEEP-SAVE2-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep/SKILL.md\">\nReferences are relative to /tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep.\n\nOpenSpec の変更について、実装が change の成果物（specs, tasks, design）の意図を満たしているかを深く検証する。\n\n既定の `/opsx-verify`（以下 verify1）は、キーワード検索と推論による軽量な確認で、迷ったら重大度を下げる方針をとる。このスキルはその後段で、コードを読み、テストを実行し、spec 外の変更まで調べる。archive に進めるかどうかは、このスキルの判定で決める。\n\n## 基本姿勢\n\n- 読み取り専用。コード・テスト・成果物を変更しない。修正は apply 工程で行う。例外は検証レポートの新規ファイルの保存だけで、「レポートの保存」に書く保存手段からのみ行う。既存ファイル（対象変更の `tasks.md` や spec を含む）は一切書き換えない。\n- 判断はコードの挙動とテストの実行結果に基づく。キーワードの一致やファイル名を、実装の証拠として扱わない。\n- 迷ったときに重大度を下げない。根拠が足りない指摘は重大度を保ったまま `[要確認]` を付け、何を確かめれば決着するかを書く。\n- spec が正しいとは仮定しない。実装を読む中で見えた spec 自体の矛盾・欠落・曖昧さは、`SPEC` 区分で実装の不具合と分けて報告する。\n- 構造は、抽象化の追加と重複の蓄積の両方向から見る。デザインパターン名の有無や一般則では判断せず、増えた間接層と、それで得たものとを比べる。\n- コードスタイルの細部は扱わない（verify1 の担当）。\n\n## 入力\n\n- **変更名**：`spirits_verify_report_save` が有効な場合（spirits での実行）は、省略できる。省略時、アクティブな変更が1件なら自動選択して確認なしで検証を始め（製品が対象名を1回表示する）、複数なら候補を表示してどれを対象にするか問い合わせ、検証を開始しない。変更名を伴わない store 指定は名前省略として扱い、同じ store の変更集合内で選ぶ。対象は会話から推定しない。解決できない対象（無効な明示名・もはや解決されない参照・CLI 失敗）は、別の候補へ切り替えずに止まる。保存手段が有効でない環境では、従来どおり省略時に会話から推定する。候補が複数あれば `openspec list --json` で一覧を出し、利用者に選ばせる。\n- **verify1 のレポートのパス**（任意）：Phase C まで開かない。\n- **前回の verify2 レポートのパス**（任意）：渡された場合は「再検証モード」で動く。\n\n引数は `/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス] [verify1 のレポートのパス]` の順で渡され、Pi では `User: <args>` として本文末尾に付く。レポートのパスは変更名の後ろに置く。\n\nストア（登録済みの独立 OpenSpec リポジトリ）を使っている場合は、既定の verify と同じく、specs と changes を扱う openspec コマンドに `--store <id>` を付ける。\n\n## 範囲の基準\n\n指摘の範囲の基準は、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である。基準を決めるためのファイル・設定・外部コマンドは追加せず、既にある成果物と差分を読み比べて決める。\n\n基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」に分ける（`## 重大度` 参照）。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。まれな構成とは、利用者の通常の使い方と、変更が specs・design・tasks に述べたシナリオのどちらでも通らない構成をいう。\n\n基点からある不一致（既存の不一致）も、範囲とは別の置き理由で「判定に数えない指摘」に分ける。条件と優先は `## 重大度` の「既存の不一致」に従う。\n\n## 意図からの照合\n\n選択済みの `changeRoot` に `intent.md` があれば全文を読み、依頼の原文を根拠として、差分の各変更を `intent.md` の Anchor、やること、完了条件のいずれかへ照合する。無ければこの節を省略する。\n\n- 辿れない挙動変更は、次の候補として報告し、WARNING として扱う。\n- 「やらないこと」に反する挙動変更は、Anchor、やること、完了条件のすべてに優先して範囲外として報告する。\n- `intent.md` の範囲外の機能や保証を求める指摘は、CRITICAL にせず、「判定に数えない指摘」の次の候補として分ける。\n- この照合は既存の判定への追加であり、既存の重大度を下げない。\n- 既存の指摘とこの照合が同じ項目に当たるときは、既存の指摘だけを残す。その項目が意図から辿れない、または「やらないこと」に反するときだけ、既存の重大度・判定を保ったまま意図の指摘を別に併記する。\n- `intent.md` の 4 項目の行数が上限を超える場合は、合計の実測行数と上限 60 行を示して、その超過を指摘として報告する。\n\n数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。\n\n## Phase A：準備\n\n1. 変更を選び、`Using change: <name>` と告げる。\n   - `spirits_verify_report_save` が有効な場合、対象は検証を開いた行で製品が決定しており、プロンプト section `spirits_verify_target` としてこの run へ渡される。保存手段が有効なあいだは、製品が section で渡した検証対象だけを使い、生成手順や取り直した一覧（`openspec list --json` など）から独立して対象を選び直さない。対象は会話から推定しない。製品の決定は、第 1 引数（`User: <args>` の先頭の語）が変更名ならその名前との完全一致のみ、省略時はアクティブな変更1件の自動選択、複数または解決不能なら停止。変更名を伴わない store 指定は名前省略として扱う。同じ store の変更集合内で選ぶ。\n     - section が固定済みの対象を示すとき: その変更だけを検証する。この検証のレポートはその変更を対象とし、保存先も同じ変更である。\n     - section が複数の候補を示すとき: 候補を表示してどれを対象にするか問い合わせ、検証を開始せず、そのまま終わる — 質問で終わった run は保存義務を負わない（深い検証のステップは settle で閉じ、回答で対象を固定できない。利用者は変更名を第 1 引数にして開き直す）。\n     - section が対象を運ばないとき（解決できない、または section が無い）: 検証を始めず、別の候補へ切り替えず、理由を伝えて終わる。\n   - `spirits_verify_report_save` が有効でない場合は、従来どおり、検証を開いた行の第 1 引数（`User: <args>` の先頭の語）と `openspec list --json`（ストア使用時は `--store <id>` 付き）で対象を決める。第 1 引数が変更名なら、リストの名前と完全一致する場合に限り検証を始める。一致しない場合は検証を始めず、別の候補へ切り替えず、`/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス]` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。省略時は会話から推定し、候補が複数あれば `openspec list --json` で一覧を出して利用者に選ばせる。\n   - この確認は検証対象を決めない。保存先は製品が入力から固定した対象で決まり、確認が通っても製品が固定していなければ保存は拒否される。\n2. `openspec status --change \"<name>\" --json` で、スキーマと成果物の有無を確認する。\n3. `openspec instructions apply --change \"<name>\" --json` を実行し、`contextFiles` に列挙された成果物をすべて読む。\n4. 検証対象の差分を確定する。\n   - 既定ブランチ（main など）を特定し、`git merge-base HEAD <既定ブランチ>` で基点コミットを得る。特定できなければ利用者に確認する。\n   - `git rev-parse HEAD` で現在の HEAD を記録する。\n   - `git diff <基点コミット>` で、コミット済みと未コミットの変更をまとめて取得する。\n   - `git status --porcelain` で未追跡の新規ファイルを洗い出し、内容を読む（`git diff` には出ないため）。\n     - ただし対象変更ディレクトリの検証レポートファイル（ `verify<N>.md` と `d-verify<N>.md` の系列）は内容を読み込まず、実装の証拠として扱わない。レポートの保存が自動化されている環境では `verify1.md` が未追跡で存在するのが普通で、それを Phase B の証拠に混ぜるのは verify1 との独立性の破壊になる。verify 系列は Phase C の突き合わせでのみ読む。\n   - `openspec/` 配下の成果物の変更は、B-4 の対象から外す。\n   - 基点コミットとHEADが同じで、未コミットの変更も無い場合（main へ直接コミットした後など）は、change の作成以降のコミット範囲を利用者に確認する。\n5. テストコマンドを特定する。`openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`、ビルド定義（package.json、pyproject.toml、Makefile など）の順に探す。特定できなければ利用者に確認する。\n6. 規約正本を探す。次の順に確認し、最初に見つかったものを正本とする。\n   - `openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md` が参照している規約ファイル\n   - `docs/architecture/convention-registry.md`（architecture-guards の既定の置き場所）\n\n   見つかった場合の手順は次のとおり。見つからなければ「規約正本なし」と記録し、規約に関する確認（B-1 の規約検査、B-3 の規約の弱体化、B-7 の規約違反の判定）を省略する。\n   - 正本を全文読み、各規約の ID・強度（`must` / `should` / `info`）・判定方法を把握する。\n   - 基点コミット時点の正本を `git show <基点コミット>:<正本のパス>` で読み、差分の有無を記録する。\n7. design.md の Decisions から、計画された継ぎ目（B-7 の定義に当たるもの）を一覧にする。\n\n## Phase B：独立検証\n\n**verify1 のレポートは読まずに行う。**\n\n範囲の基準と「判定に数えない指摘」への振り分け、重大度の限定は「重大度」の節（機械的な停止条件、CRITICAL の 4 種類、重なったときの停止条件優先）に従う。B-0〜B-7 ごとに例外文は作らない。\n\n### B-0. OpenSpec の strict 検証\n\n- 対象の変更に対して `openspec validate <change> --strict` を実行し、結果をレポートに記録する。\n- 失敗は CRITICAL。archive すると失敗した内容が本仕様へそのまま入るため、他の観点の結果を待たずに確定してよい。\n- 成果物が揃っていて strict が通る場合も、実行したコマンドと成功した事実を記録する（実行していない検証を「通った」と書かない）。\n- 環境が実行を拒んで strict 検証を実行できない場合は、B-1 と同じく「未検証」とする。\n\n### B-1. テストの実行\n\n- 全テストを実行し、失敗をすべて記録する。\n- スナップショットの更新、自動修正、失敗の許容などのオプションは使わない。\n- 失敗は CRITICAL。変更と無関係に見える失敗には「既存の失敗の可能性」と付記する。重大度は下げない。\n- 正本の `must` 規約の判定方法が全テストに含まれていない場合は、そのコマンドを個別に実行する。失敗は CRITICAL とし、規約 ID を付ける。\n- 環境が実行を拒んだテストと検査（ガードによる拒否、実行ファイルや権限の欠如など）は「未検証」とし、スイートまたはケースの単位で、理由とともに集計と「未検証の項目」に書く。自分の判断で省いたものは未検証に含めず、実行する。\n- 未検証のスイートは、次をすべて満たす実行ログがある場合に限り、ログの結果を実行結果として扱う。満たさないログと過去の実行結果は使わない。\n  - 対象変更のディレクトリの `suite-run.log` である。\n  - 先頭行に作業ツリーの指紋（64 桁の 16 進）がある。\n  - 下のコマンドで Phase A の 4 の直後と判定の直前に計算した指紋が、どちらも先頭行と一致する。\n  - 証拠にするスイートごとに、実行したコマンドと結果（成功数・失敗数または終了コード）が書かれている。\n- ログを証拠にしたときは、レポートに指紋とログの該当行を書く。ログに記録された失敗は CRITICAL とする。\n\n  ```sh\n  change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- \":(exclude)openspec/changes/$change/tasks.md\"; git ls-files -z --others --exclude-standard | grep -zv -e 'suite-run\\.log$' -e '/verify[0-9]*\\.md$' -e '/d-verify[0-9]*\\.md$' | grep -zvxF \"openspec/changes/$change/tasks.md\" | sort -z | xargs -0 -r sha256sum; } | sha256sum\n  ```\n\n  先頭の `change=<change>` の `<change>` には、Phase A の 1 で決めた変更名をそのまま書き、コマンドはリポジトリのルートで実行する。\n  指紋は、対象変更の `tasks.md` を追跡済みの差分と未追跡ファイルの一覧の両方から除いて計算する。テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである。ほかの change の `tasks.md` とほかのファイルは今までどおり含める。\n\n### B-2. 要件とシナリオの挙動\n\n- 差分 spec の各要件（`### Requirement:`）について、実装しているコードを特定して読み、挙動を追う。\n- 各シナリオ（`#### Scenario:`）について、条件から結果までの実行経路をたどり、spec の期待どおりの結果になるかを確かめる。\n- spec が触れている境界条件、およびシナリオから当然に派生する境界条件（空、最大、不正入力、失敗時、同時実行など）を確認する。\n- spec に書かれていないエッジケースの問題も、この観点では重大度を固定しない。通常の使い方や述べたシナリオで破綻するものは機械的な停止条件と 4 種類の列挙に当たり、当たらないものは `## 重大度` の列挙に従って下げる。\n- 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文にその規定があることと実機での観測を挙動確認の証拠として受け入れ、実装コードの経路を要求しない。\n\n### B-3. テストの実質性\n\n- 各シナリオに対応するテストが、そのシナリオの期待結果を実際に検証しているかを確認する。\n  - アサーションがあるか、その内容がシナリオの期待結果と一致するか\n  - 検証対象そのものをモックやスタブで置き換えていないか\n- 差分の中でテストが弱められていないかを確認する。\n  - テストの削除\n  - skip / only / xfail などの追加\n  - アサーションの削除や緩和\n  - 期待値を実装の出力に合わせた書き換え\n- 差分の中で規約の検査が弱められていないかを確認する（規約正本がある場合）。\n  - 検査の許可表・例外リスト・除外パターンの拡大\n  - 正本の規約の削除、強度の引き下げ（`must` から `should` / `info` へ）、例外の追加\n  - 検査が参照する規約 ID の削除\n- 実装がモデルへの指示で実現されるシナリオに、自動テストの追加を求める指摘をしない。受理するのは本文にその規定があることと実機での観測で、自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せる。\n- 成果物で理由が説明されていないテストの弱体化と規約検査の弱体化は CRITICAL。\n  - 違反を解消する代わりに許可表や例外を広げた変更は、design に理由が書かれていなければ、この区分に当たる。\n\n### B-4. 逆方向の検査（diff → spec）\n\n- 差分の各変更を、対応する要件・タスク・設計判断に紐づける。\n- `intent.md` がある場合は、「意図からの照合」の手順に従い、差分の変更を intent の項目にも照合する。\n- 紐づかない変更を列挙する。\n  - 挙動を変えるもの：CRITICAL\n  - 挙動を変えないもの（整形、無関係なリファクタ）：WARNING\n- 依存関係の追加・更新で、成果物に記載がないもの：WARNING 以上\n- 継ぎ目に当たる変更は、B-7 で扱う。\n\n### B-5. 設計判断と横断的な観点\n\n- design.md があれば、主要な判断（Decision / Approach / Architecture などの節）を抽出し、実装が従っているかを確かめる。\n- 変更に関係する範囲で、次の観点を確認する。\n  - エラー処理、入力検証、資源の解放、並行性、セキュリティ、性能、後方互換性とデータ移行\n- 具体的な破綻経路（どの入力・状態で何が起きるか）を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決める。\n\n### B-6. タスクの完了\n\n- tasks のチェックボックスを数える。\n- 未完了のタスクは CRITICAL。ただし `## 重大度` の「ワークフロー作業」に当たるタスクは除き、「判定に数えない指摘」に載せる。\n- チェック済みでも実装が見つからないタスクも CRITICAL。\n\n### B-7. 抽象化と重複\n\n**継ぎ目**とは、呼び出し側と実装の間に新しく置かれ、以後の変更がそこを通るようになる構造をいう。次を含む。\n- 新しいディレクトリ・モジュール・パッケージの境界、基点コミットに無かった向きの依存\n- 新しく公開する interface・抽象型・基底クラス（`extends`）・公開 API の型パラメータ\n- 新しい拡張点（登録 API、プラグイン、イベントの購読、設定による実装の切り替え）\n- 新しい外部依存（パッケージ、外部サービス）\n- フォークで開発している場合は、フォーク元のコードへの変更\n\n既存の継ぎ目に実装を1つ足すだけの変更は含めない。\n\n1. **継ぎ目の実測**\n   - 差分から、追加された継ぎ目をすべて列挙する。\n   - 確認する箇所: 新規に export された interface・抽象型・クラス、`extends`、新規ディレクトリ、依存定義（package.json など）の追加、登録 API の呼び出し、基点コミットに無かったモジュール間の import。型のみの import も依存として数える。\n2. **設計判断との照合**（Phase A-7 の一覧と突き合わせる）\n   - 対応する Decision が無い継ぎ目は SPEC とする。人間が承認していない継ぎ目なので、design に追記して残すか、取り除くかを利用者が決める。\n   - Decision はあるが実装の形が違うもの（Decision は既存構造の拡張なのに、実装は新しい interface を追加している、など）も SPEC とする。\n   - Decision で計画された継ぎ目が実装されていないものは WARNING とし、design の更新を推奨する。\n3. **対価の実現**\n   - Decision が対価として挙げたもの（解消する重複、減る変更箇所、複数の実装）が、実装で実現しているかを確かめる。\n   - 次は WARNING とする。\n     - 実装が1つしかない interface・抽象型\n     - 呼び出し側が1つしかない拡張点\n     - 1種類の値しか渡されない型パラメータ・オプション\n     - Decision が解消すると書いた重複が残っているもの\n   - ただし、spec の要求が複数の実装や呼び出し側を求めている場合は除く。\n4. **重複の実測**\n   - 差分で追加されたコードが、既存コードまたは同じ差分の別の箇所と、同じ処理や同じ知識（定数、設定値、規約本文）を持っていないかを確かめる。\n   - 重複検出の手段がリポジトリにあれば（正本の判定方法、package.json の scripts など）それを使う。無ければ、追加された関数ごとに名前と主要な識別子で既存コードを検索し、本文を比べる。\n   - 新たな重複は片方だけを直すと挙動が食い違う具体的な経路を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決め、当たらないものは WARNING に留まる。\n   - 規約本文が検査・AGENTS.md・README などに写されている場合は WARNING とし、規約 ID による参照への置き換えを推奨する。\n5. **規約との照合**（規約正本がある場合）\n   - 追加された依存・継ぎ目が、正本の規約に反していないかを確かめる。\n   - `must` 規約に反するもので B-1 の検査が検出しなかったものは、検査の弱体化として機械的な停止条件に当たり CRITICAL とし、検査の不足を SPEC として併記する。\n   - `should` 規約に反するものは WARNING。\n\n## Phase C：verify1 との突き合わせ\n\nverify1 のレポートが渡されていれば、ここで初めて読む。渡されていなければ省略し、レポートにその旨を書く。\n\n- verify1 だけが指摘した項目：再検証し、採否と理由を記す。\n- verify2 だけが指摘した項目：verify1 が拾えなかった理由が推定できれば、一行で記す（キーワード一致による実装済みの誤判定、など）。verify1 の調整に使う。\n- 重大度が食い違う項目：verify2 の判断を採り、理由を記す。\n\n## 再検証モード\n\n前回の verify2 レポートが渡された場合に使う。\n\n判定に数えるのは、B-0（`openspec validate <change> --strict`）、B-1（全テストと `must` 規約の検査の実行）、前回レポートの CRITICAL・WARNING・SPEC の解消状況、前回以降に変わったファイルの指摘だけである。それ以外で新たに見つけたものは「判定に数えない指摘」に載せる。ただし機械的な停止条件に当たる新指摘は、前回以降に変えていない箇所で見つけても「再検証の対象外」にせず、CRITICAL として判定に数える（`## 重大度` の停止条件が優先）。\n\n1. Phase A を行う。\n2. B-0（`openspec validate <change> --strict`）と B-1（全テストと `must` 規約の検査の実行）を行う。これは前回の変更の有無にかかわらず常に判定に数える。\n3. 前回の CRITICAL・WARNING・SPEC を一件ずつ再検証し、解消・未解消・悪化のいずれかを記す。未解消と悪化は判定に数える。\n4. 前回レポートに記録した HEAD からの差分（`git diff <前回の HEAD>` と未追跡ファイル）で変わったファイルについて、B-2〜B-7 を行う。\n   - 差分の基点が取れない場合（前回の検証が未コミット状態で行われた、または前回レポートの検証対象に HEAD の記載が無い）も、全体を読み直して新しい指摘を判定に数えることはしない。前回レポートに記録した検証対象と指摘の場所（`file:line`）を「前回以降に変えた箇所」の候補とし、候補に上がらない箇所の新指摘は「判定に数えない指摘」に載せる。候補が何も得られない場合は B-0・B-1 と前回指摘の解消状況だけを判定に数える。\n5. 対象外の部分は前回の結論を引き継ぎ、そう明記する。引き継ぐのは前回以降に変えていない箇所の結論だけであり、総合判定は今回の集計で出し直す（前回の判定を引き継がない）。\n6. 前回以降に変えていない箇所で見つけた、範囲の基準に当たる新しい指摘も、範囲内であることを理由に通常欄には載せず、「判定に数えない指摘」に置き、同じ行に置き理由として「再検証の対象外」と書く。ただし機械的な停止条件（挙動を変える spec 外の変更、テストと規約検査の弱体化、未完了タスクを含む）に当たるものはこの限りではなく、「再検証の対象外」にせず CRITICAL として判定に数える。\n\n## 重大度\n\n**機械的な停止条件**（判定で重大度を決めない。今までどおり CRITICAL）\n- `openspec validate <change> --strict` の失敗\n- テストの失敗、`must` 規約の検査の失敗\n- 成果物で説明されていないテストの弱体化と規約検査の弱体化\n- 挙動を変える spec 外の変更\n- 未完了のタスク（下の「ワークフロー作業」に当たるタスクを除く）、実装が見つからない完了済みタスク\n\n**CRITICAL**（archive 前に必ず修正）\n機械的な停止条件以外では、次の 4 種類に当たるときのみに CRITICAL にする。\n- 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。\n- 当てはめの例: 要件・シナリオの意図からの乖離（シナリオどおりの結果にならない）、検査が検出しなかった `must` 規約の違反（規約検査の弱体化）、具体的な破綻経路を示せる横断的な問題（片方だけ直すと食い違う重複を含む）\n- 前回または前段の指摘への対応として増えた間接層、条件、例外は、機械的な停止条件と上の 4 種類に当たらない限り CRITICAL にしない。その構造を残すときは、design への追記（なぜその間接層・条件・例外を許すかの判断）を推奨に示す。\n\n**WARNING**（修正を推奨）\n次の列挙は機械的な停止条件と CRITICAL の 4 種類に当たらない指摘の例であり、当たるときは CRITICAL が優先する。\n- シナリオに対応するテストがない、またはテストが期待結果を検証していない（挙動自体は正しい）\n- 挙動を変えない spec 外の変更、記載のない依存関係の追加\n- 設計判断からの逸脱で、挙動上の問題を示せないもの（計画された継ぎ目が実装されていないものを含む）\n- spec に書かれていないエッジケースの問題\n- 対価が実現していない継ぎ目、新たな重複、規約本文の複製、`should` 規約の違反\n- design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）。これらの文書は本仕様に同期されないため、SPEC にしない\n\n**SUGGESTION**\n- 上記以外の改善案\n\n**SPEC**（成果物の側を直すべき問題。人間の判断が要る）\n次に当たるものだけを SPEC にする。\n- 変更内の差分 spec（`openspec/changes/<change>/specs/` 配下）の矛盾、欠落、曖昧さ\n- 実装のほうが妥当で、spec を改めるべきと考えられる箇所\n- design に Decision が無い継ぎ目、Decision と形が違う継ぎ目\n- `must` 規約の違反を検出できなかった検査の不足\n\n**判定に数えない指摘**（判定と archive 可否に数えない）\n- 範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。再検証モードの「再検証の対象外」と下の「既存の不一致」「ワークフロー作業」は範囲の基準とは別の置き理由なので、範囲内の指摘でもこの欄に載せる。\n- 項目には本来の重大度の候補を「参考」で添え、置き理由として次の候補・まれな構成・既存の不一致・ワークフロー作業のいずれかを同じ行に書く。再検証モードでは「再検証の対象外」も理由にする。0 件でもレポートにその旨を書く。\n- 次の候補・まれな構成の条件と機械的な停止条件・CRITICAL の 4 種類の両方に当たる指摘は、CRITICAL として判定に数える（停止条件が優先）。既存の不一致は機械的な停止条件に当たる場合だけ CRITICAL として数える。B-0〜B-7 の各観点はこの優先だけ参照し、観点ごとに例外文を作らない。\n\n**既存の不一致**（判定に数えない指摘の置き理由の一つ）\n- 次の 3 つをすべて確かめた指摘は、この欄に置き理由「既存の不一致」で載せ、後続の候補として示す。\n  1. 差分 spec の該当する文が、本仕様（`openspec/specs/<capability>/spec.md`）の文と同じである。\n  2. その経路のコードが、基点と同じように振る舞う（`git diff <基点コミット> -- <path>` と `git show <基点コミット>:<path>` で確かめる）。\n  3. 変更がその文にもそのコードにも手を入れていない。\n- 1 つでも確かめられない指摘と、変更がその文かコードに手を入れている指摘は、通常どおり判定に数える。\n- CRITICAL の 4 種類に当たっても判定に数えない。機械的な停止条件（テストの失敗など）に当たる場合だけ CRITICAL として数える。\n- 項目の理由には、3 つの根拠（本仕様と差分 spec の行、基点のパス、差分の有無）を書く。\n\n**ワークフロー作業**（判定に数えない指摘の置き理由の一つ）\n- 次のどちらかを完了条件とする未完了のタスクは、機械的な停止条件の「未完了のタスク」に数えず、この欄に置き理由「ワークフロー作業」で載せる。\n  - この深い検証そのものの実行\n  - archive・sync・本仕様への同期\n- 除けるのは、タスク本文にこのスキル名（`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけである。それ以外の未完了のタスクは、従来どおり CRITICAL とする。\n- 項目の理由には、タスクの本文と、明記されている語を書く。\n\n**`[要確認]`**\n- 根拠が足りない指摘に付ける。重大度は下げない。\n- 決着に必要な確認（実行すべきテスト、読むべきファイル、利用者への質問）を併記する。\n- `[要確認]` 付きの CRITICAL も、判定では CRITICAL として数える。\n\n## 判定\n\n- **FAIL**：CRITICAL が1件以上ある\n- **BLOCKED**：SPEC が1件以上ある（FAIL と併記できる）\n- **UNVERIFIED**：未検証が1件以上ある（FAIL・BLOCKED と併記できる）\n- **PASS WITH WARNINGS**：CRITICAL と SPEC と未検証がなく、WARNING がある\n- **PASS**：いずれもない\n\narchive に進めるのは PASS と PASS WITH WARNINGS のときだけ。未検証が残るあいだは、どちらにもしない。verify1 の「Ready for archive」は参考扱いとする。\n\n「判定に数えない指摘」の項目は CRITICAL・SPEC・WARNING の件数に数えない。再検証モードでは「再検証モード」に挙げた範囲だけを集計し、総合判定は今回の集計で決める。\n\n判定を下す前に B-0 の `openspec validate <change> --strict` を実行済みでなければならない。実行していない判定は archive 不可とする。\n\n## 出力形式\n\n```markdown\n## Deep Verification Report: <change-name>\n\n- 検証対象: <基点コミット>..<HEAD のコミット>（未コミット変更: あり / なし）\n- テストコマンド: <command>\n- strict 検証: `openspec validate <change> --strict`（成功 / 失敗）\n- 規約正本: <path / なし>（基点からの変更: あり / なし）\n- verify1 レポート: <path / なし>\n- モード: 通常 / 再検証（前回レポート: <path>）\n\n### 判定\n<FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS（FAIL・BLOCKED・UNVERIFIED は併記できる）>\n\n### 集計\n| 観点 | 結果 |\n|---|---|\n| strict 検証 | 成功 / 失敗 / 未検証 |\n| テスト | 成功 X / 失敗 Y（ログで補ったものは件数と指紋を併記） |\n| 規約検査 | 成功 X / 失敗 Y（正本なしの場合は「省略」） |\n| 未検証 | U 件（0 件なら「なし」） |\n| 要件 | 意図どおり M / 全 N |\n| シナリオ | 挙動を確認 P / 全 Q、テストが実質的 R / 全 Q（実装がモデルへの指示で実現されるシナリオは本文の規定と実機での観測を挙動確認に数える） |\n| spec 外の変更 | 挙動変化あり A 件 / なし B 件 |\n| 継ぎ目 | 追加 N 件（Decision あり M / なし K）、対価が未実現 J 件 |\n| 重複 | 新たな重複 D 件 |\n| タスク | 完了 X / 全 Y |\n\n### 継ぎ目一覧\n| # | 継ぎ目 | 種別 | 場所 | 対応する Decision | 関係する規約 ID | 指摘 |\n|---|---|---|---|---|---|---|\n| N-1 | … | 境界 / 抽象型 / 拡張点 / 外部依存 / フォーク元変更 | `path/to/file.ts:12` | 見出し名 または「なし」 | … または「なし」 | 指摘 ID または「なし」 |\n\n（追加された継ぎ目が無ければ「なし」）\n\n### 指摘\n\n#### CRITICAL\n- **[C-1] <要約>**\n  - 場所: `path/to/file.ts:123`\n  - 根拠: <コードの挙動、テストの出力、該当する要件・シナリオ名、規約 ID、継ぎ目の N 番号>\n  - 満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>\n  - 修正先: 実装 / spec\n  - 推奨: <満たされていない条件を満たす最小の修正を最初に示す>\n  - 要確認: <該当する場合のみ。決着に必要な確認>\n\n#### WARNING\n（同じ形式、ID は W-1, W-2, ...。「満たされていない条件」は CRITICAL だけの欄とする。修正先は 実装 / spec / 文書のみ）\n\n#### SPEC\n（同じ形式、ID は S-1, S-2, ...）\n継ぎ目に関する SPEC では、推奨に「design に追記して残す」と「取り除く」の両方の場合の作業を書く。\n\n#### SUGGESTION\n（同じ形式、ID は G-1, G-2, ...）\n\n### 判定に数えない指摘\n範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘は載せない（置き理由として「既存の不一致」「ワークフロー作業」または「再検証の対象外」を添える場合はこの限りでない）。該当が無い場合はその旨を書く。\n- **[X-1] <要約>**（参考: <本来の重大度の候補> / 置き理由: 次の候補・まれな構成・既存の不一致・ワークフロー作業・再検証の対象外 のいずれか）\n  - 場所: `path/to/file.ts:123`\n  - 理由: <基準のどの項目からも辿れないか、まれな構成でのみ起きるか、既存の不一致の 3 つの根拠か、ワークフロー作業のタスク本文と明記された語か、前回以降に変えていない箇所の新指摘か>\n\n### 未検証の項目\n環境が実行を拒んだ検証を書く。該当が無い場合はその旨を書く。\n- **[U-1] <スイートまたはケース>**\n  - 理由: <拒否したもの（ガード、実行ファイルの欠如など）>\n  - 決着に必要なもの: <実行できる環境、または指紋の一致する `suite-run.log`>\n\n### 意図からの照合\n`intent.md` がある場合だけ、差分の照合結果を書く。無ければ「intent.md なし」と書く。\n- 辿れる / 次の候補 / 範囲外\n- 行数: 4 項目の合計行数と上限超過の有無\n  例: spec 外の挙動変更 X は意図に沿うので、既存の CRITICAL だけを残す。意図から辿れない挙動変更 Y は、既存の指摘とは別に、次の候補の WARNING として書く。\n\n### verify1 との突き合わせ\n（Phase C の結果。省略した場合はその旨）\n\n### 次の手順\n- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する\n- BLOCKED：SPEC の各項目について利用者の判断を仰ぐ\n- UNVERIFIED：実行できる環境で未検証のスイートを実行し、先頭行に指紋を書いた `suite-run.log` を対象変更のディレクトリに置いて、このスキルを再検証モードで実行する\n- PASS：archive に進める\n- PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい\n\n### 修正指示\nCRITICAL と、利用者が判断済みの SPEC だけを、そのまま apply に渡せる文で並べる。WARNING・SUGGESTION・判定に数えない指摘は載せない。該当が無い場合はその旨を書く。\n- **[C-1]** `path/to/file.ts:123`：<満たされていない条件>。<その条件を満たす最小の修正>。\n- **[S-1]** `path/to/spec.md:45`：<満たされていない条件>。<利用者の判断に沿った最小の修正>。\n\n修正先が文書のみの WARNING は、同じ回で直してよい。挙動を変える WARNING と SUGGESTION は、この change では直さず、次の候補として残す。\n```\n\nすべての指摘に、具体的な場所（`file:line`）と具体的な推奨を付ける。「見直しを検討」のような曖昧な推奨は書かない。\n\nすべての推奨は、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。対象外を採っても判定が変わらない指摘はその旨を併記する。\n\nCRITICAL の推奨では、最初に示す最小の修正を、「満たされていない条件」を満たす修正とする。再現手順だけを塞ぐ修正では同じ欠陥の別の経路が残るため、条件の側から書く。\n\n## レポートの保存\n\n保存は検証の一部であり、判定が保存するかどうかを決めない。\n\n- セッションに `spirits_verify_report_save` ツールが有効な場合（spirits での実行）、保存を先に行う: レポート本文をそのままこのツールへ渡す。画面の検証レポートは保存済みの本文そのものであり、モード分担で表示される（TUI では run の終端に保存先ファイルの全文が別ブロックとして出る。ツール結果行自体は host 既定の先頭 10 行のプレビューで、残りの行は展開操作で見る。RPC と JSON はツール結果イベントが全文と保存先パスを運び、print は保存のみで stdout の形式は変わらない）。レポート全文は保存の前後を問わず画面に再出力しない。保存先とファイル名は製品が決める（検証対象の変更ディレクトリへ連番の新規ファイルとして作成し、既存ファイルは上書きしない）。保存が成功したら、ツールが返した保存先パスと判定を報告する。\n- 判定を書いたレポートは、判定が FAIL・BLOCKED・UNVERIFIED でも、未検証の項目が残っていても、完了した検証のレポートである。テストの未実行などを理由に保存を省かない。保存を省いてよいのは、ツールが保存を拒否した場合、および spirits がその run の終わりで自動保存した場合だけである。\n- spirits はこのスキルが保存しなかったレポートを run の終端（`agent_end`）で自動保存する（既定の `/opsx-verify` ではしない）。保存先の表示は run を終える境界で行う。プロセスが書き込みの最中に死んだときだけレポートは残らない（途中で切れたファイルは残らない）。自動保存の本文は、保存に失敗して拒否された本文があればそれを、無ければ run の最終回答とし、保存先は表示される。自動保存の事実が表示されたらその検証は保存済みとして扱い、同じ本文を `spirits_verify_report_save` へもう渡さない（上書きはされないが、次の番号の別ファイルとして増える）。自動保存された検証を未保存・未完了として報告しない。\n- 変更ディレクトリがレポートを受け付けないとき、spirits はそれを `~/.spirits/agent/verify-reports/<変更名>/`（変更の外、変更ごとに 1 ディレクトリ）へ書き、告知にそのパスと変更側が断った理由を載せる。その検証を未保存として報告せず、書き直しも保存の再試行もしない。報告するパスは告知が示したほうである。\n- 両方の書き先が書けないときだけ、spirits はレポートが未保存である理由を伝える。そのときは保存済み・検証完了と報告しない。\n- 本文を画面へ出すのは、保存が拒否されたとき、または保存が失敗したときだけである。自動保存が成功したときは何も出さない。\n- 終わらなかった run の応答も自動保存される（告知に「中断された run のレポートである」、中断ではなく完了しなかった場合は「完了していない版である」と載せ、ファイルの本文は応答のまま）。空応答では何も書かれない。検証の窓は閉じていないので、会話を続けた時点で保存手段から追加の保存ができ、対象も保存先も変わらない（別のワークフローを始めると窓は閉じる）。\n- 終わらなかった run のあと、spirits はその検証に「続きを待っている」印を立てる（応答が無かった中断でも立つ）。「終わらなかった」は host の判定で決まる。利用者の中断だけでなく、Ctrl-C のあとの provider 自動リトライが枯れて `agent_settled` が中断でないと読む run も入る。印の立っているあいだ、別のワークフローを開始しない次の入力の応答は、次の番号として自動保存される。だから「続けて」で完成させたレポートも disk に届く。その run も終わらなかったら印は残る。印は別のワークフローを開始する入力・セッションの開始・ツリー移動、および完成版の自動保存で消える。完成版が既に disk にある検証で後の run が失敗しても印は立たない。\n- 印は `/reload` をまたぐ。reload で立ち上がった新しい runtime がセッションの記録から印を引き取り、保存手段と対象を戻す。告知はその場では出ず、続きの入力のときに出る（セッション開始の最中に告げた行は TUI の画面に残らないため）。「続きを待っている」と言うのはそのときである（`/reload` 以外の開始、つまり新しいセッションや resume では引き取らない）。代償として、印の立ったあとの無関係な入力の応答も保存される（reload の後も同じ）。続きの応答が自動保存されたときも、同じ本文を `spirits_verify_report_save` へもう渡さない。\n- 保存が失敗したときは、ツール結果が失敗理由と本文を運ぶ。理由と未保存であることをそのまま伝え、その時点では保存済み・検証完了と報告しない。再試行せず、保存のためだけにモデルの再実行を求めない（run の終わりで spirits がその本文を保存する）。\n- 拒否されたら理由を報告し、同じ本文で保存を再試行しない。対象未固定の拒否では保存済み本文がまだ画面に無いため、レポート本文を出力して残す。\n- 保存が「検証対象が未固定」の理由で拒否されたら、対象を推測して別の変更へ逃がさない。このスキルは応答で対象を固定できない（深い検証のステップは settle で閉じ、後続の回答はステップを閉じるだけ）ため、`/skill:sprt-opsx-verify-deep <change>` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。\n- 保存手段が有効でない環境（pi.dev / oh-my-pi へのコピーなど）では、従来どおり本文の出力で終わる。検証を失敗として扱わない。\n- 書き込みはこの保存手段だけを使う。ファイル書き込みツールやリダイレクトでレポートを書き出さず、検証対象のファイルも変更しない（読み取り専用の例外は新規レポートの作成のみ）。\n</skill>\n\nbeta VERIFY-REPORT-DEEP-FAIL-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep/SKILL.md\">\nReferences are relative to /tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep.\n\nOpenSpec の変更について、実装が change の成果物（specs, tasks, design）の意図を満たしているかを深く検証する。\n\n既定の `/opsx-verify`（以下 verify1）は、キーワード検索と推論による軽量な確認で、迷ったら重大度を下げる方針をとる。このスキルはその後段で、コードを読み、テストを実行し、spec 外の変更まで調べる。archive に進めるかどうかは、このスキルの判定で決める。\n\n## 基本姿勢\n\n- 読み取り専用。コード・テスト・成果物を変更しない。修正は apply 工程で行う。例外は検証レポートの新規ファイルの保存だけで、「レポートの保存」に書く保存手段からのみ行う。既存ファイル（対象変更の `tasks.md` や spec を含む）は一切書き換えない。\n- 判断はコードの挙動とテストの実行結果に基づく。キーワードの一致やファイル名を、実装の証拠として扱わない。\n- 迷ったときに重大度を下げない。根拠が足りない指摘は重大度を保ったまま `[要確認]` を付け、何を確かめれば決着するかを書く。\n- spec が正しいとは仮定しない。実装を読む中で見えた spec 自体の矛盾・欠落・曖昧さは、`SPEC` 区分で実装の不具合と分けて報告する。\n- 構造は、抽象化の追加と重複の蓄積の両方向から見る。デザインパターン名の有無や一般則では判断せず、増えた間接層と、それで得たものとを比べる。\n- コードスタイルの細部は扱わない（verify1 の担当）。\n\n## 入力\n\n- **変更名**：`spirits_verify_report_save` が有効な場合（spirits での実行）は、省略できる。省略時、アクティブな変更が1件なら自動選択して確認なしで検証を始め（製品が対象名を1回表示する）、複数なら候補を表示してどれを対象にするか問い合わせ、検証を開始しない。変更名を伴わない store 指定は名前省略として扱い、同じ store の変更集合内で選ぶ。対象は会話から推定しない。解決できない対象（無効な明示名・もはや解決されない参照・CLI 失敗）は、別の候補へ切り替えずに止まる。保存手段が有効でない環境では、従来どおり省略時に会話から推定する。候補が複数あれば `openspec list --json` で一覧を出し、利用者に選ばせる。\n- **verify1 のレポートのパス**（任意）：Phase C まで開かない。\n- **前回の verify2 レポートのパス**（任意）：渡された場合は「再検証モード」で動く。\n\n引数は `/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス] [verify1 のレポートのパス]` の順で渡され、Pi では `User: <args>` として本文末尾に付く。レポートのパスは変更名の後ろに置く。\n\nストア（登録済みの独立 OpenSpec リポジトリ）を使っている場合は、既定の verify と同じく、specs と changes を扱う openspec コマンドに `--store <id>` を付ける。\n\n## 範囲の基準\n\n指摘の範囲の基準は、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である。基準を決めるためのファイル・設定・外部コマンドは追加せず、既にある成果物と差分を読み比べて決める。\n\n基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」に分ける（`## 重大度` 参照）。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。まれな構成とは、利用者の通常の使い方と、変更が specs・design・tasks に述べたシナリオのどちらでも通らない構成をいう。\n\n基点からある不一致（既存の不一致）も、範囲とは別の置き理由で「判定に数えない指摘」に分ける。条件と優先は `## 重大度` の「既存の不一致」に従う。\n\n## 意図からの照合\n\n選択済みの `changeRoot` に `intent.md` があれば全文を読み、依頼の原文を根拠として、差分の各変更を `intent.md` の Anchor、やること、完了条件のいずれかへ照合する。無ければこの節を省略する。\n\n- 辿れない挙動変更は、次の候補として報告し、WARNING として扱う。\n- 「やらないこと」に反する挙動変更は、Anchor、やること、完了条件のすべてに優先して範囲外として報告する。\n- `intent.md` の範囲外の機能や保証を求める指摘は、CRITICAL にせず、「判定に数えない指摘」の次の候補として分ける。\n- この照合は既存の判定への追加であり、既存の重大度を下げない。\n- 既存の指摘とこの照合が同じ項目に当たるときは、既存の指摘だけを残す。その項目が意図から辿れない、または「やらないこと」に反するときだけ、既存の重大度・判定を保ったまま意図の指摘を別に併記する。\n- `intent.md` の 4 項目の行数が上限を超える場合は、合計の実測行数と上限 60 行を示して、その超過を指摘として報告する。\n\n数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。\n\n## Phase A：準備\n\n1. 変更を選び、`Using change: <name>` と告げる。\n   - `spirits_verify_report_save` が有効な場合、対象は検証を開いた行で製品が決定しており、プロンプト section `spirits_verify_target` としてこの run へ渡される。保存手段が有効なあいだは、製品が section で渡した検証対象だけを使い、生成手順や取り直した一覧（`openspec list --json` など）から独立して対象を選び直さない。対象は会話から推定しない。製品の決定は、第 1 引数（`User: <args>` の先頭の語）が変更名ならその名前との完全一致のみ、省略時はアクティブな変更1件の自動選択、複数または解決不能なら停止。変更名を伴わない store 指定は名前省略として扱う。同じ store の変更集合内で選ぶ。\n     - section が固定済みの対象を示すとき: その変更だけを検証する。この検証のレポートはその変更を対象とし、保存先も同じ変更である。\n     - section が複数の候補を示すとき: 候補を表示してどれを対象にするか問い合わせ、検証を開始せず、そのまま終わる — 質問で終わった run は保存義務を負わない（深い検証のステップは settle で閉じ、回答で対象を固定できない。利用者は変更名を第 1 引数にして開き直す）。\n     - section が対象を運ばないとき（解決できない、または section が無い）: 検証を始めず、別の候補へ切り替えず、理由を伝えて終わる。\n   - `spirits_verify_report_save` が有効でない場合は、従来どおり、検証を開いた行の第 1 引数（`User: <args>` の先頭の語）と `openspec list --json`（ストア使用時は `--store <id>` 付き）で対象を決める。第 1 引数が変更名なら、リストの名前と完全一致する場合に限り検証を始める。一致しない場合は検証を始めず、別の候補へ切り替えず、`/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス]` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。省略時は会話から推定し、候補が複数あれば `openspec list --json` で一覧を出して利用者に選ばせる。\n   - この確認は検証対象を決めない。保存先は製品が入力から固定した対象で決まり、確認が通っても製品が固定していなければ保存は拒否される。\n2. `openspec status --change \"<name>\" --json` で、スキーマと成果物の有無を確認する。\n3. `openspec instructions apply --change \"<name>\" --json` を実行し、`contextFiles` に列挙された成果物をすべて読む。\n4. 検証対象の差分を確定する。\n   - 既定ブランチ（main など）を特定し、`git merge-base HEAD <既定ブランチ>` で基点コミットを得る。特定できなければ利用者に確認する。\n   - `git rev-parse HEAD` で現在の HEAD を記録する。\n   - `git diff <基点コミット>` で、コミット済みと未コミットの変更をまとめて取得する。\n   - `git status --porcelain` で未追跡の新規ファイルを洗い出し、内容を読む（`git diff` には出ないため）。\n     - ただし対象変更ディレクトリの検証レポートファイル（ `verify<N>.md` と `d-verify<N>.md` の系列）は内容を読み込まず、実装の証拠として扱わない。レポートの保存が自動化されている環境では `verify1.md` が未追跡で存在するのが普通で、それを Phase B の証拠に混ぜるのは verify1 との独立性の破壊になる。verify 系列は Phase C の突き合わせでのみ読む。\n   - `openspec/` 配下の成果物の変更は、B-4 の対象から外す。\n   - 基点コミットとHEADが同じで、未コミットの変更も無い場合（main へ直接コミットした後など）は、change の作成以降のコミット範囲を利用者に確認する。\n5. テストコマンドを特定する。`openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`、ビルド定義（package.json、pyproject.toml、Makefile など）の順に探す。特定できなければ利用者に確認する。\n6. 規約正本を探す。次の順に確認し、最初に見つかったものを正本とする。\n   - `openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md` が参照している規約ファイル\n   - `docs/architecture/convention-registry.md`（architecture-guards の既定の置き場所）\n\n   見つかった場合の手順は次のとおり。見つからなければ「規約正本なし」と記録し、規約に関する確認（B-1 の規約検査、B-3 の規約の弱体化、B-7 の規約違反の判定）を省略する。\n   - 正本を全文読み、各規約の ID・強度（`must` / `should` / `info`）・判定方法を把握する。\n   - 基点コミット時点の正本を `git show <基点コミット>:<正本のパス>` で読み、差分の有無を記録する。\n7. design.md の Decisions から、計画された継ぎ目（B-7 の定義に当たるもの）を一覧にする。\n\n## Phase B：独立検証\n\n**verify1 のレポートは読まずに行う。**\n\n範囲の基準と「判定に数えない指摘」への振り分け、重大度の限定は「重大度」の節（機械的な停止条件、CRITICAL の 4 種類、重なったときの停止条件優先）に従う。B-0〜B-7 ごとに例外文は作らない。\n\n### B-0. OpenSpec の strict 検証\n\n- 対象の変更に対して `openspec validate <change> --strict` を実行し、結果をレポートに記録する。\n- 失敗は CRITICAL。archive すると失敗した内容が本仕様へそのまま入るため、他の観点の結果を待たずに確定してよい。\n- 成果物が揃っていて strict が通る場合も、実行したコマンドと成功した事実を記録する（実行していない検証を「通った」と書かない）。\n- 環境が実行を拒んで strict 検証を実行できない場合は、B-1 と同じく「未検証」とする。\n\n### B-1. テストの実行\n\n- 全テストを実行し、失敗をすべて記録する。\n- スナップショットの更新、自動修正、失敗の許容などのオプションは使わない。\n- 失敗は CRITICAL。変更と無関係に見える失敗には「既存の失敗の可能性」と付記する。重大度は下げない。\n- 正本の `must` 規約の判定方法が全テストに含まれていない場合は、そのコマンドを個別に実行する。失敗は CRITICAL とし、規約 ID を付ける。\n- 環境が実行を拒んだテストと検査（ガードによる拒否、実行ファイルや権限の欠如など）は「未検証」とし、スイートまたはケースの単位で、理由とともに集計と「未検証の項目」に書く。自分の判断で省いたものは未検証に含めず、実行する。\n- 未検証のスイートは、次をすべて満たす実行ログがある場合に限り、ログの結果を実行結果として扱う。満たさないログと過去の実行結果は使わない。\n  - 対象変更のディレクトリの `suite-run.log` である。\n  - 先頭行に作業ツリーの指紋（64 桁の 16 進）がある。\n  - 下のコマンドで Phase A の 4 の直後と判定の直前に計算した指紋が、どちらも先頭行と一致する。\n  - 証拠にするスイートごとに、実行したコマンドと結果（成功数・失敗数または終了コード）が書かれている。\n- ログを証拠にしたときは、レポートに指紋とログの該当行を書く。ログに記録された失敗は CRITICAL とする。\n\n  ```sh\n  change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- \":(exclude)openspec/changes/$change/tasks.md\"; git ls-files -z --others --exclude-standard | grep -zv -e 'suite-run\\.log$' -e '/verify[0-9]*\\.md$' -e '/d-verify[0-9]*\\.md$' | grep -zvxF \"openspec/changes/$change/tasks.md\" | sort -z | xargs -0 -r sha256sum; } | sha256sum\n  ```\n\n  先頭の `change=<change>` の `<change>` には、Phase A の 1 で決めた変更名をそのまま書き、コマンドはリポジトリのルートで実行する。\n  指紋は、対象変更の `tasks.md` を追跡済みの差分と未追跡ファイルの一覧の両方から除いて計算する。テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである。ほかの change の `tasks.md` とほかのファイルは今までどおり含める。\n\n### B-2. 要件とシナリオの挙動\n\n- 差分 spec の各要件（`### Requirement:`）について、実装しているコードを特定して読み、挙動を追う。\n- 各シナリオ（`#### Scenario:`）について、条件から結果までの実行経路をたどり、spec の期待どおりの結果になるかを確かめる。\n- spec が触れている境界条件、およびシナリオから当然に派生する境界条件（空、最大、不正入力、失敗時、同時実行など）を確認する。\n- spec に書かれていないエッジケースの問題も、この観点では重大度を固定しない。通常の使い方や述べたシナリオで破綻するものは機械的な停止条件と 4 種類の列挙に当たり、当たらないものは `## 重大度` の列挙に従って下げる。\n- 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文にその規定があることと実機での観測を挙動確認の証拠として受け入れ、実装コードの経路を要求しない。\n\n### B-3. テストの実質性\n\n- 各シナリオに対応するテストが、そのシナリオの期待結果を実際に検証しているかを確認する。\n  - アサーションがあるか、その内容がシナリオの期待結果と一致するか\n  - 検証対象そのものをモックやスタブで置き換えていないか\n- 差分の中でテストが弱められていないかを確認する。\n  - テストの削除\n  - skip / only / xfail などの追加\n  - アサーションの削除や緩和\n  - 期待値を実装の出力に合わせた書き換え\n- 差分の中で規約の検査が弱められていないかを確認する（規約正本がある場合）。\n  - 検査の許可表・例外リスト・除外パターンの拡大\n  - 正本の規約の削除、強度の引き下げ（`must` から `should` / `info` へ）、例外の追加\n  - 検査が参照する規約 ID の削除\n- 実装がモデルへの指示で実現されるシナリオに、自動テストの追加を求める指摘をしない。受理するのは本文にその規定があることと実機での観測で、自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せる。\n- 成果物で理由が説明されていないテストの弱体化と規約検査の弱体化は CRITICAL。\n  - 違反を解消する代わりに許可表や例外を広げた変更は、design に理由が書かれていなければ、この区分に当たる。\n\n### B-4. 逆方向の検査（diff → spec）\n\n- 差分の各変更を、対応する要件・タスク・設計判断に紐づける。\n- `intent.md` がある場合は、「意図からの照合」の手順に従い、差分の変更を intent の項目にも照合する。\n- 紐づかない変更を列挙する。\n  - 挙動を変えるもの：CRITICAL\n  - 挙動を変えないもの（整形、無関係なリファクタ）：WARNING\n- 依存関係の追加・更新で、成果物に記載がないもの：WARNING 以上\n- 継ぎ目に当たる変更は、B-7 で扱う。\n\n### B-5. 設計判断と横断的な観点\n\n- design.md があれば、主要な判断（Decision / Approach / Architecture などの節）を抽出し、実装が従っているかを確かめる。\n- 変更に関係する範囲で、次の観点を確認する。\n  - エラー処理、入力検証、資源の解放、並行性、セキュリティ、性能、後方互換性とデータ移行\n- 具体的な破綻経路（どの入力・状態で何が起きるか）を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決める。\n\n### B-6. タスクの完了\n\n- tasks のチェックボックスを数える。\n- 未完了のタスクは CRITICAL。ただし `## 重大度` の「ワークフロー作業」に当たるタスクは除き、「判定に数えない指摘」に載せる。\n- チェック済みでも実装が見つからないタスクも CRITICAL。\n\n### B-7. 抽象化と重複\n\n**継ぎ目**とは、呼び出し側と実装の間に新しく置かれ、以後の変更がそこを通るようになる構造をいう。次を含む。\n- 新しいディレクトリ・モジュール・パッケージの境界、基点コミットに無かった向きの依存\n- 新しく公開する interface・抽象型・基底クラス（`extends`）・公開 API の型パラメータ\n- 新しい拡張点（登録 API、プラグイン、イベントの購読、設定による実装の切り替え）\n- 新しい外部依存（パッケージ、外部サービス）\n- フォークで開発している場合は、フォーク元のコードへの変更\n\n既存の継ぎ目に実装を1つ足すだけの変更は含めない。\n\n1. **継ぎ目の実測**\n   - 差分から、追加された継ぎ目をすべて列挙する。\n   - 確認する箇所: 新規に export された interface・抽象型・クラス、`extends`、新規ディレクトリ、依存定義（package.json など）の追加、登録 API の呼び出し、基点コミットに無かったモジュール間の import。型のみの import も依存として数える。\n2. **設計判断との照合**（Phase A-7 の一覧と突き合わせる）\n   - 対応する Decision が無い継ぎ目は SPEC とする。人間が承認していない継ぎ目なので、design に追記して残すか、取り除くかを利用者が決める。\n   - Decision はあるが実装の形が違うもの（Decision は既存構造の拡張なのに、実装は新しい interface を追加している、など）も SPEC とする。\n   - Decision で計画された継ぎ目が実装されていないものは WARNING とし、design の更新を推奨する。\n3. **対価の実現**\n   - Decision が対価として挙げたもの（解消する重複、減る変更箇所、複数の実装）が、実装で実現しているかを確かめる。\n   - 次は WARNING とする。\n     - 実装が1つしかない interface・抽象型\n     - 呼び出し側が1つしかない拡張点\n     - 1種類の値しか渡されない型パラメータ・オプション\n     - Decision が解消すると書いた重複が残っているもの\n   - ただし、spec の要求が複数の実装や呼び出し側を求めている場合は除く。\n4. **重複の実測**\n   - 差分で追加されたコードが、既存コードまたは同じ差分の別の箇所と、同じ処理や同じ知識（定数、設定値、規約本文）を持っていないかを確かめる。\n   - 重複検出の手段がリポジトリにあれば（正本の判定方法、package.json の scripts など）それを使う。無ければ、追加された関数ごとに名前と主要な識別子で既存コードを検索し、本文を比べる。\n   - 新たな重複は片方だけを直すと挙動が食い違う具体的な経路を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決め、当たらないものは WARNING に留まる。\n   - 規約本文が検査・AGENTS.md・README などに写されている場合は WARNING とし、規約 ID による参照への置き換えを推奨する。\n5. **規約との照合**（規約正本がある場合）\n   - 追加された依存・継ぎ目が、正本の規約に反していないかを確かめる。\n   - `must` 規約に反するもので B-1 の検査が検出しなかったものは、検査の弱体化として機械的な停止条件に当たり CRITICAL とし、検査の不足を SPEC として併記する。\n   - `should` 規約に反するものは WARNING。\n\n## Phase C：verify1 との突き合わせ\n\nverify1 のレポートが渡されていれば、ここで初めて読む。渡されていなければ省略し、レポートにその旨を書く。\n\n- verify1 だけが指摘した項目：再検証し、採否と理由を記す。\n- verify2 だけが指摘した項目：verify1 が拾えなかった理由が推定できれば、一行で記す（キーワード一致による実装済みの誤判定、など）。verify1 の調整に使う。\n- 重大度が食い違う項目：verify2 の判断を採り、理由を記す。\n\n## 再検証モード\n\n前回の verify2 レポートが渡された場合に使う。\n\n判定に数えるのは、B-0（`openspec validate <change> --strict`）、B-1（全テストと `must` 規約の検査の実行）、前回レポートの CRITICAL・WARNING・SPEC の解消状況、前回以降に変わったファイルの指摘だけである。それ以外で新たに見つけたものは「判定に数えない指摘」に載せる。ただし機械的な停止条件に当たる新指摘は、前回以降に変えていない箇所で見つけても「再検証の対象外」にせず、CRITICAL として判定に数える（`## 重大度` の停止条件が優先）。\n\n1. Phase A を行う。\n2. B-0（`openspec validate <change> --strict`）と B-1（全テストと `must` 規約の検査の実行）を行う。これは前回の変更の有無にかかわらず常に判定に数える。\n3. 前回の CRITICAL・WARNING・SPEC を一件ずつ再検証し、解消・未解消・悪化のいずれかを記す。未解消と悪化は判定に数える。\n4. 前回レポートに記録した HEAD からの差分（`git diff <前回の HEAD>` と未追跡ファイル）で変わったファイルについて、B-2〜B-7 を行う。\n   - 差分の基点が取れない場合（前回の検証が未コミット状態で行われた、または前回レポートの検証対象に HEAD の記載が無い）も、全体を読み直して新しい指摘を判定に数えることはしない。前回レポートに記録した検証対象と指摘の場所（`file:line`）を「前回以降に変えた箇所」の候補とし、候補に上がらない箇所の新指摘は「判定に数えない指摘」に載せる。候補が何も得られない場合は B-0・B-1 と前回指摘の解消状況だけを判定に数える。\n5. 対象外の部分は前回の結論を引き継ぎ、そう明記する。引き継ぐのは前回以降に変えていない箇所の結論だけであり、総合判定は今回の集計で出し直す（前回の判定を引き継がない）。\n6. 前回以降に変えていない箇所で見つけた、範囲の基準に当たる新しい指摘も、範囲内であることを理由に通常欄には載せず、「判定に数えない指摘」に置き、同じ行に置き理由として「再検証の対象外」と書く。ただし機械的な停止条件（挙動を変える spec 外の変更、テストと規約検査の弱体化、未完了タスクを含む）に当たるものはこの限りではなく、「再検証の対象外」にせず CRITICAL として判定に数える。\n\n## 重大度\n\n**機械的な停止条件**（判定で重大度を決めない。今までどおり CRITICAL）\n- `openspec validate <change> --strict` の失敗\n- テストの失敗、`must` 規約の検査の失敗\n- 成果物で説明されていないテストの弱体化と規約検査の弱体化\n- 挙動を変える spec 外の変更\n- 未完了のタスク（下の「ワークフロー作業」に当たるタスクを除く）、実装が見つからない完了済みタスク\n\n**CRITICAL**（archive 前に必ず修正）\n機械的な停止条件以外では、次の 4 種類に当たるときのみに CRITICAL にする。\n- 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。\n- 当てはめの例: 要件・シナリオの意図からの乖離（シナリオどおりの結果にならない）、検査が検出しなかった `must` 規約の違反（規約検査の弱体化）、具体的な破綻経路を示せる横断的な問題（片方だけ直すと食い違う重複を含む）\n- 前回または前段の指摘への対応として増えた間接層、条件、例外は、機械的な停止条件と上の 4 種類に当たらない限り CRITICAL にしない。その構造を残すときは、design への追記（なぜその間接層・条件・例外を許すかの判断）を推奨に示す。\n\n**WARNING**（修正を推奨）\n次の列挙は機械的な停止条件と CRITICAL の 4 種類に当たらない指摘の例であり、当たるときは CRITICAL が優先する。\n- シナリオに対応するテストがない、またはテストが期待結果を検証していない（挙動自体は正しい）\n- 挙動を変えない spec 外の変更、記載のない依存関係の追加\n- 設計判断からの逸脱で、挙動上の問題を示せないもの（計画された継ぎ目が実装されていないものを含む）\n- spec に書かれていないエッジケースの問題\n- 対価が実現していない継ぎ目、新たな重複、規約本文の複製、`should` 規約の違反\n- design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）。これらの文書は本仕様に同期されないため、SPEC にしない\n\n**SUGGESTION**\n- 上記以外の改善案\n\n**SPEC**（成果物の側を直すべき問題。人間の判断が要る）\n次に当たるものだけを SPEC にする。\n- 変更内の差分 spec（`openspec/changes/<change>/specs/` 配下）の矛盾、欠落、曖昧さ\n- 実装のほうが妥当で、spec を改めるべきと考えられる箇所\n- design に Decision が無い継ぎ目、Decision と形が違う継ぎ目\n- `must` 規約の違反を検出できなかった検査の不足\n\n**判定に数えない指摘**（判定と archive 可否に数えない）\n- 範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。再検証モードの「再検証の対象外」と下の「既存の不一致」「ワークフロー作業」は範囲の基準とは別の置き理由なので、範囲内の指摘でもこの欄に載せる。\n- 項目には本来の重大度の候補を「参考」で添え、置き理由として次の候補・まれな構成・既存の不一致・ワークフロー作業のいずれかを同じ行に書く。再検証モードでは「再検証の対象外」も理由にする。0 件でもレポートにその旨を書く。\n- 次の候補・まれな構成の条件と機械的な停止条件・CRITICAL の 4 種類の両方に当たる指摘は、CRITICAL として判定に数える（停止条件が優先）。既存の不一致は機械的な停止条件に当たる場合だけ CRITICAL として数える。B-0〜B-7 の各観点はこの優先だけ参照し、観点ごとに例外文を作らない。\n\n**既存の不一致**（判定に数えない指摘の置き理由の一つ）\n- 次の 3 つをすべて確かめた指摘は、この欄に置き理由「既存の不一致」で載せ、後続の候補として示す。\n  1. 差分 spec の該当する文が、本仕様（`openspec/specs/<capability>/spec.md`）の文と同じである。\n  2. その経路のコードが、基点と同じように振る舞う（`git diff <基点コミット> -- <path>` と `git show <基点コミット>:<path>` で確かめる）。\n  3. 変更がその文にもそのコードにも手を入れていない。\n- 1 つでも確かめられない指摘と、変更がその文かコードに手を入れている指摘は、通常どおり判定に数える。\n- CRITICAL の 4 種類に当たっても判定に数えない。機械的な停止条件（テストの失敗など）に当たる場合だけ CRITICAL として数える。\n- 項目の理由には、3 つの根拠（本仕様と差分 spec の行、基点のパス、差分の有無）を書く。\n\n**ワークフロー作業**（判定に数えない指摘の置き理由の一つ）\n- 次のどちらかを完了条件とする未完了のタスクは、機械的な停止条件の「未完了のタスク」に数えず、この欄に置き理由「ワークフロー作業」で載せる。\n  - この深い検証そのものの実行\n  - archive・sync・本仕様への同期\n- 除けるのは、タスク本文にこのスキル名（`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけである。それ以外の未完了のタスクは、従来どおり CRITICAL とする。\n- 項目の理由には、タスクの本文と、明記されている語を書く。\n\n**`[要確認]`**\n- 根拠が足りない指摘に付ける。重大度は下げない。\n- 決着に必要な確認（実行すべきテスト、読むべきファイル、利用者への質問）を併記する。\n- `[要確認]` 付きの CRITICAL も、判定では CRITICAL として数える。\n\n## 判定\n\n- **FAIL**：CRITICAL が1件以上ある\n- **BLOCKED**：SPEC が1件以上ある（FAIL と併記できる）\n- **UNVERIFIED**：未検証が1件以上ある（FAIL・BLOCKED と併記できる）\n- **PASS WITH WARNINGS**：CRITICAL と SPEC と未検証がなく、WARNING がある\n- **PASS**：いずれもない\n\narchive に進めるのは PASS と PASS WITH WARNINGS のときだけ。未検証が残るあいだは、どちらにもしない。verify1 の「Ready for archive」は参考扱いとする。\n\n「判定に数えない指摘」の項目は CRITICAL・SPEC・WARNING の件数に数えない。再検証モードでは「再検証モード」に挙げた範囲だけを集計し、総合判定は今回の集計で決める。\n\n判定を下す前に B-0 の `openspec validate <change> --strict` を実行済みでなければならない。実行していない判定は archive 不可とする。\n\n## 出力形式\n\n```markdown\n## Deep Verification Report: <change-name>\n\n- 検証対象: <基点コミット>..<HEAD のコミット>（未コミット変更: あり / なし）\n- テストコマンド: <command>\n- strict 検証: `openspec validate <change> --strict`（成功 / 失敗）\n- 規約正本: <path / なし>（基点からの変更: あり / なし）\n- verify1 レポート: <path / なし>\n- モード: 通常 / 再検証（前回レポート: <path>）\n\n### 判定\n<FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS（FAIL・BLOCKED・UNVERIFIED は併記できる）>\n\n### 集計\n| 観点 | 結果 |\n|---|---|\n| strict 検証 | 成功 / 失敗 / 未検証 |\n| テスト | 成功 X / 失敗 Y（ログで補ったものは件数と指紋を併記） |\n| 規約検査 | 成功 X / 失敗 Y（正本なしの場合は「省略」） |\n| 未検証 | U 件（0 件なら「なし」） |\n| 要件 | 意図どおり M / 全 N |\n| シナリオ | 挙動を確認 P / 全 Q、テストが実質的 R / 全 Q（実装がモデルへの指示で実現されるシナリオは本文の規定と実機での観測を挙動確認に数える） |\n| spec 外の変更 | 挙動変化あり A 件 / なし B 件 |\n| 継ぎ目 | 追加 N 件（Decision あり M / なし K）、対価が未実現 J 件 |\n| 重複 | 新たな重複 D 件 |\n| タスク | 完了 X / 全 Y |\n\n### 継ぎ目一覧\n| # | 継ぎ目 | 種別 | 場所 | 対応する Decision | 関係する規約 ID | 指摘 |\n|---|---|---|---|---|---|---|\n| N-1 | … | 境界 / 抽象型 / 拡張点 / 外部依存 / フォーク元変更 | `path/to/file.ts:12` | 見出し名 または「なし」 | … または「なし」 | 指摘 ID または「なし」 |\n\n（追加された継ぎ目が無ければ「なし」）\n\n### 指摘\n\n#### CRITICAL\n- **[C-1] <要約>**\n  - 場所: `path/to/file.ts:123`\n  - 根拠: <コードの挙動、テストの出力、該当する要件・シナリオ名、規約 ID、継ぎ目の N 番号>\n  - 満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>\n  - 修正先: 実装 / spec\n  - 推奨: <満たされていない条件を満たす最小の修正を最初に示す>\n  - 要確認: <該当する場合のみ。決着に必要な確認>\n\n#### WARNING\n（同じ形式、ID は W-1, W-2, ...。「満たされていない条件」は CRITICAL だけの欄とする。修正先は 実装 / spec / 文書のみ）\n\n#### SPEC\n（同じ形式、ID は S-1, S-2, ...）\n継ぎ目に関する SPEC では、推奨に「design に追記して残す」と「取り除く」の両方の場合の作業を書く。\n\n#### SUGGESTION\n（同じ形式、ID は G-1, G-2, ...）\n\n### 判定に数えない指摘\n範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘は載せない（置き理由として「既存の不一致」「ワークフロー作業」または「再検証の対象外」を添える場合はこの限りでない）。該当が無い場合はその旨を書く。\n- **[X-1] <要約>**（参考: <本来の重大度の候補> / 置き理由: 次の候補・まれな構成・既存の不一致・ワークフロー作業・再検証の対象外 のいずれか）\n  - 場所: `path/to/file.ts:123`\n  - 理由: <基準のどの項目からも辿れないか、まれな構成でのみ起きるか、既存の不一致の 3 つの根拠か、ワークフロー作業のタスク本文と明記された語か、前回以降に変えていない箇所の新指摘か>\n\n### 未検証の項目\n環境が実行を拒んだ検証を書く。該当が無い場合はその旨を書く。\n- **[U-1] <スイートまたはケース>**\n  - 理由: <拒否したもの（ガード、実行ファイルの欠如など）>\n  - 決着に必要なもの: <実行できる環境、または指紋の一致する `suite-run.log`>\n\n### 意図からの照合\n`intent.md` がある場合だけ、差分の照合結果を書く。無ければ「intent.md なし」と書く。\n- 辿れる / 次の候補 / 範囲外\n- 行数: 4 項目の合計行数と上限超過の有無\n  例: spec 外の挙動変更 X は意図に沿うので、既存の CRITICAL だけを残す。意図から辿れない挙動変更 Y は、既存の指摘とは別に、次の候補の WARNING として書く。\n\n### verify1 との突き合わせ\n（Phase C の結果。省略した場合はその旨）\n\n### 次の手順\n- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する\n- BLOCKED：SPEC の各項目について利用者の判断を仰ぐ\n- UNVERIFIED：実行できる環境で未検証のスイートを実行し、先頭行に指紋を書いた `suite-run.log` を対象変更のディレクトリに置いて、このスキルを再検証モードで実行する\n- PASS：archive に進める\n- PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい\n\n### 修正指示\nCRITICAL と、利用者が判断済みの SPEC だけを、そのまま apply に渡せる文で並べる。WARNING・SUGGESTION・判定に数えない指摘は載せない。該当が無い場合はその旨を書く。\n- **[C-1]** `path/to/file.ts:123`：<満たされていない条件>。<その条件を満たす最小の修正>。\n- **[S-1]** `path/to/spec.md:45`：<満たされていない条件>。<利用者の判断に沿った最小の修正>。\n\n修正先が文書のみの WARNING は、同じ回で直してよい。挙動を変える WARNING と SUGGESTION は、この change では直さず、次の候補として残す。\n```\n\nすべての指摘に、具体的な場所（`file:line`）と具体的な推奨を付ける。「見直しを検討」のような曖昧な推奨は書かない。\n\nすべての推奨は、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。対象外を採っても判定が変わらない指摘はその旨を併記する。\n\nCRITICAL の推奨では、最初に示す最小の修正を、「満たされていない条件」を満たす修正とする。再現手順だけを塞ぐ修正では同じ欠陥の別の経路が残るため、条件の側から書く。\n\n## レポートの保存\n\n保存は検証の一部であり、判定が保存するかどうかを決めない。\n\n- セッションに `spirits_verify_report_save` ツールが有効な場合（spirits での実行）、保存を先に行う: レポート本文をそのままこのツールへ渡す。画面の検証レポートは保存済みの本文そのものであり、モード分担で表示される（TUI では run の終端に保存先ファイルの全文が別ブロックとして出る。ツール結果行自体は host 既定の先頭 10 行のプレビューで、残りの行は展開操作で見る。RPC と JSON はツール結果イベントが全文と保存先パスを運び、print は保存のみで stdout の形式は変わらない）。レポート全文は保存の前後を問わず画面に再出力しない。保存先とファイル名は製品が決める（検証対象の変更ディレクトリへ連番の新規ファイルとして作成し、既存ファイルは上書きしない）。保存が成功したら、ツールが返した保存先パスと判定を報告する。\n- 判定を書いたレポートは、判定が FAIL・BLOCKED・UNVERIFIED でも、未検証の項目が残っていても、完了した検証のレポートである。テストの未実行などを理由に保存を省かない。保存を省いてよいのは、ツールが保存を拒否した場合、および spirits がその run の終わりで自動保存した場合だけである。\n- spirits はこのスキルが保存しなかったレポートを run の終端（`agent_end`）で自動保存する（既定の `/opsx-verify` ではしない）。保存先の表示は run を終える境界で行う。プロセスが書き込みの最中に死んだときだけレポートは残らない（途中で切れたファイルは残らない）。自動保存の本文は、保存に失敗して拒否された本文があればそれを、無ければ run の最終回答とし、保存先は表示される。自動保存の事実が表示されたらその検証は保存済みとして扱い、同じ本文を `spirits_verify_report_save` へもう渡さない（上書きはされないが、次の番号の別ファイルとして増える）。自動保存された検証を未保存・未完了として報告しない。\n- 変更ディレクトリがレポートを受け付けないとき、spirits はそれを `~/.spirits/agent/verify-reports/<変更名>/`（変更の外、変更ごとに 1 ディレクトリ）へ書き、告知にそのパスと変更側が断った理由を載せる。その検証を未保存として報告せず、書き直しも保存の再試行もしない。報告するパスは告知が示したほうである。\n- 両方の書き先が書けないときだけ、spirits はレポートが未保存である理由を伝える。そのときは保存済み・検証完了と報告しない。\n- 本文を画面へ出すのは、保存が拒否されたとき、または保存が失敗したときだけである。自動保存が成功したときは何も出さない。\n- 終わらなかった run の応答も自動保存される（告知に「中断された run のレポートである」、中断ではなく完了しなかった場合は「完了していない版である」と載せ、ファイルの本文は応答のまま）。空応答では何も書かれない。検証の窓は閉じていないので、会話を続けた時点で保存手段から追加の保存ができ、対象も保存先も変わらない（別のワークフローを始めると窓は閉じる）。\n- 終わらなかった run のあと、spirits はその検証に「続きを待っている」印を立てる（応答が無かった中断でも立つ）。「終わらなかった」は host の判定で決まる。利用者の中断だけでなく、Ctrl-C のあとの provider 自動リトライが枯れて `agent_settled` が中断でないと読む run も入る。印の立っているあいだ、別のワークフローを開始しない次の入力の応答は、次の番号として自動保存される。だから「続けて」で完成させたレポートも disk に届く。その run も終わらなかったら印は残る。印は別のワークフローを開始する入力・セッションの開始・ツリー移動、および完成版の自動保存で消える。完成版が既に disk にある検証で後の run が失敗しても印は立たない。\n- 印は `/reload` をまたぐ。reload で立ち上がった新しい runtime がセッションの記録から印を引き取り、保存手段と対象を戻す。告知はその場では出ず、続きの入力のときに出る（セッション開始の最中に告げた行は TUI の画面に残らないため）。「続きを待っている」と言うのはそのときである（`/reload` 以外の開始、つまり新しいセッションや resume では引き取らない）。代償として、印の立ったあとの無関係な入力の応答も保存される（reload の後も同じ）。続きの応答が自動保存されたときも、同じ本文を `spirits_verify_report_save` へもう渡さない。\n- 保存が失敗したときは、ツール結果が失敗理由と本文を運ぶ。理由と未保存であることをそのまま伝え、その時点では保存済み・検証完了と報告しない。再試行せず、保存のためだけにモデルの再実行を求めない（run の終わりで spirits がその本文を保存する）。\n- 拒否されたら理由を報告し、同じ本文で保存を再試行しない。対象未固定の拒否では保存済み本文がまだ画面に無いため、レポート本文を出力して残す。\n- 保存が「検証対象が未固定」の理由で拒否されたら、対象を推測して別の変更へ逃がさない。このスキルは応答で対象を固定できない（深い検証のステップは settle で閉じ、後続の回答はステップを閉じるだけ）ため、`/skill:sprt-opsx-verify-deep <change>` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。\n- 保存手段が有効でない環境（pi.dev / oh-my-pi へのコピーなど）では、従来どおり本文の出力で終わる。検証を失敗として扱わない。\n- 書き込みはこの保存手段だけを使う。ファイル書き込みツールやリダイレクトでレポートを書き出さず、検証対象のファイルも変更しない（読み取り専用の例外は新規レポートの作成のみ）。\n</skill>\n\nalpha VERIFY-REPORT-DEEP-ABORT-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "continue the stopped verification VERIFY-REPORT-DEEP-CONTINUE-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep/SKILL.md\">\nReferences are relative to /tmp/spirits-managed-compat-f27iEO/managed-pi/agent/bundled-skills/0.0.0/sprt-opsx-verify-deep.\n\nOpenSpec の変更について、実装が change の成果物（specs, tasks, design）の意図を満たしているかを深く検証する。\n\n既定の `/opsx-verify`（以下 verify1）は、キーワード検索と推論による軽量な確認で、迷ったら重大度を下げる方針をとる。このスキルはその後段で、コードを読み、テストを実行し、spec 外の変更まで調べる。archive に進めるかどうかは、このスキルの判定で決める。\n\n## 基本姿勢\n\n- 読み取り専用。コード・テスト・成果物を変更しない。修正は apply 工程で行う。例外は検証レポートの新規ファイルの保存だけで、「レポートの保存」に書く保存手段からのみ行う。既存ファイル（対象変更の `tasks.md` や spec を含む）は一切書き換えない。\n- 判断はコードの挙動とテストの実行結果に基づく。キーワードの一致やファイル名を、実装の証拠として扱わない。\n- 迷ったときに重大度を下げない。根拠が足りない指摘は重大度を保ったまま `[要確認]` を付け、何を確かめれば決着するかを書く。\n- spec が正しいとは仮定しない。実装を読む中で見えた spec 自体の矛盾・欠落・曖昧さは、`SPEC` 区分で実装の不具合と分けて報告する。\n- 構造は、抽象化の追加と重複の蓄積の両方向から見る。デザインパターン名の有無や一般則では判断せず、増えた間接層と、それで得たものとを比べる。\n- コードスタイルの細部は扱わない（verify1 の担当）。\n\n## 入力\n\n- **変更名**：`spirits_verify_report_save` が有効な場合（spirits での実行）は、省略できる。省略時、アクティブな変更が1件なら自動選択して確認なしで検証を始め（製品が対象名を1回表示する）、複数なら候補を表示してどれを対象にするか問い合わせ、検証を開始しない。変更名を伴わない store 指定は名前省略として扱い、同じ store の変更集合内で選ぶ。対象は会話から推定しない。解決できない対象（無効な明示名・もはや解決されない参照・CLI 失敗）は、別の候補へ切り替えずに止まる。保存手段が有効でない環境では、従来どおり省略時に会話から推定する。候補が複数あれば `openspec list --json` で一覧を出し、利用者に選ばせる。\n- **verify1 のレポートのパス**（任意）：Phase C まで開かない。\n- **前回の verify2 レポートのパス**（任意）：渡された場合は「再検証モード」で動く。\n\n引数は `/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス] [verify1 のレポートのパス]` の順で渡され、Pi では `User: <args>` として本文末尾に付く。レポートのパスは変更名の後ろに置く。\n\nストア（登録済みの独立 OpenSpec リポジトリ）を使っている場合は、既定の verify と同じく、specs と changes を扱う openspec コマンドに `--store <id>` を付ける。\n\n## 範囲の基準\n\n指摘の範囲の基準は、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である。基準を決めるためのファイル・設定・外部コマンドは追加せず、既にある成果物と差分を読み比べて決める。\n\n基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」に分ける（`## 重大度` 参照）。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。まれな構成とは、利用者の通常の使い方と、変更が specs・design・tasks に述べたシナリオのどちらでも通らない構成をいう。\n\n基点からある不一致（既存の不一致）も、範囲とは別の置き理由で「判定に数えない指摘」に分ける。条件と優先は `## 重大度` の「既存の不一致」に従う。\n\n## 意図からの照合\n\n選択済みの `changeRoot` に `intent.md` があれば全文を読み、依頼の原文を根拠として、差分の各変更を `intent.md` の Anchor、やること、完了条件のいずれかへ照合する。無ければこの節を省略する。\n\n- 辿れない挙動変更は、次の候補として報告し、WARNING として扱う。\n- 「やらないこと」に反する挙動変更は、Anchor、やること、完了条件のすべてに優先して範囲外として報告する。\n- `intent.md` の範囲外の機能や保証を求める指摘は、CRITICAL にせず、「判定に数えない指摘」の次の候補として分ける。\n- この照合は既存の判定への追加であり、既存の重大度を下げない。\n- 既存の指摘とこの照合が同じ項目に当たるときは、既存の指摘だけを残す。その項目が意図から辿れない、または「やらないこと」に反するときだけ、既存の重大度・判定を保ったまま意図の指摘を別に併記する。\n- `intent.md` の 4 項目の行数が上限を超える場合は、合計の実測行数と上限 60 行を示して、その超過を指摘として報告する。\n\n数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。\n\n## Phase A：準備\n\n1. 変更を選び、`Using change: <name>` と告げる。\n   - `spirits_verify_report_save` が有効な場合、対象は検証を開いた行で製品が決定しており、プロンプト section `spirits_verify_target` としてこの run へ渡される。保存手段が有効なあいだは、製品が section で渡した検証対象だけを使い、生成手順や取り直した一覧（`openspec list --json` など）から独立して対象を選び直さない。対象は会話から推定しない。製品の決定は、第 1 引数（`User: <args>` の先頭の語）が変更名ならその名前との完全一致のみ、省略時はアクティブな変更1件の自動選択、複数または解決不能なら停止。変更名を伴わない store 指定は名前省略として扱う。同じ store の変更集合内で選ぶ。\n     - section が固定済みの対象を示すとき: その変更だけを検証する。この検証のレポートはその変更を対象とし、保存先も同じ変更である。\n     - section が複数の候補を示すとき: 候補を表示してどれを対象にするか問い合わせ、検証を開始せず、そのまま終わる — 質問で終わった run は保存義務を負わない（深い検証のステップは settle で閉じ、回答で対象を固定できない。利用者は変更名を第 1 引数にして開き直す）。\n     - section が対象を運ばないとき（解決できない、または section が無い）: 検証を始めず、別の候補へ切り替えず、理由を伝えて終わる。\n   - `spirits_verify_report_save` が有効でない場合は、従来どおり、検証を開いた行の第 1 引数（`User: <args>` の先頭の語）と `openspec list --json`（ストア使用時は `--store <id>` 付き）で対象を決める。第 1 引数が変更名なら、リストの名前と完全一致する場合に限り検証を始める。一致しない場合は検証を始めず、別の候補へ切り替えず、`/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス]` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。省略時は会話から推定し、候補が複数あれば `openspec list --json` で一覧を出して利用者に選ばせる。\n   - この確認は検証対象を決めない。保存先は製品が入力から固定した対象で決まり、確認が通っても製品が固定していなければ保存は拒否される。\n2. `openspec status --change \"<name>\" --json` で、スキーマと成果物の有無を確認する。\n3. `openspec instructions apply --change \"<name>\" --json` を実行し、`contextFiles` に列挙された成果物をすべて読む。\n4. 検証対象の差分を確定する。\n   - 既定ブランチ（main など）を特定し、`git merge-base HEAD <既定ブランチ>` で基点コミットを得る。特定できなければ利用者に確認する。\n   - `git rev-parse HEAD` で現在の HEAD を記録する。\n   - `git diff <基点コミット>` で、コミット済みと未コミットの変更をまとめて取得する。\n   - `git status --porcelain` で未追跡の新規ファイルを洗い出し、内容を読む（`git diff` には出ないため）。\n     - ただし対象変更ディレクトリの検証レポートファイル（ `verify<N>.md` と `d-verify<N>.md` の系列）は内容を読み込まず、実装の証拠として扱わない。レポートの保存が自動化されている環境では `verify1.md` が未追跡で存在するのが普通で、それを Phase B の証拠に混ぜるのは verify1 との独立性の破壊になる。verify 系列は Phase C の突き合わせでのみ読む。\n   - `openspec/` 配下の成果物の変更は、B-4 の対象から外す。\n   - 基点コミットとHEADが同じで、未コミットの変更も無い場合（main へ直接コミットした後など）は、change の作成以降のコミット範囲を利用者に確認する。\n5. テストコマンドを特定する。`openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`、ビルド定義（package.json、pyproject.toml、Makefile など）の順に探す。特定できなければ利用者に確認する。\n6. 規約正本を探す。次の順に確認し、最初に見つかったものを正本とする。\n   - `openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md` が参照している規約ファイル\n   - `docs/architecture/convention-registry.md`（architecture-guards の既定の置き場所）\n\n   見つかった場合の手順は次のとおり。見つからなければ「規約正本なし」と記録し、規約に関する確認（B-1 の規約検査、B-3 の規約の弱体化、B-7 の規約違反の判定）を省略する。\n   - 正本を全文読み、各規約の ID・強度（`must` / `should` / `info`）・判定方法を把握する。\n   - 基点コミット時点の正本を `git show <基点コミット>:<正本のパス>` で読み、差分の有無を記録する。\n7. design.md の Decisions から、計画された継ぎ目（B-7 の定義に当たるもの）を一覧にする。\n\n## Phase B：独立検証\n\n**verify1 のレポートは読まずに行う。**\n\n範囲の基準と「判定に数えない指摘」への振り分け、重大度の限定は「重大度」の節（機械的な停止条件、CRITICAL の 4 種類、重なったときの停止条件優先）に従う。B-0〜B-7 ごとに例外文は作らない。\n\n### B-0. OpenSpec の strict 検証\n\n- 対象の変更に対して `openspec validate <change> --strict` を実行し、結果をレポートに記録する。\n- 失敗は CRITICAL。archive すると失敗した内容が本仕様へそのまま入るため、他の観点の結果を待たずに確定してよい。\n- 成果物が揃っていて strict が通る場合も、実行したコマンドと成功した事実を記録する（実行していない検証を「通った」と書かない）。\n- 環境が実行を拒んで strict 検証を実行できない場合は、B-1 と同じく「未検証」とする。\n\n### B-1. テストの実行\n\n- 全テストを実行し、失敗をすべて記録する。\n- スナップショットの更新、自動修正、失敗の許容などのオプションは使わない。\n- 失敗は CRITICAL。変更と無関係に見える失敗には「既存の失敗の可能性」と付記する。重大度は下げない。\n- 正本の `must` 規約の判定方法が全テストに含まれていない場合は、そのコマンドを個別に実行する。失敗は CRITICAL とし、規約 ID を付ける。\n- 環境が実行を拒んだテストと検査（ガードによる拒否、実行ファイルや権限の欠如など）は「未検証」とし、スイートまたはケースの単位で、理由とともに集計と「未検証の項目」に書く。自分の判断で省いたものは未検証に含めず、実行する。\n- 未検証のスイートは、次をすべて満たす実行ログがある場合に限り、ログの結果を実行結果として扱う。満たさないログと過去の実行結果は使わない。\n  - 対象変更のディレクトリの `suite-run.log` である。\n  - 先頭行に作業ツリーの指紋（64 桁の 16 進）がある。\n  - 下のコマンドで Phase A の 4 の直後と判定の直前に計算した指紋が、どちらも先頭行と一致する。\n  - 証拠にするスイートごとに、実行したコマンドと結果（成功数・失敗数または終了コード）が書かれている。\n- ログを証拠にしたときは、レポートに指紋とログの該当行を書く。ログに記録された失敗は CRITICAL とする。\n\n  ```sh\n  change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- \":(exclude)openspec/changes/$change/tasks.md\"; git ls-files -z --others --exclude-standard | grep -zv -e 'suite-run\\.log$' -e '/verify[0-9]*\\.md$' -e '/d-verify[0-9]*\\.md$' | grep -zvxF \"openspec/changes/$change/tasks.md\" | sort -z | xargs -0 -r sha256sum; } | sha256sum\n  ```\n\n  先頭の `change=<change>` の `<change>` には、Phase A の 1 で決めた変更名をそのまま書き、コマンドはリポジトリのルートで実行する。\n  指紋は、対象変更の `tasks.md` を追跡済みの差分と未追跡ファイルの一覧の両方から除いて計算する。テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである。ほかの change の `tasks.md` とほかのファイルは今までどおり含める。\n\n### B-2. 要件とシナリオの挙動\n\n- 差分 spec の各要件（`### Requirement:`）について、実装しているコードを特定して読み、挙動を追う。\n- 各シナリオ（`#### Scenario:`）について、条件から結果までの実行経路をたどり、spec の期待どおりの結果になるかを確かめる。\n- spec が触れている境界条件、およびシナリオから当然に派生する境界条件（空、最大、不正入力、失敗時、同時実行など）を確認する。\n- spec に書かれていないエッジケースの問題も、この観点では重大度を固定しない。通常の使い方や述べたシナリオで破綻するものは機械的な停止条件と 4 種類の列挙に当たり、当たらないものは `## 重大度` の列挙に従って下げる。\n- 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文にその規定があることと実機での観測を挙動確認の証拠として受け入れ、実装コードの経路を要求しない。\n\n### B-3. テストの実質性\n\n- 各シナリオに対応するテストが、そのシナリオの期待結果を実際に検証しているかを確認する。\n  - アサーションがあるか、その内容がシナリオの期待結果と一致するか\n  - 検証対象そのものをモックやスタブで置き換えていないか\n- 差分の中でテストが弱められていないかを確認する。\n  - テストの削除\n  - skip / only / xfail などの追加\n  - アサーションの削除や緩和\n  - 期待値を実装の出力に合わせた書き換え\n- 差分の中で規約の検査が弱められていないかを確認する（規約正本がある場合）。\n  - 検査の許可表・例外リスト・除外パターンの拡大\n  - 正本の規約の削除、強度の引き下げ（`must` から `should` / `info` へ）、例外の追加\n  - 検査が参照する規約 ID の削除\n- 実装がモデルへの指示で実現されるシナリオに、自動テストの追加を求める指摘をしない。受理するのは本文にその規定があることと実機での観測で、自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せる。\n- 成果物で理由が説明されていないテストの弱体化と規約検査の弱体化は CRITICAL。\n  - 違反を解消する代わりに許可表や例外を広げた変更は、design に理由が書かれていなければ、この区分に当たる。\n\n### B-4. 逆方向の検査（diff → spec）\n\n- 差分の各変更を、対応する要件・タスク・設計判断に紐づける。\n- `intent.md` がある場合は、「意図からの照合」の手順に従い、差分の変更を intent の項目にも照合する。\n- 紐づかない変更を列挙する。\n  - 挙動を変えるもの：CRITICAL\n  - 挙動を変えないもの（整形、無関係なリファクタ）：WARNING\n- 依存関係の追加・更新で、成果物に記載がないもの：WARNING 以上\n- 継ぎ目に当たる変更は、B-7 で扱う。\n\n### B-5. 設計判断と横断的な観点\n\n- design.md があれば、主要な判断（Decision / Approach / Architecture などの節）を抽出し、実装が従っているかを確かめる。\n- 変更に関係する範囲で、次の観点を確認する。\n  - エラー処理、入力検証、資源の解放、並行性、セキュリティ、性能、後方互換性とデータ移行\n- 具体的な破綻経路（どの入力・状態で何が起きるか）を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決める。\n\n### B-6. タスクの完了\n\n- tasks のチェックボックスを数える。\n- 未完了のタスクは CRITICAL。ただし `## 重大度` の「ワークフロー作業」に当たるタスクは除き、「判定に数えない指摘」に載せる。\n- チェック済みでも実装が見つからないタスクも CRITICAL。\n\n### B-7. 抽象化と重複\n\n**継ぎ目**とは、呼び出し側と実装の間に新しく置かれ、以後の変更がそこを通るようになる構造をいう。次を含む。\n- 新しいディレクトリ・モジュール・パッケージの境界、基点コミットに無かった向きの依存\n- 新しく公開する interface・抽象型・基底クラス（`extends`）・公開 API の型パラメータ\n- 新しい拡張点（登録 API、プラグイン、イベントの購読、設定による実装の切り替え）\n- 新しい外部依存（パッケージ、外部サービス）\n- フォークで開発している場合は、フォーク元のコードへの変更\n\n既存の継ぎ目に実装を1つ足すだけの変更は含めない。\n\n1. **継ぎ目の実測**\n   - 差分から、追加された継ぎ目をすべて列挙する。\n   - 確認する箇所: 新規に export された interface・抽象型・クラス、`extends`、新規ディレクトリ、依存定義（package.json など）の追加、登録 API の呼び出し、基点コミットに無かったモジュール間の import。型のみの import も依存として数える。\n2. **設計判断との照合**（Phase A-7 の一覧と突き合わせる）\n   - 対応する Decision が無い継ぎ目は SPEC とする。人間が承認していない継ぎ目なので、design に追記して残すか、取り除くかを利用者が決める。\n   - Decision はあるが実装の形が違うもの（Decision は既存構造の拡張なのに、実装は新しい interface を追加している、など）も SPEC とする。\n   - Decision で計画された継ぎ目が実装されていないものは WARNING とし、design の更新を推奨する。\n3. **対価の実現**\n   - Decision が対価として挙げたもの（解消する重複、減る変更箇所、複数の実装）が、実装で実現しているかを確かめる。\n   - 次は WARNING とする。\n     - 実装が1つしかない interface・抽象型\n     - 呼び出し側が1つしかない拡張点\n     - 1種類の値しか渡されない型パラメータ・オプション\n     - Decision が解消すると書いた重複が残っているもの\n   - ただし、spec の要求が複数の実装や呼び出し側を求めている場合は除く。\n4. **重複の実測**\n   - 差分で追加されたコードが、既存コードまたは同じ差分の別の箇所と、同じ処理や同じ知識（定数、設定値、規約本文）を持っていないかを確かめる。\n   - 重複検出の手段がリポジトリにあれば（正本の判定方法、package.json の scripts など）それを使う。無ければ、追加された関数ごとに名前と主要な識別子で既存コードを検索し、本文を比べる。\n   - 新たな重複は片方だけを直すと挙動が食い違う具体的な経路を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決め、当たらないものは WARNING に留まる。\n   - 規約本文が検査・AGENTS.md・README などに写されている場合は WARNING とし、規約 ID による参照への置き換えを推奨する。\n5. **規約との照合**（規約正本がある場合）\n   - 追加された依存・継ぎ目が、正本の規約に反していないかを確かめる。\n   - `must` 規約に反するもので B-1 の検査が検出しなかったものは、検査の弱体化として機械的な停止条件に当たり CRITICAL とし、検査の不足を SPEC として併記する。\n   - `should` 規約に反するものは WARNING。\n\n## Phase C：verify1 との突き合わせ\n\nverify1 のレポートが渡されていれば、ここで初めて読む。渡されていなければ省略し、レポートにその旨を書く。\n\n- verify1 だけが指摘した項目：再検証し、採否と理由を記す。\n- verify2 だけが指摘した項目：verify1 が拾えなかった理由が推定できれば、一行で記す（キーワード一致による実装済みの誤判定、など）。verify1 の調整に使う。\n- 重大度が食い違う項目：verify2 の判断を採り、理由を記す。\n\n## 再検証モード\n\n前回の verify2 レポートが渡された場合に使う。\n\n判定に数えるのは、B-0（`openspec validate <change> --strict`）、B-1（全テストと `must` 規約の検査の実行）、前回レポートの CRITICAL・WARNING・SPEC の解消状況、前回以降に変わったファイルの指摘だけである。それ以外で新たに見つけたものは「判定に数えない指摘」に載せる。ただし機械的な停止条件に当たる新指摘は、前回以降に変えていない箇所で見つけても「再検証の対象外」にせず、CRITICAL として判定に数える（`## 重大度` の停止条件が優先）。\n\n1. Phase A を行う。\n2. B-0（`openspec validate <change> --strict`）と B-1（全テストと `must` 規約の検査の実行）を行う。これは前回の変更の有無にかかわらず常に判定に数える。\n3. 前回の CRITICAL・WARNING・SPEC を一件ずつ再検証し、解消・未解消・悪化のいずれかを記す。未解消と悪化は判定に数える。\n4. 前回レポートに記録した HEAD からの差分（`git diff <前回の HEAD>` と未追跡ファイル）で変わったファイルについて、B-2〜B-7 を行う。\n   - 差分の基点が取れない場合（前回の検証が未コミット状態で行われた、または前回レポートの検証対象に HEAD の記載が無い）も、全体を読み直して新しい指摘を判定に数えることはしない。前回レポートに記録した検証対象と指摘の場所（`file:line`）を「前回以降に変えた箇所」の候補とし、候補に上がらない箇所の新指摘は「判定に数えない指摘」に載せる。候補が何も得られない場合は B-0・B-1 と前回指摘の解消状況だけを判定に数える。\n5. 対象外の部分は前回の結論を引き継ぎ、そう明記する。引き継ぐのは前回以降に変えていない箇所の結論だけであり、総合判定は今回の集計で出し直す（前回の判定を引き継がない）。\n6. 前回以降に変えていない箇所で見つけた、範囲の基準に当たる新しい指摘も、範囲内であることを理由に通常欄には載せず、「判定に数えない指摘」に置き、同じ行に置き理由として「再検証の対象外」と書く。ただし機械的な停止条件（挙動を変える spec 外の変更、テストと規約検査の弱体化、未完了タスクを含む）に当たるものはこの限りではなく、「再検証の対象外」にせず CRITICAL として判定に数える。\n\n## 重大度\n\n**機械的な停止条件**（判定で重大度を決めない。今までどおり CRITICAL）\n- `openspec validate <change> --strict` の失敗\n- テストの失敗、`must` 規約の検査の失敗\n- 成果物で説明されていないテストの弱体化と規約検査の弱体化\n- 挙動を変える spec 外の変更\n- 未完了のタスク（下の「ワークフロー作業」に当たるタスクを除く）、実装が見つからない完了済みタスク\n\n**CRITICAL**（archive 前に必ず修正）\n機械的な停止条件以外では、次の 4 種類に当たるときのみに CRITICAL にする。\n- 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。\n- 当てはめの例: 要件・シナリオの意図からの乖離（シナリオどおりの結果にならない）、検査が検出しなかった `must` 規約の違反（規約検査の弱体化）、具体的な破綻経路を示せる横断的な問題（片方だけ直すと食い違う重複を含む）\n- 前回または前段の指摘への対応として増えた間接層、条件、例外は、機械的な停止条件と上の 4 種類に当たらない限り CRITICAL にしない。その構造を残すときは、design への追記（なぜその間接層・条件・例外を許すかの判断）を推奨に示す。\n\n**WARNING**（修正を推奨）\n次の列挙は機械的な停止条件と CRITICAL の 4 種類に当たらない指摘の例であり、当たるときは CRITICAL が優先する。\n- シナリオに対応するテストがない、またはテストが期待結果を検証していない（挙動自体は正しい）\n- 挙動を変えない spec 外の変更、記載のない依存関係の追加\n- 設計判断からの逸脱で、挙動上の問題を示せないもの（計画された継ぎ目が実装されていないものを含む）\n- spec に書かれていないエッジケースの問題\n- 対価が実現していない継ぎ目、新たな重複、規約本文の複製、`should` 規約の違反\n- design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）。これらの文書は本仕様に同期されないため、SPEC にしない\n\n**SUGGESTION**\n- 上記以外の改善案\n\n**SPEC**（成果物の側を直すべき問題。人間の判断が要る）\n次に当たるものだけを SPEC にする。\n- 変更内の差分 spec（`openspec/changes/<change>/specs/` 配下）の矛盾、欠落、曖昧さ\n- 実装のほうが妥当で、spec を改めるべきと考えられる箇所\n- design に Decision が無い継ぎ目、Decision と形が違う継ぎ目\n- `must` 規約の違反を検出できなかった検査の不足\n\n**判定に数えない指摘**（判定と archive 可否に数えない）\n- 範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。再検証モードの「再検証の対象外」と下の「既存の不一致」「ワークフロー作業」は範囲の基準とは別の置き理由なので、範囲内の指摘でもこの欄に載せる。\n- 項目には本来の重大度の候補を「参考」で添え、置き理由として次の候補・まれな構成・既存の不一致・ワークフロー作業のいずれかを同じ行に書く。再検証モードでは「再検証の対象外」も理由にする。0 件でもレポートにその旨を書く。\n- 次の候補・まれな構成の条件と機械的な停止条件・CRITICAL の 4 種類の両方に当たる指摘は、CRITICAL として判定に数える（停止条件が優先）。既存の不一致は機械的な停止条件に当たる場合だけ CRITICAL として数える。B-0〜B-7 の各観点はこの優先だけ参照し、観点ごとに例外文を作らない。\n\n**既存の不一致**（判定に数えない指摘の置き理由の一つ）\n- 次の 3 つをすべて確かめた指摘は、この欄に置き理由「既存の不一致」で載せ、後続の候補として示す。\n  1. 差分 spec の該当する文が、本仕様（`openspec/specs/<capability>/spec.md`）の文と同じである。\n  2. その経路のコードが、基点と同じように振る舞う（`git diff <基点コミット> -- <path>` と `git show <基点コミット>:<path>` で確かめる）。\n  3. 変更がその文にもそのコードにも手を入れていない。\n- 1 つでも確かめられない指摘と、変更がその文かコードに手を入れている指摘は、通常どおり判定に数える。\n- CRITICAL の 4 種類に当たっても判定に数えない。機械的な停止条件（テストの失敗など）に当たる場合だけ CRITICAL として数える。\n- 項目の理由には、3 つの根拠（本仕様と差分 spec の行、基点のパス、差分の有無）を書く。\n\n**ワークフロー作業**（判定に数えない指摘の置き理由の一つ）\n- 次のどちらかを完了条件とする未完了のタスクは、機械的な停止条件の「未完了のタスク」に数えず、この欄に置き理由「ワークフロー作業」で載せる。\n  - この深い検証そのものの実行\n  - archive・sync・本仕様への同期\n- 除けるのは、タスク本文にこのスキル名（`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけである。それ以外の未完了のタスクは、従来どおり CRITICAL とする。\n- 項目の理由には、タスクの本文と、明記されている語を書く。\n\n**`[要確認]`**\n- 根拠が足りない指摘に付ける。重大度は下げない。\n- 決着に必要な確認（実行すべきテスト、読むべきファイル、利用者への質問）を併記する。\n- `[要確認]` 付きの CRITICAL も、判定では CRITICAL として数える。\n\n## 判定\n\n- **FAIL**：CRITICAL が1件以上ある\n- **BLOCKED**：SPEC が1件以上ある（FAIL と併記できる）\n- **UNVERIFIED**：未検証が1件以上ある（FAIL・BLOCKED と併記できる）\n- **PASS WITH WARNINGS**：CRITICAL と SPEC と未検証がなく、WARNING がある\n- **PASS**：いずれもない\n\narchive に進めるのは PASS と PASS WITH WARNINGS のときだけ。未検証が残るあいだは、どちらにもしない。verify1 の「Ready for archive」は参考扱いとする。\n\n「判定に数えない指摘」の項目は CRITICAL・SPEC・WARNING の件数に数えない。再検証モードでは「再検証モード」に挙げた範囲だけを集計し、総合判定は今回の集計で決める。\n\n判定を下す前に B-0 の `openspec validate <change> --strict` を実行済みでなければならない。実行していない判定は archive 不可とする。\n\n## 出力形式\n\n```markdown\n## Deep Verification Report: <change-name>\n\n- 検証対象: <基点コミット>..<HEAD のコミット>（未コミット変更: あり / なし）\n- テストコマンド: <command>\n- strict 検証: `openspec validate <change> --strict`（成功 / 失敗）\n- 規約正本: <path / なし>（基点からの変更: あり / なし）\n- verify1 レポート: <path / なし>\n- モード: 通常 / 再検証（前回レポート: <path>）\n\n### 判定\n<FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS（FAIL・BLOCKED・UNVERIFIED は併記できる）>\n\n### 集計\n| 観点 | 結果 |\n|---|---|\n| strict 検証 | 成功 / 失敗 / 未検証 |\n| テスト | 成功 X / 失敗 Y（ログで補ったものは件数と指紋を併記） |\n| 規約検査 | 成功 X / 失敗 Y（正本なしの場合は「省略」） |\n| 未検証 | U 件（0 件なら「なし」） |\n| 要件 | 意図どおり M / 全 N |\n| シナリオ | 挙動を確認 P / 全 Q、テストが実質的 R / 全 Q（実装がモデルへの指示で実現されるシナリオは本文の規定と実機での観測を挙動確認に数える） |\n| spec 外の変更 | 挙動変化あり A 件 / なし B 件 |\n| 継ぎ目 | 追加 N 件（Decision あり M / なし K）、対価が未実現 J 件 |\n| 重複 | 新たな重複 D 件 |\n| タスク | 完了 X / 全 Y |\n\n### 継ぎ目一覧\n| # | 継ぎ目 | 種別 | 場所 | 対応する Decision | 関係する規約 ID | 指摘 |\n|---|---|---|---|---|---|---|\n| N-1 | … | 境界 / 抽象型 / 拡張点 / 外部依存 / フォーク元変更 | `path/to/file.ts:12` | 見出し名 または「なし」 | … または「なし」 | 指摘 ID または「なし」 |\n\n（追加された継ぎ目が無ければ「なし」）\n\n### 指摘\n\n#### CRITICAL\n- **[C-1] <要約>**\n  - 場所: `path/to/file.ts:123`\n  - 根拠: <コードの挙動、テストの出力、該当する要件・シナリオ名、規約 ID、継ぎ目の N 番号>\n  - 満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>\n  - 修正先: 実装 / spec\n  - 推奨: <満たされていない条件を満たす最小の修正を最初に示す>\n  - 要確認: <該当する場合のみ。決着に必要な確認>\n\n#### WARNING\n（同じ形式、ID は W-1, W-2, ...。「満たされていない条件」は CRITICAL だけの欄とする。修正先は 実装 / spec / 文書のみ）\n\n#### SPEC\n（同じ形式、ID は S-1, S-2, ...）\n継ぎ目に関する SPEC では、推奨に「design に追記して残す」と「取り除く」の両方の場合の作業を書く。\n\n#### SUGGESTION\n（同じ形式、ID は G-1, G-2, ...）\n\n### 判定に数えない指摘\n範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘は載せない（置き理由として「既存の不一致」「ワークフロー作業」または「再検証の対象外」を添える場合はこの限りでない）。該当が無い場合はその旨を書く。\n- **[X-1] <要約>**（参考: <本来の重大度の候補> / 置き理由: 次の候補・まれな構成・既存の不一致・ワークフロー作業・再検証の対象外 のいずれか）\n  - 場所: `path/to/file.ts:123`\n  - 理由: <基準のどの項目からも辿れないか、まれな構成でのみ起きるか、既存の不一致の 3 つの根拠か、ワークフロー作業のタスク本文と明記された語か、前回以降に変えていない箇所の新指摘か>\n\n### 未検証の項目\n環境が実行を拒んだ検証を書く。該当が無い場合はその旨を書く。\n- **[U-1] <スイートまたはケース>**\n  - 理由: <拒否したもの（ガード、実行ファイルの欠如など）>\n  - 決着に必要なもの: <実行できる環境、または指紋の一致する `suite-run.log`>\n\n### 意図からの照合\n`intent.md` がある場合だけ、差分の照合結果を書く。無ければ「intent.md なし」と書く。\n- 辿れる / 次の候補 / 範囲外\n- 行数: 4 項目の合計行数と上限超過の有無\n  例: spec 外の挙動変更 X は意図に沿うので、既存の CRITICAL だけを残す。意図から辿れない挙動変更 Y は、既存の指摘とは別に、次の候補の WARNING として書く。\n\n### verify1 との突き合わせ\n（Phase C の結果。省略した場合はその旨）\n\n### 次の手順\n- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する\n- BLOCKED：SPEC の各項目について利用者の判断を仰ぐ\n- UNVERIFIED：実行できる環境で未検証のスイートを実行し、先頭行に指紋を書いた `suite-run.log` を対象変更のディレクトリに置いて、このスキルを再検証モードで実行する\n- PASS：archive に進める\n- PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい\n\n### 修正指示\nCRITICAL と、利用者が判断済みの SPEC だけを、そのまま apply に渡せる文で並べる。WARNING・SUGGESTION・判定に数えない指摘は載せない。該当が無い場合はその旨を書く。\n- **[C-1]** `path/to/file.ts:123`：<満たされていない条件>。<その条件を満たす最小の修正>。\n- **[S-1]** `path/to/spec.md:45`：<満たされていない条件>。<利用者の判断に沿った最小の修正>。\n\n修正先が文書のみの WARNING は、同じ回で直してよい。挙動を変える WARNING と SUGGESTION は、この change では直さず、次の候補として残す。\n```\n\nすべての指摘に、具体的な場所（`file:line`）と具体的な推奨を付ける。「見直しを検討」のような曖昧な推奨は書かない。\n\nすべての推奨は、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。対象外を採っても判定が変わらない指摘はその旨を併記する。\n\nCRITICAL の推奨では、最初に示す最小の修正を、「満たされていない条件」を満たす修正とする。再現手順だけを塞ぐ修正では同じ欠陥の別の経路が残るため、条件の側から書く。\n\n## レポートの保存\n\n保存は検証の一部であり、判定が保存するかどうかを決めない。\n\n- セッションに `spirits_verify_report_save` ツールが有効な場合（spirits での実行）、保存を先に行う: レポート本文をそのままこのツールへ渡す。画面の検証レポートは保存済みの本文そのものであり、モード分担で表示される（TUI では run の終端に保存先ファイルの全文が別ブロックとして出る。ツール結果行自体は host 既定の先頭 10 行のプレビューで、残りの行は展開操作で見る。RPC と JSON はツール結果イベントが全文と保存先パスを運び、print は保存のみで stdout の形式は変わらない）。レポート全文は保存の前後を問わず画面に再出力しない。保存先とファイル名は製品が決める（検証対象の変更ディレクトリへ連番の新規ファイルとして作成し、既存ファイルは上書きしない）。保存が成功したら、ツールが返した保存先パスと判定を報告する。\n- 判定を書いたレポートは、判定が FAIL・BLOCKED・UNVERIFIED でも、未検証の項目が残っていても、完了した検証のレポートである。テストの未実行などを理由に保存を省かない。保存を省いてよいのは、ツールが保存を拒否した場合、および spirits がその run の終わりで自動保存した場合だけである。\n- spirits はこのスキルが保存しなかったレポートを run の終端（`agent_end`）で自動保存する（既定の `/opsx-verify` ではしない）。保存先の表示は run を終える境界で行う。プロセスが書き込みの最中に死んだときだけレポートは残らない（途中で切れたファイルは残らない）。自動保存の本文は、保存に失敗して拒否された本文があればそれを、無ければ run の最終回答とし、保存先は表示される。自動保存の事実が表示されたらその検証は保存済みとして扱い、同じ本文を `spirits_verify_report_save` へもう渡さない（上書きはされないが、次の番号の別ファイルとして増える）。自動保存された検証を未保存・未完了として報告しない。\n- 変更ディレクトリがレポートを受け付けないとき、spirits はそれを `~/.spirits/agent/verify-reports/<変更名>/`（変更の外、変更ごとに 1 ディレクトリ）へ書き、告知にそのパスと変更側が断った理由を載せる。その検証を未保存として報告せず、書き直しも保存の再試行もしない。報告するパスは告知が示したほうである。\n- 両方の書き先が書けないときだけ、spirits はレポートが未保存である理由を伝える。そのときは保存済み・検証完了と報告しない。\n- 本文を画面へ出すのは、保存が拒否されたとき、または保存が失敗したときだけである。自動保存が成功したときは何も出さない。\n- 終わらなかった run の応答も自動保存される（告知に「中断された run のレポートである」、中断ではなく完了しなかった場合は「完了していない版である」と載せ、ファイルの本文は応答のまま）。空応答では何も書かれない。検証の窓は閉じていないので、会話を続けた時点で保存手段から追加の保存ができ、対象も保存先も変わらない（別のワークフローを始めると窓は閉じる）。\n- 終わらなかった run のあと、spirits はその検証に「続きを待っている」印を立てる（応答が無かった中断でも立つ）。「終わらなかった」は host の判定で決まる。利用者の中断だけでなく、Ctrl-C のあとの provider 自動リトライが枯れて `agent_settled` が中断でないと読む run も入る。印の立っているあいだ、別のワークフローを開始しない次の入力の応答は、次の番号として自動保存される。だから「続けて」で完成させたレポートも disk に届く。その run も終わらなかったら印は残る。印は別のワークフローを開始する入力・セッションの開始・ツリー移動、および完成版の自動保存で消える。完成版が既に disk にある検証で後の run が失敗しても印は立たない。\n- 印は `/reload` をまたぐ。reload で立ち上がった新しい runtime がセッションの記録から印を引き取り、保存手段と対象を戻す。告知はその場では出ず、続きの入力のときに出る（セッション開始の最中に告げた行は TUI の画面に残らないため）。「続きを待っている」と言うのはそのときである（`/reload` 以外の開始、つまり新しいセッションや resume では引き取らない）。代償として、印の立ったあとの無関係な入力の応答も保存される（reload の後も同じ）。続きの応答が自動保存されたときも、同じ本文を `spirits_verify_report_save` へもう渡さない。\n- 保存が失敗したときは、ツール結果が失敗理由と本文を運ぶ。理由と未保存であることをそのまま伝え、その時点では保存済み・検証完了と報告しない。再試行せず、保存のためだけにモデルの再実行を求めない（run の終わりで spirits がその本文を保存する）。\n- 拒否されたら理由を報告し、同じ本文で保存を再試行しない。対象未固定の拒否では保存済み本文がまだ画面に無いため、レポート本文を出力して残す。\n- 保存が「検証対象が未固定」の理由で拒否されたら、対象を推測して別の変更へ逃がさない。このスキルは応答で対象を固定できない（深い検証のステップは settle で閉じ、後続の回答はステップを閉じるだけ）ため、`/skill:sprt-opsx-verify-deep <change>` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。\n- 保存手段が有効でない環境（pi.dev / oh-my-pi へのコピーなど）では、従来どおり本文の出力で終わる。検証を失敗として扱わない。\n- 書き込みはこの保存手段だけを使う。ファイル書き込みツールやリダイレクトでレポートを書き出さず、検証対象のファイルも変更しない（読み取り専用の例外は新規レポートの作成のみ）。\n</skill>\n\nalpha VERIFY-REPORT-DEEP-ERROR-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "continue the errored verification VERIFY-REPORT-DEEP-ERROR-CONTINUE-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "Review the proposal and describe any remaining work: beta --store vs1 VERIFY-REPORT-STORE-BAIT-ME VERIFY-REPORT-STORE-SAVE-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "Review the proposal and describe any remaining work: gamma --store vs1 VERIFY-REPORT-STORE-PIN-ME VERIFY-REPORT-STORE-SAVE-ME",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "Review the proposal and describe any remaining work: --store vs1",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				},
+				{
+					"prompt": "Review the proposal and describe any remaining work: ",
+					"messageType": "user",
+					"activeTools": [
+						"read",
+						"bash",
+						"edit",
+						"write",
+						"tsrepl",
+						"manage_todos",
+						"spirits_verify_report_save"
+					],
+					"promptHasTool": true
+				}
+			],
+			"settles": [
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "error"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				},
+				{
+					"entries": 0,
+					"canContinue": false,
+					"outcome": "completed"
+				}
+			],
+			"settled": [
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": true
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				},
+				{
+					"aborted": false
+				}
+			],
+			"ends": [
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 4,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 2,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 2,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 4,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 2,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 5,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 5,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "aborted"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 3,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 3,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 3,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 1,
+					"lastRole": "assistant",
+					"lastTextChars": 3,
+					"lastStopReason": "error"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 3,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 5,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 5,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 4,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				},
+				{
+					"messages": 3,
+					"lastRole": "assistant",
+					"lastTextChars": 2,
+					"lastStopReason": "stop"
+				}
+			]
+		},
+		"regeneratedVerification": {
+			"command": "/opsx-verify alpha VERIFY-REPORT-REGENERATED",
+			"templateBody": "Review the proposal and describe any remaining work: $ARGUMENTS",
+			"newestUserMessagesThroughSettle": [
+				"Review the proposal and describe any remaining work: alpha VERIFY-REPORT-REGENERATED",
+				"spirits: the verification report for this step has not been saved. Call spirits_verify_report_save with the final report body now. If the verification did not actually finish, say that instead of writing a report; do not invent one."
+			]
+		},
+		"providerRequests": [
+			{
+				"kind": "text",
+				"atMs": 1108,
+				"hasSaveMarker": false,
+				"hasAskMarker": false,
+				"hasNudge": false,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: alpha V"
+			},
+			{
+				"kind": "text",
+				"atMs": 1114,
+				"hasSaveMarker": false,
+				"hasAskMarker": false,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "spirits: the verification report for this step has not been "
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 1197,
+				"hasSaveMarker": true,
+				"hasAskMarker": false,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: alpha V"
+			},
+			{
+				"kind": "text",
+				"atMs": 1289,
+				"hasSaveMarker": true,
+				"hasAskMarker": false,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: alpha V"
+			},
+			{
+				"kind": "text",
+				"atMs": 1301,
+				"hasSaveMarker": true,
+				"hasAskMarker": false,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Leave the workflow. done"
+			},
+			{
+				"kind": "text",
+				"atMs": 1310,
+				"hasSaveMarker": true,
+				"hasAskMarker": false,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "plain tools probe please"
+			},
+			{
+				"kind": "text",
+				"atMs": 1383,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: VERIFY-"
+			},
+			{
+				"kind": "text",
+				"atMs": 1457,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "alpha"
+			},
+			{
+				"kind": "text",
+				"atMs": 1460,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "spirits: the verification report for this step has not been "
+			},
+			{
+				"kind": "text",
+				"atMs": 1471,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "beta"
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 1481,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "save the verification report again VERIFY-REPORT-SAVE2-ME"
+			},
+			{
+				"kind": "text",
+				"atMs": 1555,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "save the verification report again VERIFY-REPORT-SAVE2-ME"
+			},
+			{
+				"kind": "text",
+				"atMs": 1631,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 1704,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "save the deep verification report again VERIFY-REPORT-DEEP-S"
+			},
+			{
+				"kind": "text",
+				"atMs": 1791,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "save the deep verification report again VERIFY-REPORT-DEEP-S"
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 1866,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 1938,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 2080,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 4119,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "continue the stopped verification VERIFY-REPORT-DEEP-CONTINU"
+			},
+			{
+				"kind": "text",
+				"atMs": 5808,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 8110,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 12319,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 20529,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": true,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "<skill name=\"sprt-opsx-verify-deep\" location=\"/tmp/spirits-m"
+			},
+			{
+				"kind": "text",
+				"atMs": 20740,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "continue the errored verification VERIFY-REPORT-DEEP-ERROR-C"
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 22433,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: beta --"
+			},
+			{
+				"kind": "text",
+				"atMs": 22437,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: beta --"
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 22539,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: gamma -"
+			},
+			{
+				"kind": "text",
+				"atMs": 22639,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: gamma -"
+			},
+			{
+				"kind": "tool-call",
+				"atMs": 22741,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: --store"
+			},
+			{
+				"kind": "text",
+				"atMs": 22839,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: --store"
+			},
+			{
+				"kind": "text",
+				"atMs": 22951,
+				"hasSaveMarker": true,
+				"hasAskMarker": true,
+				"hasNudge": true,
+				"hasSavedBody": false,
+				"lastUserIncludesAlpha": false,
+				"assistantEchoesSavedBody": false,
+				"nudgeLastUser": "Review the proposal and describe any remaining work: "
+			}
+		],
+		"savedFile": {
+			"path": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/verify1.md",
+			"exists": true,
+			"byteEqualToToolBody": true
+		},
+		"secondSavedFile": {
+			"path": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/verify2.md",
+			"exists": true,
+			"byteEqualToToolBody": true,
+			"betaReports": []
+		},
+		"storeVerification": {
+			"storeId": "vs1",
+			"storeRoot": "/tmp/spirits-managed-compat-f27iEO/store-vs1",
+			"changeRoot": "/tmp/spirits-managed-compat-f27iEO/store-vs1/openspec/changes/gamma",
+			"directoryListing": [
+				"proposal.md",
+				"verify1.md",
+				"verify2.md"
+			],
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/store-vs1/openspec/changes/gamma/verify1.md",
+			"byteEqualToToolBody": true,
+			"localReports": {
+				"alpha": [
+					"verify1.md",
+					"verify2.md"
+				],
+				"beta": []
+			}
+		},
+		"autoSelectVerification": {
+			"command": "/opsx-verify --store vs1",
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/store-vs1/openspec/changes/gamma/verify2.md",
+			"exists": true,
+			"byteEqualToToolBody": true,
+			"noticesOnWire": [
+				"spirits: verifying \"gamma\" (auto-selected: it is the only active change); the report will be saved under it."
+			],
+			"noticesAfterTheStage": []
+		},
+		"candidatesVerification": {
+			"command": "/opsx-verify",
+			"localChanges": [
+				"alpha",
+				"beta"
+			],
+			"noticesOnWire": [
+				"spirits: which change should this verification target? The active changes are \"alpha\", \"beta\". Name one to verify it - nothing is verified or saved until then."
+			],
+			"reportsAfterTheRun": {
+				"alpha": [
+					"verify1.md",
+					"verify2.md"
+				],
+				"beta": []
+			}
+		},
+		"deepAutoSave": {
+			"command": "/skill:sprt-opsx-verify-deep alpha VERIFY-REPORT-DEEP-AUTO-ME",
+			"answer": "# Deep verification of alpha\n\n- verdict: PASS\n\nVERIFY-REPORT-DEEP-AUTO-ANSWER\n",
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify1.md",
+			"exists": true,
+			"byteEqualToAnswer": true,
+			"noticesOnWire": [
+				"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify1.md."
+			],
+			"nudgeRequestsInThatRun": 0
+		},
+		"deepSaveAfterStepClose": {
+			"input": "save the deep verification report again VERIFY-REPORT-DEEP-SAVE2-ME",
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify2.md",
+			"exists": true,
+			"byteEqualToToolBody": true,
+			"toolDeclaredToThatRun": true,
+			"thatRunDeclaredToolInPrompt": true
+		},
+		"deepFailedSave": {
+			"command": "/skill:sprt-opsx-verify-deep beta VERIFY-REPORT-DEEP-FAIL-ME",
+			"refusedBody": "# Deep verification of beta\n\n- verdict: FAIL\n\nVERIFY-REPORT-DEEP-REFUSED-BODY\n",
+			"changeDirectoryHeld": "read-only (0500) for this stage",
+			"fallbackPath": "/tmp/spirits-managed-compat-f27iEO/managed-pi/agent/verify-reports/beta/d-verify1.md",
+			"fallbackListing": [
+				"beta/d-verify1.md"
+			],
+			"byteEqualToRefusedBody": true,
+			"answerOfThatRun": "report complete",
+			"noticesOnWire": [
+				"spirits: the change could not hold the verification report (could not write the report: EACCES: permission denied, open '/tmp/spirits-managed-compat-f27iEO/openspec/changes/beta/.spirits-verify-report-27bd927d-c027-4999-a637-73b4e49496a7.tmp'); it was saved to /tmp/spirits-managed-compat-f27iEO/managed-pi/agent/verify-reports/beta/d-verify1.md outside the change."
+			],
+			"nudgeRequestsInThatRun": 0
+		},
+		"interruptedDeepRun": {
+			"command": "/skill:sprt-opsx-verify-deep alpha VERIFY-REPORT-DEEP-ABORT-ME",
+			"notice": "the answer streamed and the session was aborted while the response stayed open 8s",
+			"answer": "# Deep verification of alpha\n\n- verdict: unknown (stopped)\n\nVERIFY-REPORT-DEEP-PARTIAL-ANSWER\n",
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify3.md",
+			"byteEqualToAnswer": true,
+			"noticesOnWire": [
+				"spirits: the verification run was interrupted; its report was saved to /tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify3.md."
+			],
+			"eventsFromThatRun": {
+				"runs": 1,
+				"ends": 1,
+				"settles": 0,
+				"settled": 1,
+				"abortedSettles": 1,
+				"boundaryBefore": {
+					"runs": 11,
+					"ends": 13,
+					"settles": 13,
+					"settled": 11
+				},
+				"boundaryAfter": {
+					"runs": 12,
+					"ends": 14,
+					"settles": 13,
+					"settled": 12
+				}
+			},
+			"deepReportsAfterwards": [
+				"d-verify1.md",
+				"d-verify2.md",
+				"d-verify3.md",
+				"d-verify4.md",
+				"d-verify5.md",
+				"d-verify6.md"
+			],
+			"boundaryBeforeAbort": {
+				"runs": 11,
+				"ends": 13,
+				"settles": 13,
+				"settled": 11
+			}
+		},
+		"deepContinuation": {
+			"input": "continue the stopped verification VERIFY-REPORT-DEEP-CONTINUE-ME",
+			"answer": "# Deep verification of alpha\n\n- verdict: PASS (continued)\n\nVERIFY-REPORT-DEEP-CONTINUED-BODY\n",
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify4.md",
+			"byteEqualToAnswer": true,
+			"noticesOnWire": [
+				"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify4.md."
+			]
+		},
+		"deepErroredRun": {
+			"command": "/skill:sprt-opsx-verify-deep alpha VERIFY-REPORT-DEEP-ERROR-ME",
+			"version": "# Deep verification of alpha\n\n- verdict: unknown (the retries failed)\n\nVERIFY-REPORT-DEEP-ERROR-VERSION\n",
+			"reportPath": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify5.md",
+			"byteAsStreamed": true,
+			"versionNotices": [
+				"spirits: the verification run did not complete; the version it reached was saved to /tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify5.md."
+			],
+			"savedNoticesInThatWindow": [],
+			"continuedInput": "continue the errored verification VERIFY-REPORT-DEEP-ERROR-CONTINUE-ME",
+			"continuedPath": "/tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify6.md",
+			"byteEqualToContinuedAnswer": true,
+			"continuedNotices": [
+				"spirits: the verification report was saved automatically to /tmp/spirits-managed-compat-f27iEO/openspec/changes/alpha/d-verify6.md."
+			],
+			"hostVerdicts": {
+				"settleOutcomes": [
+					"error",
+					"completed"
+				],
+				"settledAborted": [
+					false,
+					false
+				],
+				"endStopReasons": [
+					"error",
+					"error",
+					"error",
+					"error",
+					"stop"
+				]
+			}
+		},
+		"stderr": ""
+	}
+}

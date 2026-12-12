@@ -14,6 +14,7 @@
 
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -31,13 +32,18 @@ import {
 	INTENT_FENCE_MIN,
 	INTENT_EXTRA_REQUEST_LABEL,
 	INTENT_HTML_FILE_NAME,
+	INTENT_HTML_LISTEN_FAILED_NOTICE,
 	INTENT_HTML_STALE_NOTICE,
+	ENV_INTENT_HTML_ADDRESS,
+	ENV_INTENT_HTML_PORT,
 	INTENT_LINE_LIMIT,
 	INTENT_SECTION_HEADINGS,
 } from "../src/constants.ts";
 import { applyIntentRevision, parseIntentApplyPayload } from "../src/commands/intent-apply.ts";
 import { registerManagedCommands } from "../src/commands/register.ts";
 import { renderIntentHtml } from "../src/harness/intent/html.ts";
+import { createIntentHtmlServer } from "../src/harness/intent/serve.ts";
+import type { ServeIntentHtml } from "../src/shared/intent-html-serving.ts";
 import { parseIntentSections, sha256Of } from "../src/shared/intent-document.ts";
 import { buildPasteText, fenceFor, type IntentPasteSection } from "../src/harness/intent/paste.js";
 import { createRoutingPhase } from "../src/routing/phase.ts";
@@ -296,6 +302,15 @@ class RecordingHost extends FakePi {
 }
 
 /** A change on disk at `<root>/openspec/changes/<change>/`, as the propose run left it. */
+async function freePort(): Promise<number> {
+	const probe = createServer();
+	await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+	const address = probe.address();
+	const port = typeof address === "object" && address !== null ? address.port : 0;
+	await new Promise<void>((resolve) => probe.close(() => resolve()));
+	return port;
+}
+
 async function makeChange(content: string, change = "add-intent-edit-html") {
 	const root = await mkdtemp(path.join(tmpdir(), "spirits-intent-apply-"));
 	const changeRoot = path.join(root, "openspec", "changes", change);
@@ -313,7 +328,14 @@ async function makeChange(content: string, change = "add-intent-edit-html") {
  * bytes on disk, not a pair of stubs agreeing. What a section of an `intent.md` is needs no wiring here:
  * the command reads the same `shared/intent-document.ts` the page cut its fields with (d-verify2 S-1).
  */
-function commandHarness(changeRoot: string | undefined, options: { renderHtml?: (html: { changeName: string; content: string; sha256: string }) => string } = {}) {
+function commandHarness(
+	changeRoot: string | undefined,
+	options: {
+		renderHtml?: (html: { changeName: string; content: string; sha256: string }) => string;
+		serveIntentHtml?: ServeIntentHtml;
+		mode?: "tui" | "rpc" | "print" | "json";
+	} = {},
+) {
 	const pi = new RecordingHost();
 	const notices: Array<{ message: string; type: string | undefined }> = [];
 	const editor: string[] = [];
@@ -322,9 +344,11 @@ function commandHarness(changeRoot: string | undefined, options: { renderHtml?: 
 		resolveChangeRoot: async () =>
 			changeRoot === undefined ? { kind: "error" as const, reason: "the openspec CLI answered without a changeRoot." } : { kind: "ok" as const, changeRoot },
 		renderIntentHtml: options.renderHtml ?? renderIntentHtml,
+		serveIntentHtml: options.serveIntentHtml,
 	});
 	const ctx = fakeCommandContext({
 		cwd: changeRoot ?? "/work",
+		mode: options.mode ?? "tui",
 		ui: fakeUi({
 			notify: (message: string, type?: "info" | "warning" | "error") => void notices.push({ message, type }),
 			setEditorText: (text: string) => void editor.push(text),
@@ -365,6 +389,122 @@ test("a payload that holds writes intent.md, rebuilds the page, and offers the n
 	expect(harness.pi.prompts).toEqual([]);
 	expect(harness.pi.entries).toEqual([]);
 	expect(root).toBeDefined();
+});
+
+test("the success notice includes the url when serving", async () => {
+	const { changeRoot } = await makeChange(DISK_INTENT);
+	const calls: string[] = [];
+	const harness = commandHarness(changeRoot, {
+		serveIntentHtml: async (request) => {
+			calls.push(`${request.mode}:${request.changeName}`);
+			return ["http://192.0.2.10:4738/add-intent-edit-html/intent.html"];
+		},
+	});
+
+	await harness.run(payload(DISK_INTENT, { extra: "足し文" }));
+
+	expect(calls).toEqual(["tui:add-intent-edit-html"]);
+	expect(harness.notices).toEqual([
+		{
+			message: expect.stringContaining("http://192.0.2.10:4738/add-intent-edit-html/intent.html"),
+			type: "info",
+		},
+	]);
+});
+
+test("the first apply starts the real listener and serves the rebuilt page", async () => {
+	const { changeRoot } = await makeChange(DISK_INTENT);
+	const port = await freePort();
+	const serving = createIntentHtmlServer({
+		resolveChangeRoot: async () => ({ kind: "ok", changeRoot }),
+		env: { [ENV_INTENT_HTML_ADDRESS]: "127.0.0.1", [ENV_INTENT_HTML_PORT]: String(port) },
+		listAddresses: () => [],
+	});
+	const harness = commandHarness(changeRoot, { serveIntentHtml: serving.ensureStarted });
+
+	try {
+		await harness.run(payload(DISK_INTENT, { extra: "足し文" }));
+
+		const response = await fetch(`http://127.0.0.1:${port}/add-intent-edit-html/intent.html`);
+		expect(response.status).toBe(200);
+		const served = await response.text();
+		const rewritten = await Bun.file(path.join(changeRoot, INTENT_HTML_FILE_NAME)).text();
+		expect(served).toBe(rewritten);
+		expect(harness.notices[0]?.message).toContain(`http://127.0.0.1:${port}/add-intent-edit-html/intent.html`);
+	} finally {
+		await serving.close();
+	}
+});
+
+test("a serving listener without a URL host keeps the apply notice URL-free", async () => {
+	const { changeRoot } = await makeChange(DISK_INTENT);
+	const port = await freePort();
+	const serving = createIntentHtmlServer({
+		resolveChangeRoot: async () => ({ kind: "ok", changeRoot }),
+		env: { [ENV_INTENT_HTML_ADDRESS]: "0.0.0.0", [ENV_INTENT_HTML_PORT]: String(port) },
+		listAddresses: () => [],
+	});
+	const harness = commandHarness(changeRoot, { serveIntentHtml: serving.ensureStarted });
+
+	try {
+		await harness.run(payload(DISK_INTENT, { extra: "足し文" }));
+		expect((await fetch(`http://127.0.0.1:${port}/add-intent-edit-html/intent.html`)).status).toBe(200);
+		expect(harness.notices).toEqual([{ message: INTENT_APPLY_NOTICE, type: "info" }]);
+	} finally {
+		await serving.close();
+	}
+});
+
+test("a port conflict keeps the applied intent and omits the url", async () => {
+	const { changeRoot, intent } = await makeChange(DISK_INTENT);
+	const port = await freePort();
+	const holder = createServer();
+	await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+	const serving = createIntentHtmlServer({
+		resolveChangeRoot: async () => ({ kind: "ok", changeRoot }),
+		env: { [ENV_INTENT_HTML_ADDRESS]: "127.0.0.1", [ENV_INTENT_HTML_PORT]: String(port) },
+		listAddresses: () => [],
+	});
+	const harness = commandHarness(changeRoot, { serveIntentHtml: serving.ensureStarted });
+
+	try {
+		await harness.run(payload(DISK_INTENT, { extra: "足し文" }));
+
+		const written = await Bun.file(intent).text();
+		expect(written).toContain("足し文");
+		expect(harness.notices.some(({ message }) => message === INTENT_APPLY_NOTICE)).toBe(true);
+		expect(harness.notices.some(({ message }) => message.includes(INTENT_HTML_LISTEN_FAILED_NOTICE.replace("{address}", "127.0.0.1").replace("{port}", String(port))))).toBe(true);
+		expect(harness.notices.some(({ message }) => message.includes("http://"))).toBe(false);
+	} finally {
+		await serving.close();
+		await new Promise<void>((resolve) => holder.close(() => resolve()));
+	}
+});
+
+test("the success notice has no url when not serving", async () => {
+	const { changeRoot } = await makeChange(DISK_INTENT);
+	const harness = commandHarness(changeRoot, { serveIntentHtml: async () => [] });
+
+	await harness.run(payload(DISK_INTENT, { extra: "足し文" }));
+
+	expect(harness.notices).toEqual([{ message: INTENT_APPLY_NOTICE, type: "info" }]);
+});
+
+test("a non-tui apply does not request a served url", async () => {
+	const { changeRoot } = await makeChange(DISK_INTENT);
+	const calls: string[] = [];
+	const harness = commandHarness(changeRoot, {
+		mode: "rpc",
+		serveIntentHtml: async (request) => {
+			calls.push(request.mode);
+			return [];
+		},
+	});
+
+	await harness.run(payload(DISK_INTENT, { extra: "足し文" }));
+
+	expect(calls).toEqual([]);
+	expect(harness.notices).toEqual([{ message: INTENT_APPLY_NOTICE, type: "info" }]);
 });
 
 test("an extra request alone is a change, and it lands under the request", async () => {
@@ -544,6 +684,26 @@ test("an intent.md that cannot be read writes nothing and fails nothing", async 
 
 // The intent is the正本 and the page is its copy, so a page that would not rebuild leaves the intent
 // written and says so in its own words (design Decision 12).
+test("the html failure notice has no url", async () => {
+	const { changeRoot } = await makeChange(DISK_INTENT);
+	const calls: string[] = [];
+	const harness = commandHarness(changeRoot, {
+		renderHtml: () => {
+			throw new Error("the page would not build");
+		},
+		serveIntentHtml: async (request) => {
+			calls.push(request.changeName);
+			return ["http://192.0.2.10:4738/add-intent-edit-html/intent.html"];
+		},
+	});
+
+	await harness.run(payload(DISK_INTENT, { edit: (sections) => sections.map((s, i) => (i === 0 ? { ...s, value: "\\n- A1: 直した\\n" } : s)) }));
+
+	expect(calls).toEqual([]);
+	expect(harness.notices[0]?.message).toContain(INTENT_APPLY_HTML_FAILED_NOTICE);
+	expect(harness.notices[0]?.message).not.toContain("http://");
+});
+
 test("a page that would not rebuild keeps the intent and says something else", async () => {
 	const { changeRoot, intent } = await makeChange(DISK_INTENT);
 	const harness = commandHarness(changeRoot, {

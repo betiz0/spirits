@@ -36,6 +36,15 @@
  * announced as missing with both reasons. Only a save that *succeeded* takes a report out of the auto-save's
  * hands, and no path through it ends with nothing saved and nothing said.
  *
+ * A run whose own save succeeded also ends with that report back on the screen: `transcript.ts` reads the
+ * window's **save slot** (`pendingDisplay`), reads that file, and appends it as a session entry only a
+ * terminal draws. The slot is the run's scope: the save tool fills it, the boundary that ends the run
+ * spends it, and `agent_settled` clears it, so a save reaches exactly the screen of the run that made it
+ * — the deep verification's step being closed included. It takes the save tool's success alone, which is
+ * why the auto-save, an interrupted run, and a failed save get no block: those three already put their
+ * body on the screen (spec `verification-report-saving` /
+ * レポートを先に保存し保存済み本文をモード分担で表示する).
+ *
  * An interrupted run also marks its window as **waiting for the continuation** (design Decision 16): the
  * report the stopped run did not finish is owed by the next run that ends in the same window, whose answer
  * is filed as the next number even though the deep step closed long before it. A stopped run therefore does
@@ -104,7 +113,8 @@ import type { AutoSelectOutcome } from "./pin.ts";
 import { createVerifyPin } from "./pin.ts";
 import { registerVerifyTargetPrompt } from "./prompt.ts";
 import { createReportFile } from "./report-name.ts";
-import { createReportSaver } from "./save.ts";
+import { createReportSaver, type ReportSaver } from "./save.ts";
+import { registerVerifyReportTranscript } from "./transcript.ts";
 import { createVerifyReportSaveTool } from "./tool.ts";
 
 /** A save the nudge is waiting for, and how far the one-time nudge got. */
@@ -202,6 +212,21 @@ interface SaveWindow {
 	series: string;
 	/** Whether the auto-save has already run for this verification (design Decision 6: at most once). */
 	autoSaved: boolean;
+	/**
+	 * Where the model's own save last landed in the run now going on, or undefined when that run saved
+	 * nothing through the save tool — the run-end display's whole input.
+	 *
+	 * The field is the run's scope, not a key into one: written by a save, spent by the boundary that ends
+	 * the run, and cleared by `agent_settled` so a run the user stopped cannot leave its save for the next
+	 * run to display. A run that saved twice therefore gets one block, and it names the **last** file
+	 * because that is the report the verification stands on.
+	 *
+	 * Written only by the save tool's own success: the auto-save and the fallback that files a body the save
+	 * refused are spirits' writes, and their body is already on the screen, so putting them here would show
+	 * it twice (design Decision 3, spec `verification-report-saving` /
+	 * 保存に失敗した run は別ブロックを出さない).
+	 */
+	pendingDisplay: string | undefined;
 	/**
 	 * Whether the model's own save succeeded in this verification.
 	 *
@@ -526,6 +551,7 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		saveWindow = {
 			series,
 			autoSaved: false,
+			pendingDisplay: undefined,
 			modelSaved: false,
 			failedBody: undefined,
 			answer: undefined,
@@ -919,6 +945,9 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 
 	pi.on("agent_settled", async (event, ctx) => {
 		if (!wired) return;
+		// The run is over. Whatever its boundary did with the save slot — displayed it, was never reached
+		// because the user stopped the run, or found nothing to display — it is not the next run's to spend.
+		if (saveWindow !== undefined) saveWindow.pendingDisplay = undefined;
 		// A run the user stopped never reaches the settle boundary, so this is where its report is announced:
 		// a deep verification that got part-way still leaves its report on disk, and the verification stays
 		// open so a later run can save the completed report as the next number (spec 中断した run のレポートも
@@ -1046,12 +1075,25 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		return undefined;
 	});
 
+	/**
+	 * The save as the **tool** reaches it: the same writer, plus the run's display slot.
+	 *
+	 * Only this route fills the slot. `writeDeepReport` calls the bare saver, so an auto-save and the
+	 * fallback that files a body the save refused never appear as a run that saved, which is what keeps the
+	 * block off the three runs whose body the screen already shows (design Decision 3).
+	 */
+	const saveThroughTool: ReportSaver = async (body, changeName, prefix, storeId) => {
+		const result = await save(body, changeName, prefix, storeId);
+		if (result.kind === "ok" && saveWindow !== undefined) saveWindow.pendingDisplay = result.path;
+		return result;
+	};
+
 	pi.registerTool(
 		createVerifyReportSaveTool({
 			activePrefix: windowSeries,
 			pinned: pin.pinned,
 			storeId: pin.storeId,
-			save,
+			save: saveThroughTool,
 			onSaved: () => {
 				// The verification owns the fact that its report is on disk; the auto-save reads it from
 				// the window so it never depends on the obligation (design Decision 13). A report that
@@ -1095,6 +1137,25 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	// The same target, told to the verification itself: the section is raised only while a verifying
 	// step is open, and reads the pin and the auto-select outcome this registration holds.
 	registerVerifyTargetPrompt(pi, { phase: deps.phase, target: targetState });
+
+	// The report's run-end block, last: it reads the window above it and must not decide anything the save
+	// has not decided. Its failure is caught because a display is the one part of this layer a host can
+	// refuse without costing a report: a runtime without `registerEntryRenderer` keeps its tool, its
+	// auto-save, and its nudge, and simply shows the tool result's preview as it did before.
+	try {
+		registerVerifyReportTranscript(pi, {
+			// Reading the slot spends it: the boundary that asks is the end of the run that filled it, so the
+			// next run cannot display this one's report — and a report whose file has gone by the boundary is
+			// spent too, rather than surfacing one run late.
+			takeSavedPath: () => {
+				const path = saveWindow?.pendingDisplay;
+				if (saveWindow !== undefined) saveWindow.pendingDisplay = undefined;
+				return path;
+			},
+		});
+	} catch {
+		// No block, and nothing else changes.
+	}
 
 	// Everything the layer owns is in place: from here the handlers may act.
 	wired = true;

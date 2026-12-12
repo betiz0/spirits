@@ -84,7 +84,7 @@ spirits はインストール直後から使えるスキルを同梱します。
 
 - 同梱スキルは次の 4 つです。
   - `sprt-architecture-guards` は TypeScript リポジトリを実測し、アーキテクチャ規約の正本とそのリポジトリのテストランナーで動く検査を生成します。
-  - `sprt-opsx-intent` は propose の run の中で、新しい change を作った後、proposal の前に `intent.md` を書きます。手動起動では読むだけです。propose の run の終わりには、`intent.md` の全文を Markdown として TUI のトランスクリプトに 1 回出します (TUI のみ、1 つの propose で 1 回)。propose が正常に終わると `intent.md` と同じディレクトリに `intent.html` を書き、ブラウザで編集した全文を `/spirits-intent-apply` が LLM を経ずに `intent.md` へ戻します。
+  - `sprt-opsx-intent` は propose の run の中で、新しい change を作った後、proposal の前に `intent.md` を書きます。手動起動では読むだけです。propose の run の終わりには、`intent.md` の全文を Markdown として TUI のトランスクリプトに 1 回出します (TUI のみ、1 つの propose で 1 回)。propose が正常に終わると `intent.md` と同じディレクトリに `intent.html` を書き、ブラウザで編集した全文を `/spirits-intent-apply` が LLM を経ずに `intent.md` へ戻します。TUI では書き込み通知に表示された `http://<ip>:4738/<change>/intent.html` を開けます。待ち受けアドレスとポートは `SPIRITS_INTENT_HTML_ADDRESS` と `SPIRITS_INTENT_HTML_PORT` で設定でき、既定値は `0.0.0.0` と `4738` です。コンテナ内では表示される IP はコンテナのアドレスで、ホストへのポート公開は podman 側で設定します。
   - `sprt-opsx-verify-deep` は OpenSpec の変更を、既定の verify とは独立に深く検証(verify2)します。
   - `sprt-opsx-review-change` は `/opsx-apply` 開始前に OpenSpec の変更をレビューし、開始可否を YES/NO で判定します。
 - 同梱スキルは `/skill:sprt-architecture-guards` のように明示起動します。ほとんどの同梱スキルは `disable-model-invocation: true` を持つため、モデルが自動選択することはありません。`sprt-opsx-review-change` は例外で、モデルが自動選択することがあります。

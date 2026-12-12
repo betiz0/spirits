@@ -20,8 +20,13 @@ import {
 	VERIFY_REPORT_NOT_VERIFYING_REASON,
 	VERIFY_REPORT_PREFIXES,
 	VERIFY_REPORT_TEMP_PREFIX,
+	VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+	VERIFY_REPORT_TRANSCRIPT_HEADING,
 	VERIFY_REPORT_UNPINNED_NOTICE,
 	VERIFY_REPORT_UNPINNED_REASON,
+	INTENT_TRANSCRIPT_ENTRY_TYPE,
+	STEP_ENTRY_TYPE,
+	VERIFY_CONTINUATION_ENTRY_TYPE,
 	TOOL_NAME_VERIFY_REPORT_SAVE,
 	verifyReportAutoSaveFailedNotice,
 	verifyReportAutoSaveFailedStderrNotice,
@@ -97,6 +102,19 @@ test("the auto-save notice escapes a path with control characters", () => {
 	const said = verifyReportAutoSavedNotice("/plan/changes/al\u001bpha/d-verify1.md");
 	expect(said).not.toContain("\u001b");
 	expect(said).toContain("\\x1b");
+});
+
+// The run-end display is a custom session entry, and a type another record already uses would put one
+// layer's data through the other's renderer. The three named here are the entries whose data carries the
+// same `{ path | changeName, …, runId }` shape, so a swap between them would read as a plausible record.
+test("the report display names its own entry type and the one line it puts over the body", () => {
+	expect(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE).toBe("spirits_verify_report_transcript");
+	for (const other of [INTENT_TRANSCRIPT_ENTRY_TYPE, VERIFY_CONTINUATION_ENTRY_TYPE, STEP_ENTRY_TYPE]) {
+		expect(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE).not.toBe(other);
+	}
+	// The heading is one line, because it is drawn over the body rather than beside it.
+	expect(VERIFY_REPORT_TRANSCRIPT_HEADING).toBe("検証レポート");
+	expect(VERIFY_REPORT_TRANSCRIPT_HEADING).not.toContain("\n");
 });
 
 test("the temporary prefix matches neither report series", () => {

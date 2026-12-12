@@ -63,11 +63,11 @@ test("real repo: the host resolves to the pinned package, not to a source tree",
 }, 30_000);
 
 /**
- * The settings panel draws host widgets, so the command layer needs `@earendil-works/pi-tui`. The
- * routing layer picks models and never renders, so it keeps the narrower allowance it had. Both
- * directions are read out of one fixture that holds a legal import and an illegal one, because the
- * table only says something when the check can be shown agreeing with it (spec
- * `architecture-conventions`).
+ * The settings panel draws host widgets and the verification report's run-end block draws one too, so
+ * the command and verify layers need `@earendil-works/pi-tui`. The routing layer picks models and never
+ * renders, so it keeps the narrower allowance it had. Both directions are read out of one fixture that
+ * holds a legal import and an illegal one, because the table only says something when the check can be
+ * shown agreeing with it (spec `architecture-conventions`).
  */
 const PI_TUI_FIXTURE = join(import.meta.dir, "fixtures", "architecture", "layer-pi-tui");
 
@@ -83,6 +83,18 @@ test("commands may import pi-tui", async () => {
 	expect(report.violations.filter((violation) => violation.message.includes("src/commands/panel.ts"))).toEqual([]);
 	// The real repository carries the same allowance, because that is where the panel lives.
 	expect(loadRegistry(REAL_REGISTRY).data!.layers["spirits:commands"]).toContain("host:pi-tui");
+}, 30_000);
+
+// The verify layer draws the saved report at the run's end (`verify/transcript.ts`), and the host's
+// `pi-coding-agent` re-exports neither `Box` nor `Text` nor `Markdown`. Without this allowance the
+// display's own import is a layer violation.
+test("verify may import pi-tui", async () => {
+	const report = await piTuiFixtureReport();
+
+	expect(report.layerOf.get("packages/spirits/src/verify/report.ts")).toBe("spirits:verify");
+	expect(report.violations.filter((violation) => violation.message.includes("src/verify/report.ts"))).toEqual([]);
+	// The real repository carries the same allowance, because that is where the block is drawn.
+	expect(loadRegistry(REAL_REGISTRY).data!.layers["spirits:verify"]).toContain("host:pi-tui");
 }, 30_000);
 
 test("routing may not import pi-tui", async () => {

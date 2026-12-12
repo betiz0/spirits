@@ -13,6 +13,7 @@
 
 import { expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExecResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -22,11 +23,16 @@ import {
 	INTENT_EXTRA_REQUEST_LABEL,
 	INTENT_FENCE_MIN,
 	INTENT_HTML_FILE_NAME,
+	INTENT_HTML_LISTEN_FAILED_NOTICE,
+	ENV_INTENT_HTML_ADDRESS,
+	ENV_INTENT_HTML_PORT,
 	INTENT_LINE_LIMIT,
 	INTENT_SECTION_HEADINGS,
 	STEP_NAME_OPSX_PROPOSE,
 } from "../src/constants.ts";
 import { registerIntentHtml, renderIntentHtml } from "../src/harness/intent/html.ts";
+import type { ServeIntentHtml } from "../src/shared/intent-html-serving.ts";
+import { createIntentHtmlServer } from "../src/harness/intent/serve.ts";
 import { parseIntentSections, sha256Of } from "../src/shared/intent-document.ts";
 import { registerIntentTranscript } from "../src/harness/intent/transcript.ts";
 import { createIntentTargetTracker, type IntentStepPhase } from "../src/harness/intent/target.ts";
@@ -496,6 +502,7 @@ cwd?: string;
 	 * has to register the layer that watches the run. Turning it off is the degraded host of the last case.
 	 */
 	transcript?: boolean;
+	serveIntentHtml?: ServeIntentHtml;
 } = {}) {
 	const root = options.cwd ?? (await mkdtemp(path.join(tmpdir(), "spirits-intent-html-")));
 	const pi = new FakePi();
@@ -510,7 +517,11 @@ cwd?: string;
 		exec: (command, args, execOptions) => pi.exec(command, args, execOptions),
 	});
 	if (options.transcript !== false) registerIntentTranscript(asExtensionApi(pi), { tracker });
-	registerIntentHtml(asExtensionApi(pi), { tracker, resolveChangeRoot: resolverThrough(pi, root) });
+	registerIntentHtml(asExtensionApi(pi), {
+		tracker,
+		resolveChangeRoot: resolverThrough(pi, root),
+		serveIntentHtml: options.serveIntentHtml,
+	});
 	const notices: Array<{ message: string; type: string | undefined }> = [];
 	const ctx = fakeContext({
 		ui: fakeUi({ notify: (message: string, type?: "info" | "warning" | "error") => void notices.push({ message, type }) }),
@@ -564,6 +575,111 @@ test("a propose that ends cleanly writes the page and says so once", async () =>
 	// One notice, naming the file that was written, and the intent itself untouched.
 	expect(harness.notices).toEqual([{ message: expect.stringContaining(pageText(changeRoot)), type: "info" }]);
 	expect((await Bun.file(intent).text())).toBe(INTENT_FIXTURE);
+});
+
+test("the write notice includes the machine ip when serving", async () => {
+	const { root, changeRoot, intent } = await makeChange(INTENT_FIXTURE);
+	const calls: string[] = [];
+	const harness = await htmlHarness({
+		cwd: root,
+		serveIntentHtml: async (request) => {
+			calls.push(`${request.mode}:${request.changeName}`);
+			return ["http://192.0.2.10:4738/add-one/intent.html"];
+		},
+	});
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await proposeRun(harness, intent);
+
+	expect(calls).toEqual(["tui:add-one"]);
+	expect(harness.notices).toEqual([
+		{
+			message: expect.stringContaining("http://192.0.2.10:4738/add-one/intent.html"),
+			type: "info",
+		},
+	]);
+	expect(harness.notices[0]?.message).toContain(pageText(changeRoot));
+});
+
+test("a propose writes a page served by the real listener and lists each URL in the notice", async () => {
+	const { root, changeRoot, intent } = await makeChange(INTENT_FIXTURE);
+	const probe = createServer();
+	await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+	const address = probe.address();
+	const port = typeof address === "object" && address !== null ? address.port : 0;
+	await new Promise<void>((resolve) => probe.close(() => resolve()));
+	const serving = createIntentHtmlServer({
+		resolveChangeRoot: async () => ({ kind: "ok", changeRoot }),
+		env: { [ENV_INTENT_HTML_ADDRESS]: "0.0.0.0", [ENV_INTENT_HTML_PORT]: String(port) },
+		listAddresses: () => ["192.0.2.10", "198.51.100.7"],
+	});
+	const harness = await htmlHarness({ cwd: root, serveIntentHtml: serving.ensureStarted });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	try {
+		await proposeRun(harness, intent);
+
+		const response = await fetch(`http://127.0.0.1:${port}/add-one/intent.html`);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain("意図をブラウザで読めるようにする");
+		expect(await Bun.file(pageText(changeRoot)).exists()).toBe(true);
+		expect(harness.notices).toHaveLength(1);
+		expect(harness.notices[0]?.message).toContain(pageText(changeRoot));
+		expect(harness.notices[0]?.message).toContain(`http://192.0.2.10:${port}/add-one/intent.html`);
+		expect(harness.notices[0]?.message).toContain(`http://198.51.100.7:${port}/add-one/intent.html`);
+	} finally {
+		await serving.close();
+	}
+});
+
+test("a bind failure keeps the page and path notice without failing the propose", async () => {
+	const { root, changeRoot, intent } = await makeChange(INTENT_FIXTURE);
+	const probe = createServer();
+	await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+	const address = probe.address();
+	const port = typeof address === "object" && address !== null ? address.port : 0;
+	await new Promise<void>((resolve) => probe.close(() => resolve()));
+	const holder = createServer();
+	await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+	const serving = createIntentHtmlServer({
+		resolveChangeRoot: async () => ({ kind: "ok", changeRoot }),
+		env: { [ENV_INTENT_HTML_ADDRESS]: "127.0.0.1", [ENV_INTENT_HTML_PORT]: String(port) },
+		listAddresses: () => ["192.0.2.10"],
+	});
+	const harness = await htmlHarness({ cwd: root, serveIntentHtml: serving.ensureStarted });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	try {
+		await proposeRun(harness, intent);
+
+		expect(await Bun.file(pageText(changeRoot)).exists()).toBe(true);
+		expect(harness.pi.errors).toEqual([]);
+		expect(harness.notices).toHaveLength(2);
+		expect(harness.notices).toContainEqual({
+			message: expect.stringContaining(pageText(changeRoot)),
+			type: "info",
+		});
+		const pageNotice = harness.notices.find(({ message }) => message.includes(pageText(changeRoot)));
+		expect(pageNotice?.message).not.toContain("http://");
+		expect(harness.notices).toContainEqual({
+			message: INTENT_HTML_LISTEN_FAILED_NOTICE.replace("{address}", "127.0.0.1").replace("{port}", String(port)),
+			type: "warning",
+		});
+	} finally {
+		await serving.close();
+		await new Promise<void>((resolve) => holder.close(() => resolve()));
+	}
+});
+
+test("the write notice has no url when not serving", async () => {
+	const { root, changeRoot, intent } = await makeChange(INTENT_FIXTURE);
+	const harness = await htmlHarness({ cwd: root, serveIntentHtml: async () => [] });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await proposeRun(harness, intent);
+
+	expect(harness.notices).toEqual([{ message: expect.stringContaining(pageText(changeRoot)), type: "info" }]);
+	expect(harness.notices[0]?.message).not.toContain("http://");
 });
 
 test("a settle boundary alone writes nothing: the write waits for the run to be over", async () => {

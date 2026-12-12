@@ -41,6 +41,7 @@ import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
 import { registerIntentPrompt } from "./harness/intent/prompt.ts";
 import { registerIntentHtml, renderIntentHtml } from "./harness/intent/html.ts";
+import { DORMANT_SERVE_INTENT_HTML, registerIntentHtmlServing } from "./harness/intent/serve.ts";
 import { registerIntentTranscript } from "./harness/intent/transcript.ts";
 import { createIntentTargetTracker, type IntentTargetTracker } from "./harness/intent/target.ts";
 import { registerContinualHarness } from "./harness/install.ts";
@@ -258,13 +259,25 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		},
 	});
 
+	// One read-only listener is shared by the propose page and `/spirits-intent-apply`; its own optional
+	// registration owns the `session_shutdown` subscription, not the page layer's settle subscriptions.
+	const serveIntentHtml = optional(
+		"intent html serving",
+		() => registerIntentHtmlServing(pi, { resolveChangeRoot }),
+		() => DORMANT_SERVE_INTENT_HTML,
+	);
+
 	// The intent edit page, written when a propose run ends clean. It registers beside the display because
 	// it reads the tracker the display feeds and writes nothing of its own — a run the display could not
 	// watch is a run this layer has no target for either (design Decision 2). The tracker arrives as it
 	// stands here: undefined while the display has not finished registering, which leaves this layer
 	// subscribed to the settle boundaries and unable to name a file on them. Its failure costs the page
 	// alone: `intent.md` and the display are untouched, and no run is made to fail over a page.
-	optional("intent html", () => registerIntentHtml(pi, { tracker: intentTracker, resolveChangeRoot }), () => {});
+	optional(
+		"intent html",
+		() => registerIntentHtml(pi, { tracker: intentTracker, resolveChangeRoot, serveIntentHtml }),
+		() => {},
+	);
 
 	// `/spirits-role` and `/spirits-clear` are the command surface of the bundle: they reach the role, the
 	// step, and the conversation through documented host API, so they are registered on every load and
@@ -288,6 +301,7 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 			// (design Decision 11, d-verify2 S-1).
 			resolveChangeRoot,
 			renderIntentHtml,
+			serveIntentHtml,
 		}),
 	);
 

@@ -1,6 +1,6 @@
 # フィクスチャ規約正本
 
-ホスト公開パッケージ `@earendil-works/pi-tui` への依存を `commands` 層が許され `routing` 層が許されない表。テスト用の規約正本。
+ホスト公開パッケージ `@earendil-works/pi-tui` への依存を `commands` と `verify` の層が許され `routing` 層が許されない表。テスト用の規約正本。
 
 ```json registry:layers
 {
@@ -13,6 +13,12 @@
     "host:pi-coding-agent"
   ],
   "spirits:commands": [
+    "spirits:shared",
+    "spirits:routing",
+    "host:pi-coding-agent",
+    "host:pi-tui"
+  ],
+  "spirits:verify": [
     "spirits:shared",
     "spirits:routing",
     "host:pi-coding-agent",
@@ -38,6 +44,9 @@
   ],
   "spirits:commands": [
     "packages/spirits/src/commands/"
+  ],
+  "spirits:verify": [
+    "packages/spirits/src/verify/"
   ],
   "spirits:entry": [
     "packages/spirits/src/index.ts"

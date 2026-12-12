@@ -9,6 +9,8 @@
  * (design Decision 1).
  */
 import {
+	DEFAULT_INTENT_HTML_ADDRESS,
+	DEFAULT_INTENT_HTML_PORT,
 	DEFAULT_MEMORY_FILE_LINE_LIMIT,
 	DEFAULT_MEMORY_INJECTION_CHAR_LIMIT,
 	DEFAULT_MEMORY_PREVIEW_LINES,
@@ -18,6 +20,8 @@ import {
 	ACTION_GUARD_MODE_ENFORCE,
 	ENV_ACTION_GUARD,
 	ENV_BUNDLED_SKILLS,
+	ENV_INTENT_HTML_ADDRESS,
+	ENV_INTENT_HTML_PORT,
 	ENV_MEMORY_CHAR_LIMIT,
 	ENV_MEMORY_LINE_LIMIT,
 	ENV_MEMORY_PREVIEW_LINES,
@@ -104,6 +108,9 @@ function readEnabled(env: EnvLike, name: string): boolean {
 	return env[name] !== DISABLED_FLAG_VALUE;
 }
 
+/** The largest value a TCP port may hold. */
+const MAX_PORT = 65535;
+
 /**
  * Resolve the bash guard mode. Unlike the numeric limits, an unusable value is not a silent fallback
  * to "the loosest reading": only an exact match on one of {@link ACTION_GUARD_MODES} selects that
@@ -112,6 +119,36 @@ function readEnabled(env: EnvLike, name: string): boolean {
 export function readActionGuardMode(env: EnvLike): ActionGuardMode {
 	const raw = env[ENV_ACTION_GUARD];
 	return ACTION_GUARD_MODES.find((mode) => mode === raw) ?? ACTION_GUARD_MODE_ENFORCE;
+}
+
+/** Where the intent edit page is served, as the environment asks for it. */
+export interface IntentHtmlListen {
+	/** The address `listen` binds. `0.0.0.0` is every interface of the process's namespace. */
+	address: string;
+	/** The TCP port `listen` binds, between 1 and 65535. */
+	port: number;
+}
+
+/**
+ * Resolve the listen pair for the intent edit page (design Decision 2).
+ *
+ * A port that is unset, empty, not an integer, 0, below 1, or above 65535 falls back to
+ * {@link DEFAULT_INTENT_HTML_PORT} and says nothing: the read never notifies, the same way every other
+ * value in this file falls back. An address that is not empty is passed through as written, so a
+ * specific interface is reachable and anything the OS refuses becomes a listen failure rather than a
+ * silent change of interface.
+ */
+export function readIntentHtmlListen(env: EnvLike): IntentHtmlListen {
+	const rawPort = env[ENV_INTENT_HTML_PORT];
+	const parsedPort = rawPort !== undefined && /^[0-9]+$/u.test(rawPort) ? Number(rawPort) : Number.NaN;
+	const port = Number.isSafeInteger(parsedPort) && parsedPort >= 1 && parsedPort <= MAX_PORT
+		? parsedPort
+		: DEFAULT_INTENT_HTML_PORT;
+	const rawAddress = env[ENV_INTENT_HTML_ADDRESS];
+	return {
+		address: rawAddress === undefined || rawAddress === "" ? DEFAULT_INTENT_HTML_ADDRESS : rawAddress,
+		port,
+	};
 }
 
 /** Model target read from the settings file: `provider/id`, or a bare model id. */

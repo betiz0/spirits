@@ -4,8 +4,8 @@
  * `intent.md` is the intent and this file is its copy at one moment (spec 意図編集 HTML の作成). The page
  * lets a person read the scope before the artifacts are built on it, edit the four sections that are
  * theirs to edit, and hand the whole thing back through `/spirits-intent-apply` without an LLM reading
- * it in between. Nothing here writes back on its own: the page is a file opened over `file://`, and the
- * only way out of it is the text the person pastes.
+ * it in between. Nothing here writes back on its own: the page can be opened as a local `file://` file or
+ * served read-only to another browser, and the only way back is the text the person pastes.
  *
  * Three things make up the file, and the tests are shaped around them:
  *
@@ -39,6 +39,7 @@ import {
 	INTENT_SECTION_HEADINGS,
 } from "../../constants.ts";
 import type { ChangeRootAnswer } from "../../shared/change-root-answer.ts";
+import { intentHtmlNoticeWithUrls, type ServeIntentHtml } from "../../shared/intent-html-serving.ts";
 import { parseIntentSections, sha256Of } from "../../shared/intent-document.ts";
 import pasteSource from "./paste.js" with { type: "text" };
 import type { IntentTargetTracker } from "./target.ts";
@@ -315,6 +316,8 @@ export function registerIntentHtml(
 		tracker: IntentTargetTracker | undefined;
 		/** Where the `openspec` CLI says a change lives. Injected: verify is a sibling layer. */
 		resolveChangeRoot: (changeName: string) => Promise<ChangeRootAnswer>;
+		/** The listener the entry shares with `/spirits-intent-apply`. Optional for a read/write-only harness. */
+		serveIntentHtml?: ServeIntentHtml;
 	},
 ): void {
 	// The one slot this layer holds: the run whose last settle boundary ended clean, and so is the run a
@@ -338,7 +341,18 @@ export function registerIntentHtml(
 		if (ctx.mode !== EXTENSION_MODE_TUI) return undefined;
 		try {
 			const target = await writeIntentHtml(ctx.cwd, runId, { tracker, resolveChangeRoot: options.resolveChangeRoot });
-			if (target !== undefined) ctx.ui.notify(INTENT_HTML_NOTICE.replace("{path}", target), "info");
+			if (target !== undefined) {
+				const changeName = path.basename(path.dirname(target));
+				const urls = (await options.serveIntentHtml?.({
+					mode: ctx.mode,
+					changeName,
+					notify: (message, type) => ctx.ui.notify(message, type),
+				})) ?? [];
+				ctx.ui.notify(
+					intentHtmlNoticeWithUrls(INTENT_HTML_NOTICE.replace("{path}", target), urls),
+					"info",
+				);
+			}
 		} catch {
 			// Best-effort from end to end: no file, no notice, and the run that wrote the intent finishes
 			// as though this layer had not been registered.

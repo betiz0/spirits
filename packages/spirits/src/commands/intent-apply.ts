@@ -73,7 +73,7 @@ export interface IntentApplyPayload {
 
 /** What `/spirits-intent-apply` answers with: what it wrote, or why it wrote nothing. */
 export type IntentApplyResult =
-	| { kind: "applied"; notice: string; nextStep: string }
+	| { kind: "applied"; notice: string; nextStep: string; changeName: string }
 	/** `intent.md` is saved and only the page would not rebuild; the intent stays written (Decision 12). */
 	| { kind: "intent-saved-page-stale"; notice: string }
 	| IntentApplyRejection;
@@ -250,5 +250,10 @@ export async function applyIntentRevision(input: {
 		return { kind: "intent-saved-page-stale", notice: INTENT_APPLY_HTML_FAILED_NOTICE };
 	}
 
-	return { kind: "applied", notice: INTENT_APPLY_NOTICE, nextStep: INTENT_APPLY_NEXT_STEP.replace("{change}", payload.changeName) };
+	return {
+		kind: "applied",
+		notice: INTENT_APPLY_NOTICE,
+		nextStep: INTENT_APPLY_NEXT_STEP.replace("{change}", payload.changeName),
+		changeName: payload.changeName,
+	};
 }

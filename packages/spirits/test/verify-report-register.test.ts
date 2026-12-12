@@ -21,6 +21,7 @@ import {
 	VERIFY_CONTINUATION_ENTRY_TYPE,
 	VERIFY_REPORT_FAILED_BODY_RETRY_REASON,
 	VERIFY_REPORT_NOT_VERIFYING_REASON,
+	VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
 	VERIFY_REPORT_UNPINNED_NOTICE,
 	VERIFY_REPORT_UNSAVED_NOTICE,
 	VERIFY_TARGET_PROMPT_SECTION,
@@ -1618,4 +1619,81 @@ test("an unfriendly change name still gets its own fallback directory", async ()
 	}
 	expect((await readdir(base)).sort()).toEqual(["blocked", "state"]);
 	await rm(base, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// The per-run save record the run-end block reads (show-verify-report-at-run-end task 3.1).
+//
+// The record is the window's own save slot — the last path this run's own save wrote, spent by the
+// boundary that ends the run — and the block it feeds is what makes it observable. So each case below
+// reads the entries the layer appended instead of the field itself: the three properties are exactly the
+// three ways a block could come out wrong.
+// ---------------------------------------------------------------------------
+
+/** The report blocks this runtime appended, whichever run each belongs to. */
+function blocksOf(s: Setup): Array<{ customType: string; data: unknown }> {
+	return s.pi.entries.filter((entry) => entry.customType === VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE);
+}
+
+test("a run that saves twice keeps its last destination", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify alpha"), s.ctx);
+		expect((await saveThrough(s, "first report")).isError).toBeUndefined();
+		expect((await saveThrough(s, "final report")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "保存しました。" })]);
+		await settleBoundary(s);
+
+		// One block, and it names the run's **last** file: the earlier number stays on disk and on its own
+		// tool result, and the verification stands on the report written last.
+		expect(blocksOf(s)).toHaveLength(1);
+		expect(blocksOf(s)[0]?.data).toMatchObject({ path: join(s.dir, "verify2.md"), content: "final report" });
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("the next verification starts with no record of the run before it", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/opsx-verify alpha"), s.ctx);
+		expect((await saveThrough(s, "the first verification's report")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "保存しました。" })]);
+		await settleBoundary(s);
+		expect(blocksOf(s)).toHaveLength(1);
+
+		// Reopening the verification is a new window, and the window owns the save slot. Its boundary has
+		// nothing of its own to read back: a record that carried over would show the previous verification's
+		// file under a run that never saved, which is the one thing the block must never do.
+		await s.pi.fire("input", makeInputEvent("/opsx-verify beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "まだ保存していません" })]);
+		await settleBoundary(s);
+
+		expect(blocksOf(s)).toHaveLength(1);
+		expect(blocksOf(s)[0]?.data).toMatchObject({ path: join(s.dir, "verify1.md") });
+	} finally {
+		await s.dispose();
+	}
+});
+
+test("a failed save leaves no record even when the run's fallback filed the body", async () => {
+	const fallback = await mkdtemp(join(tmpdir(), "spirits-verify-run-record-"));
+	const s = await setup("tui", {
+		resolveChangeRoot: async () => ({ kind: "error", reason: "the openspec root is missing" }),
+		reportFallbackRoot: () => fallback,
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		expect((await saveThrough(s, "the body the model could not save")).isError).toBe(true);
+		await runEnded(s, [answer({ type: "text", text: "the answer that follows the failed save" })]);
+		await settleBoundary(s);
+
+		// The body really reached the disk, by spirits' own fallback write — and that write is not a save
+		// the run made, so the record stays empty and the block stays off a body already on screen.
+		expect(await Bun.file(join(fallback, "alpha", "d-verify1.md")).text()).toBe("the body the model could not save");
+		expect(blocksOf(s)).toEqual([]);
+	} finally {
+		await s.dispose();
+		await rm(fallback, { recursive: true, force: true });
+	}
 });

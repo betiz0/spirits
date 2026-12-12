@@ -1,0 +1,100 @@
+
+
+ 了解です。何かお手伝いできますか。
+
+
+ この変更を軽く検証して alpha SHOW-VR-DEFAULT
+
+
+
+ spirits_verify_report_save body="# VR-DEFAULT-FIRST\n\n- 中間の行 1\n- 中間の行 2\n- 中間の行 3\n- 中間の行 4\n- 中間の行 5\n- 中間の行 6\n- 中間の行 7\...
+ saved: /tmp/vr/run2/openspec/changes/alpha/verify1.md
+
+ # VR-DEFAULT-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ ... (13 more lines, ctrl+o to expand)
+
+
+ 保存しました。以上です。
+
+ 検証レポート /tmp/vr/run2/openspec/changes/alpha/verify1.md
+ VR-DEFAULT-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ - 中間の行 7
+ - 中間の行 8
+ - 中間の行 9
+ - 中間の行 10
+ - 中間の行 11
+ - 中間の行 12
+ - 中間の行 13
+ - 中間の行 14
+ - 中間の行 15
+ - 中間の行 16
+
+ VR-DEFAULT-LAST
+
+
+ [skill] sprt-opsx-verify-deep (ctrl+o to expand)
+
+
+
+ alpha SHOW-VR-DEEP
+
+
+
+ spirits_verify_report_save body="# VR-DEEP-FIRST\n\n- 中間の行 1\n- 中間の行 2\n- 中間の行 3\n- 中間の行 4\n- 中間の行 5\n- 中間の行 6\n- 中間の行 7\n- ...
+ saved: /tmp/vr/run2/openspec/changes/alpha/d-verify1.md
+
+ # VR-DEEP-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ ... (13 more lines, ctrl+o to expand)
+
+
+ 保存しました。以上です。
+
+ 検証レポート /tmp/vr/run2/openspec/changes/alpha/d-verify1.md
+ VR-DEEP-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ - 中間の行 7
+ - 中間の行 8
+ - 中間の行 9
+ - 中間の行 10
+ - 中間の行 11
+ - 中間の行 12
+ - 中間の行 13
+ - 中間の行 14
+ - 中間の行 15
+ - 中間の行 16
+
+ VR-DEEP-LAST
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/tmp/vr/run2
+↑8 ↓8 0.0%/128k (auto)                                                                                                                                                 (compat-fake) fake-model • medium
+[off]

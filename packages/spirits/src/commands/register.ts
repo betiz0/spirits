@@ -21,6 +21,7 @@ import { readIgnoredSettings, readRoutingSettings } from "../config.ts";
 import { deleteGlobalSettingsPathIfPresent, globalSettingsPathExists } from "./settings-store.ts";
 import type { RoleSettingsReader } from "./role-settings.ts";
 import type { RoutingSettings } from "../config.ts";
+import { intentHtmlNoticeWithUrls, type ServeIntentHtml } from "../shared/intent-html-serving.ts";
 import {
 	CLEAR_ENTRY_TYPE,
 	COMMAND_SPIRITS_CLEAR,
@@ -161,6 +162,8 @@ export interface ManagedCommandsDeps {
 	 */
 	resolveChangeRoot?: (changeName: string) => Promise<ChangeRootAnswer>;
 	renderIntentHtml?: (html: { changeName: string; content: string; sha256: string }) => string;
+	/** The listener shared with the propose page writer; called only after apply rebuilt the page. */
+	serveIntentHtml?: ServeIntentHtml;
 	/**
 	 * The clocks of the step-start confirmation, in milliseconds.
 	 *
@@ -553,7 +556,15 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			});
 			switch (result.kind) {
 				case "applied": {
-					ctx.ui.notify(result.notice, "info");
+					const urls =
+						ctx.mode === EXTENSION_MODE_TUI
+							? (await deps.serveIntentHtml?.({
+									mode: ctx.mode,
+									changeName: result.changeName,
+									notify: (message, type) => ctx.ui.notify(message, type),
+								})) ?? []
+							: [];
+					ctx.ui.notify(intentHtmlNoticeWithUrls(result.notice, urls), "info");
 					// The next step is put in front of the person and never sent for them: the plan artifacts
 					// come after the intent, and running that update is their call.
 					ctx.ui.setEditorText(result.nextStep);

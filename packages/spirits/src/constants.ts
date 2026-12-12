@@ -1432,6 +1432,33 @@ export const OPENSPEC_CLI_TIMEOUT_REASON = "the openspec CLI did not answer befo
 export const INTENT_TRANSCRIPT_ENTRY_TYPE = "spirits_intent_transcript";
 
 // ---------------------------------------------------------------------------
+// Verify report transcript (検証レポートの run 終端表示)
+// ---------------------------------------------------------------------------
+
+/**
+ * Custom session entry type carrying one displayed verification report. pi keeps custom entries out of
+ * the LLM context, so this is display data only and never becomes a context message. Only a terminal
+ * session ever carries one: the RPC, print, and json modes append nothing.
+ *
+ * Data shape: `{ path, content }`. `path` is the file the model's own save wrote, `content` is that file
+ * read back at the run's end, so what the screen shows is what the disk held at that moment. Nothing keys
+ * the entry to a run: the record that decides whether to append is the window's save slot, which the
+ * boundary that ends the run spends, so a run appends at most one and no run appends another's. An
+ * auto-save, an interrupted run, and a failed save write no entry of this type, because their body is
+ * already on the screen (spec `verification-report-saving` /
+ * レポートを先に保存し保存済み本文をモード分担で表示する).
+ */
+export const VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE = "spirits_verify_report_transcript";
+
+/**
+ * The block's first line, written before the saved report's path.
+ *
+ * The intent display names only its file; a report needs the word too, because the block lands after a
+ * run whose answer was the verification's prose and the two read alike without a label.
+ */
+export const VERIFY_REPORT_TRANSCRIPT_HEADING = "検証レポート";
+
+// ---------------------------------------------------------------------------
 // Intent edit HTML (`intent.html` and `/spirits-intent-apply`)
 // ---------------------------------------------------------------------------
 
@@ -1495,6 +1522,45 @@ export const INTENT_APPLY_SHA_PREFIX = "sha256: ";
 
 /** Sent once after `intent.html` is written: it carries the path of the file, in place of `{path}`. */
 export const INTENT_HTML_NOTICE = "spirits: intent edit page written to {path}";
+
+/**
+ * The line appended to a notice that can point at a served page: one URL per line, in place of `{urls}`.
+ *
+ * It is a second line rather than a rewrite of {@link INTENT_HTML_NOTICE} and {@link INTENT_APPLY_NOTICE}, so
+ * a notice the runtime is not serving keeps the words it always had.
+ */
+export const INTENT_HTML_URL_NOTICE = "spirits: open it from a browser at:\n{urls}";
+
+/**
+ * Default address the intent edit page is served on when `SPIRITS_INTENT_HTML_ADDRESS` is unset or unusable.
+ *
+ * `0.0.0.0` is every interface of the process's network namespace, which is what lets a browser on another
+machine reach the page; a container sees its own interfaces, not the host's.
+ */
+export const DEFAULT_INTENT_HTML_ADDRESS = "0.0.0.0";
+
+/**
+ * Default port the intent edit page is served on. Set via {@link ENV_INTENT_HTML_PORT}.
+ *
+ * Above 1024 (no privileged bind), and not one of the ports a development server usually takes
+ * (3000, 5173, 8080, 8000, 9229), so the README can name it.
+ */
+export const DEFAULT_INTENT_HTML_PORT = 4738;
+
+/** Environment variable overriding {@link DEFAULT_INTENT_HTML_ADDRESS}. */
+export const ENV_INTENT_HTML_ADDRESS = "SPIRITS_INTENT_HTML_ADDRESS";
+
+/** Environment variable overriding {@link DEFAULT_INTENT_HTML_PORT}. */
+export const ENV_INTENT_HTML_PORT = "SPIRITS_INTENT_HTML_PORT";
+
+/**
+ * Sent once per server when the page cannot be served because the address and port would not listen.
+ *
+ * `{address}` and `{port}` are the configured pair. The write itself has already happened, so the notice
+ * sends the person to the file rather than undoing anything (spec `opsx-intent` / ポートが使われているときの配信).
+ */
+export const INTENT_HTML_LISTEN_FAILED_NOTICE =
+	"spirits: the intent edit page is not served: {address}:{port} is already in use or cannot be listened on. The page is written to the change directory; open the file directly, or free the port and /reload.";
 
 /** Sent when the revision marker of a pasted text does not match the `intent.md` on disk. */
 export const INTENT_HTML_STALE_NOTICE =

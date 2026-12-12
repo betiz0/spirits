@@ -1,0 +1,100 @@
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ ... (13 more lines, ctrl+o to expand)
+
+
+ 保存しました。以上です。
+
+ 検証レポート /tmp/vr/run2/openspec/changes/alpha/d-verify1.md
+ VR-DEEP-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ - 中間の行 7
+ - 中間の行 8
+ - 中間の行 9
+ - 中間の行 10
+ - 中間の行 11
+ - 中間の行 12
+ - 中間の行 13
+ - 中間の行 14
+ - 中間の行 15
+ - 中間の行 16
+
+ VR-DEEP-LAST
+
+
+ [skill] sprt-opsx-verify-deep (ctrl+o to expand)
+
+
+
+ beta SHOW-VR-AUTO
+
+
+ VR-AUTO-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ - 中間の行 7
+ - 中間の行 8
+ - 中間の行 9
+ - 中間の行 10
+ - 中間の行 11
+ - 中間の行 12
+ - 中間の行 13
+ - 中間の行 14
+ - 中間の行 15
+ - 中間の行 16
+
+ VR-AUTO-LAST
+
+ spirits: the verification report was saved automatically to /tmp/vr/run2/openspec/changes/beta/d-verify1.md.
+
+
+ [skill] sprt-opsx-verify-deep (ctrl+o to expand)
+
+
+
+ alpha SHOW-VR-ABORT
+
+
+ VR-PARTIAL-FIRST
+
+ - 中間の行 1
+ - 中間の行 2
+ - 中間の行 3
+ - 中間の行 4
+ - 中間の行 5
+ - 中間の行 6
+ - 中間の行 7
+ - 中間の行 8
+ - 中間の行 9
+ - 中間の行 10
+ - 中間の行 11
+ - 中間の行 12
+ - 中間の行 13
+ - 中間の行 14
+ - 中間の行 15
+ - 中間の行 16
+
+ VR-PARTIAL-LAST
+
+ Operation aborted
+
+ spirits: the verification run was interrupted; its report was saved to /tmp/vr/run2/openspec/changes/alpha/d-verify2.md.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/tmp/vr/run2
+↑10 ↓10 4.0%/128k (auto)                                                                                                                                               (compat-fake) fake-model • medium
+[off]
