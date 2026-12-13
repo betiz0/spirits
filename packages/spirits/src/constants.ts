@@ -571,6 +571,12 @@ export const STEP_NAME_OPSX_PROPOSE = "opsx-propose";
 export const STEP_NAME_OPSX_VERIFY = "opsx-verify";
 export const STEP_NAME_VERIFY_DEEP = "sprt-opsx-verify-deep";
 
+/**
+ * The review step, named once for the two places that key off it: its own entry below and the run-end
+ * write of `review.html` (`harness/review/html.ts`), which writes only for a run this step opened.
+ */
+export const REVIEW_STEP_NAME = "sprt-opsx-review-change";
+
 /** The workflow steps spirits routes, in the order the settings list shows them. */
 export const STEP_DEFINITIONS: readonly StepDefinition[] = [
 	{ name: STEP_NAME_OPSX_PROPOSE, starters: [`/${STEP_NAME_OPSX_PROPOSE}`, "/skill:openspec-propose"], continuing: true },
@@ -589,7 +595,12 @@ export const STEP_DEFINITIONS: readonly StepDefinition[] = [
 	{ name: "opsx-update", starters: ["/opsx-update", "/skill:openspec-update-change"], continuing: true },
 	{ name: "opsx-explore", starters: ["/opsx-explore", "/skill:openspec-explore"], continuing: true },
 	{ name: "opsx-onboard", starters: ["/opsx-onboard", "/skill:openspec-onboard"], continuing: true },
-	{ name: "sprt-opsx-review-change", starters: ["/skill:sprt-opsx-review-change"], defaultRole: MODEL_ROLE_STRONG, continuing: false },
+	{
+		name: REVIEW_STEP_NAME,
+		starters: [`/skill:${REVIEW_STEP_NAME}`],
+		defaultRole: MODEL_ROLE_STRONG,
+		continuing: false,
+	},
 	{
 		name: STEP_NAME_VERIFY_DEEP,
 		starters: [`/skill:${STEP_NAME_VERIFY_DEEP}`],
@@ -1639,6 +1650,76 @@ export const INTENT_APPLY_HTML_FAILED_NOTICE =
  */
 export const INTENT_APPLY_NEXT_STEP =
 	"/opsx-update {change} intent.md を改訂したので、proposal・design・specs・tasks を新しい intent.md に合わせて直す";
+
+// ---------------------------------------------------------------------------
+// Review result HTML (`review.html`)
+// ---------------------------------------------------------------------------
+
+/**
+ * The generated review page, written into the change directory it reviews.
+ *
+ * It is a copy of one run's answer, not a report file: the review skill's Markdown stays what the run
+ * said, and this page is what makes that answer readable and answerable in a browser
+ * (spec `opsx-review-html` / レビュー結果 HTML の作成).
+ */
+export const REVIEW_HTML_FILE_NAME = "review.html";
+
+/** Sent once after `review.html` is written, with the path of the file in place of `{path}`. */
+export const REVIEW_HTML_NOTICE = "spirits: review page written to {path}";
+
+/**
+ * Sent when a review run ends and this layer cannot name the change to write into.
+ *
+ * Two readings end here, and they are one notice rather than two: an input with no first argument, and a
+ * name the `openspec` CLI will not resolve (archived, misspelled, or no CLI). No path is offered because
+ * there is none to offer (spec `opsx-review-html` / 対象の一致).
+ */
+export const REVIEW_TARGET_UNRESOLVED_NOTICE =
+	"spirits: the review page was not written: this run names no change the openspec CLI resolves.";
+
+/**
+ * The command a review text opens with, ahead of the change name.
+ *
+ * A review text is pasted into the same input field a command is typed into, so its first line has to be
+ * the command word and the change name — anything else arrives as prose. It lives here rather than in
+ * `harness/review/paste.js` for the same reason {@link COMMAND_SPIRITS_INTENT_APPLY} does: that file is
+ * what the browser runs and it can import nothing, so a copy of a product string there could outlive the
+ * command it names (d-verify2 W-3).
+ */
+export const REVIEW_UPDATE_COMMAND = "/skill:openspec-update-change";
+
+/** The shortest quotation fence a review text will write around free input, in backticks. */
+export const REVIEW_FENCE_MIN = 3;
+
+/** The label above the free-input field that stands in for an option of its own. */
+export const REVIEW_OWN_IDEA_LABEL = "自分の案";
+
+/** The label above the per-question supplement field. */
+export const REVIEW_SUPPLEMENT_LABEL = "補足";
+
+/** The label above the one field that speaks to the whole change rather than to one question. */
+export const REVIEW_GLOBAL_INSTRUCTION_LABEL = "全体への指示";
+
+/**
+ * The sentences every review text ends with, in the order the page writes them.
+ *
+ * They are the product's words and not the browser's: `paste.js` holds no product string and takes these
+ * from its caller (d-verify2 W-3), so a wording change lands here and reaches both the page and the test
+ * that imports the same file. Each one closes a way an update could go wider or deeper than the answer.
+ */
+export const REVIEW_TEMPLATE_CONSTRAINTS: readonly string[] = [
+	"選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。",
+	"この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。",
+	"範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。",
+	"intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。",
+	"git 操作・openspec archive・openspec sync はしない。",
+];
+
+/** The heading the list of mechanical findings is written under in a review text. */
+export const REVIEW_TEMPLATE_MECHANICAL_HEADING = "機械的な指摘";
+
+/** Shown instead of a text when no question, mechanical finding, or global instruction has an answer. */
+export const REVIEW_TEMPLATE_NOTHING = "反映するものはありません。";
 
 // ---------------------------------------------------------------------------
 // Change name completion (`%` in the input field)

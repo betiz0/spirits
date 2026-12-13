@@ -15,12 +15,23 @@ import { INTENT_HTML_URL_NOTICE } from "../constants.ts";
 /** The notice levels the host's `ui.notify` accepts. */
 export type IntentHtmlNoticeLevel = "info" | "warning" | "error";
 
+/**
+ * Which of the two pages of a change directory a call is about: the intent page and the review page.
+ *
+ * The server answers both from one listener under the same rule (design Decision 2), so a request names
+ * the page rather than a file path, which is the thing that would have to be guarded if it arrived from
+ * outside.
+ */
+export type IntentHtmlPage = "intent" | "review";
+
 /** What a caller tells the server when a page has just been written. */
 export interface IntentHtmlServeRequest {
 	/** The host's session mode. Only the interactive terminal is served. */
 	mode: string;
 	/** The change whose page the write just made, which is the only path the server answers. */
 	changeName: string;
+	/** Which page of that directory was written, which decides the URL handed back. */
+	page: IntentHtmlPage;
 	/**
 	 * Where the one-per-server listen notice goes.
 	 *

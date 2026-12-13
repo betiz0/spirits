@@ -346,6 +346,7 @@ export function registerIntentHtml(
 				const urls = (await options.serveIntentHtml?.({
 					mode: ctx.mode,
 					changeName,
+					page: "intent",
 					notify: (message, type) => ctx.ui.notify(message, type),
 				})) ?? [];
 				ctx.ui.notify(

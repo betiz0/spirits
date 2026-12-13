@@ -18,12 +18,14 @@ import {
 	ENV_INTENT_HTML_PORT,
 	INTENT_HTML_FILE_NAME,
 	INTENT_HTML_LISTEN_FAILED_NOTICE,
+	REVIEW_HTML_FILE_NAME,
 } from "../src/constants.ts";
 import {
 	type IntentHtmlServer,
 	createIntentHtmlServer,
 	registerIntentHtmlServing,
 } from "../src/harness/intent/serve.ts";
+import type { IntentHtmlPage } from "../src/shared/intent-html-serving.ts";
 import { asExtensionApi } from "./host/fake-pi.ts";
 import { FakePi } from "./routing/fake-pi.ts";
 
@@ -81,12 +83,15 @@ async function makeChange(options: {
 	root: string;
 	change: string;
 	html?: string | undefined;
+	/** The review page's body, written beside the intent page when the case wants one. */
+	review?: string | undefined;
 	/** What `intent.html` is instead of a regular file, when the case wants something else. */
 	kind?: "directory" | "symlink" | "fifo";
 }): Promise<{ changeRoot: string; page: string }> {
 	const changeRoot = path.join(options.root, "openspec", "changes", options.change);
 	const page = path.join(changeRoot, INTENT_HTML_FILE_NAME);
 	await mkdir(changeRoot, { recursive: true });
+	if (options.review !== undefined) await writeFile(path.join(changeRoot, REVIEW_HTML_FILE_NAME), options.review, "utf8");
 	if (options.kind === "directory") {
 		await mkdir(page, { recursive: true });
 	} else if (options.kind === "symlink") {
@@ -125,7 +130,7 @@ async function serveHarness(options: {
 	server: IntentHtmlServer;
 	port: number;
 	notices: Array<{ message: string; type: string | undefined }>;
-	start: (changeName: string, mode?: string) => Promise<readonly string[]>;
+	start: (changeName: string, mode?: string, page?: IntentHtmlPage) => Promise<readonly string[]>;
 }> {
 	const port = options.port ?? (await freePort());
 	const notices: Array<{ message: string; type: string | undefined }> = [];
@@ -137,10 +142,11 @@ async function serveHarness(options: {
 		},
 		listAddresses: () => options.addresses ?? ["192.0.2.10"],
 	});
-	const start = (changeName: string, mode = "tui") =>
+	const start = (changeName: string, mode = "tui", page: IntentHtmlPage = "intent") =>
 		server.ensureStarted({
 			mode,
 			changeName,
+			page,
 			notify: (message, type) => void notices.push({ message, type }),
 		});
 	return { server, port, notices, start };
@@ -488,7 +494,7 @@ test("session shutdown closes the server", async () => {
 	const { changeRoot } = await makeChange({ root, change: "add-one", html: "<!doctype html><p>one</p>" });
 	const port = await freePort();
 	const pi = new FakePi();
-	const serve = registerIntentHtmlServing(asExtensionApi(pi), {
+	const served = registerIntentHtmlServing(asExtensionApi(pi), {
 		resolveChangeRoot: resolverFor({ "add-one": changeRoot }),
 		env: {
 			[ENV_INTENT_HTML_ADDRESS]: "127.0.0.1",
@@ -496,7 +502,7 @@ test("session shutdown closes the server", async () => {
 		},
 		listAddresses: () => [],
 	});
-	await serve({ mode: "tui", changeName: "add-one", notify: () => {} });
+	await served.ensureStarted({ mode: "tui", changeName: "add-one", page: "intent", notify: () => {} });
 
 	expect(await reachable(port)).toBe(true);
 	// pi hands `session_shutdown` its own event and a context; the subscription reads neither.
@@ -519,12 +525,12 @@ test("the listening server does not keep the process alive", async () => {
 		child,
 		[
 			`import { registerIntentHtmlServing } from ${JSON.stringify(serveModule)};`,
-			"const serve = registerIntentHtmlServing({ on: () => {} }, {",
+			"const server = registerIntentHtmlServing({ on: () => {} }, {",
 			`  resolveChangeRoot: async () => ({ kind: "ok", changeRoot: ${JSON.stringify(changeRoot)} }),`,
 			`  env: { SPIRITS_INTENT_HTML_ADDRESS: "127.0.0.1", SPIRITS_INTENT_HTML_PORT: ${JSON.stringify(String(port))} },`,
 			"  listAddresses: () => [],",
 			"});",
-			'const urls = await serve({ mode: "tui", changeName: "add-one", notify: () => {} });',
+			'const urls = await server.ensureStarted({ mode: "tui", changeName: "add-one", page: "intent", notify: () => {} });',
 			'if (urls.length !== 1) throw new Error("the child did not start the server");',
 			"",
 		].join("\n"),
@@ -546,4 +552,121 @@ test("the listening server does not keep the process alive", async () => {
 	}
 
 	expect(exited).toBe(0);
+});
+
+// ---------------------------------------------------------------------------
+// 2.2 the second page: `review.html`, answered by the same listener as `intent.html` (design Decision 2)
+// ---------------------------------------------------------------------------
+
+test("the default settings answer the review page", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "spirits-serve-review-"));
+	const { changeRoot } = await makeChange({
+		root,
+		change: "add-one",
+		html: "<!doctype html><p>intent</p>",
+		review: "<!doctype html><p>review body</p>",
+	});
+	// Nothing named by the case but a port: the default address `0.0.0.0`, which is what a session that set
+	// neither `SPIRITS_INTENT_HTML_ADDRESS` nor `SPIRITS_INTENT_HTML_PORT` binds (spec 既定の設定で返る).
+	const { server, port, start } = await serveHarness({ directories: { "add-one": changeRoot } });
+
+	expect(await start("add-one", "tui", "review")).toEqual([`http://192.0.2.10:${port}/add-one/review.html`]);
+	const response = await rawExchange(port, "GET", "/add-one/review.html");
+
+	expect(statusOf(response)).toBe(200);
+	expect(response.toLowerCase()).toContain("content-type: text/html; charset=utf-8");
+	expect(response.toLowerCase()).toContain("cache-control: no-store");
+	expect(bodyOf(response)).toBe("<!doctype html><p>review body</p>");
+	await server.close();
+});
+
+test("the review page answers HEAD and a query string like the intent page", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "spirits-serve-review-head-"));
+	const { changeRoot, page } = await makeChange({
+		root,
+		change: "add-one",
+		html: "<!doctype html><p>intent</p>",
+		review: "<!doctype html><p>first</p>",
+	});
+	const review = path.join(path.dirname(page), REVIEW_HTML_FILE_NAME);
+	const { server, port, start } = await serveHarness({ directories: { "add-one": changeRoot }, address: "127.0.0.1" });
+	await start("add-one", "tui", "review");
+
+	const got = await rawExchange(port, "GET", "/add-one/review.html?x=1");
+	const head = await rawExchange(port, "HEAD", "/add-one/review.html");
+
+	expect(statusOf(got)).toBe(200);
+	expect(bodyOf(got)).toBe("<!doctype html><p>first</p>");
+	expect(statusOf(head)).toBe(200);
+	expect(bodyOf(head)).toBe("");
+
+	// A rewrite is what the next read returns: the page is a view of the file, not a copy of a response.
+	await writeFile(review, "<!doctype html><p>second</p>", "utf8");
+	expect(bodyOf(await rawExchange(port, "GET", "/add-one/review.html"))).toContain("second");
+	await server.close();
+});
+
+test("one listener answers both pages of a change", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "spirits-serve-review-both-"));
+	const { changeRoot } = await makeChange({
+		root,
+		change: "add-one",
+		html: "<!doctype html><p>intent</p>",
+		review: "<!doctype html><p>review</p>",
+	});
+	const { server, port, start } = await serveHarness({ directories: { "add-one": changeRoot }, address: "127.0.0.1" });
+
+	expect(await start("add-one")).toEqual([`http://127.0.0.1:${port}/add-one/intent.html`]);
+
+	// One rule for both pages: the same listener, the same path shape, and the same headers.
+	const intent = await rawExchange(port, "GET", "/add-one/intent.html");
+	const review = await rawExchange(port, "GET", "/add-one/review.html");
+
+	expect(bodyOf(intent)).toContain("intent");
+	expect(bodyOf(review)).toContain("review");
+	for (const response of [intent, review]) {
+		expect(statusOf(response)).toBe(200);
+		expect(response.toLowerCase()).toContain("content-type: text/html; charset=utf-8");
+		expect(response.toLowerCase()).toContain("cache-control: no-store");
+	}
+	await server.close();
+});
+
+test("a missing or non-regular review page is 404 and the other names still are", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "spirits-serve-review-kinds-"));
+	const { changeRoot } = await makeChange({ root, change: "add-one", html: "<!doctype html><p>intent</p>", review: "<!doctype html><p>review</p>" });
+	await symlink(path.join(root, "outside.html"), path.join(changeRoot, "linked.html"));
+	await writeFile(path.join(root, "outside.html"), "<!doctype html><p>outside</p>", "utf8");
+	const { server, port, start } = await serveHarness({ directories: { "add-one": changeRoot }, address: "127.0.0.1" });
+	await start("add-one", "tui", "review");
+
+	for (const target of ["/gone/review.html", "/add-one/nope.html", "/add-one/intent.md", "/add-one/proposal.md", "/add-one/", "/add-one/"] ) {
+		expect(statusOf(await rawExchange(port, "GET", target)), target).toBe(404);
+	}
+	// A directory is not a page either: the change name itself answers nothing.
+	expect(statusOf(await rawExchange(port, "GET", "/add-one"))).toBe(404);
+	await server.close();
+});
+
+test("servedUrls reads a listening server and starts nothing", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "spirits-serve-review-read-only-"));
+	const { changeRoot } = await makeChange({
+		root,
+		change: "add-one",
+		html: "<!doctype html><p>intent</p>",
+		review: "<!doctype html><p>review</p>",
+	});
+	// Nothing is bound, and reading the URLs does not bind it.
+	const idle = await serveHarness({ directories: { "add-one": changeRoot }, address: "127.0.0.1" });
+	expect(idle.server.servedUrls("add-one", "intent")).toEqual([]);
+	expect(idle.server.servedUrls("add-one", "review")).toEqual([]);
+	expect(await reachable(idle.port)).toBe(false);
+	await idle.server.close();
+
+	const listening = await serveHarness({ directories: { "add-one": changeRoot }, address: "127.0.0.1" });
+	await listening.start("add-one");
+	// A listener that bound answers both pages, and reading them started nothing new.
+	expect(listening.server.servedUrls("add-one", "review")).toEqual([`http://127.0.0.1:${listening.port}/add-one/review.html`]);
+	expect(listening.server.servedUrls("add-one", "intent")).toEqual([`http://127.0.0.1:${listening.port}/add-one/intent.html`]);
+	await listening.server.close();
 });

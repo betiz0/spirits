@@ -561,6 +561,7 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 							? (await deps.serveIntentHtml?.({
 									mode: ctx.mode,
 									changeName: result.changeName,
+									page: "intent",
 									notify: (message, type) => ctx.ui.notify(message, type),
 								})) ?? []
 							: [];

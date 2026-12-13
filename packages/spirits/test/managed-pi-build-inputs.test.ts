@@ -110,6 +110,25 @@ test("the bundle carries the paste builder's body, not only its name", async () 
 	}
 }, 60_000);
 
+// The review page is built the same way (design Decision 5 of `add-review-html`): `harness/review/paste.js`
+// travels as a source string and runs in the browser. The two lines below belong to no other file, so their
+// presence proves the review builder's body — not merely a call to it — is inside the bundle.
+test("the bundle carries the review paste builder's body, not only its name", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-review-paste-"));
+	try {
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const bundle = await readFile(built.bundlePath, "utf8");
+
+		// The wiring check `reviewForm` does on the template it is handed.
+		expect(bundle).toContain('typeof template.ownIdeaLabel !== "string"');
+		// The sentence that decides there is nothing to send: an empty page answers no question, lists no
+		// mechanical finding, and carries no instruction.
+		expect(bundle).toContain(`if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };`);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 60_000);
+
 test("the version check rejects a bundle built for another version", () => {
 	const bundle = `const version = "0.7.0"; export const line = () => version;`;
 	const manifest = firstSupportedManifest({

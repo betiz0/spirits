@@ -45,7 +45,7 @@
 {
   "spirits:repl": ["packages/spirits/src/repl/"],
   "spirits:rlm": ["packages/spirits/src/rlm/"],
-  "spirits:harness": ["packages/spirits/src/harness/"],
+  "spirits:harness": ["packages/spirits/src/harness/", "packages/spirits/src/harness/review/"],
   "spirits:todo": ["packages/spirits/src/todo/"],
   "spirits:update": ["packages/spirits/src/update/"],
   "spirits:routing": ["packages/spirits/src/routing/"],

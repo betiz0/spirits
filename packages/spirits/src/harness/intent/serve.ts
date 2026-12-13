@@ -1,21 +1,24 @@
 /**
- * The read-only server that puts `intent.html` in a browser on another machine.
+ * The read-only server that puts a change directory's pages in a browser on another machine.
  *
- * The page is written to the change directory, so a browser on this machine could open the file. A person
+ * Both pages are written into the change directory, so a browser on this machine could open them. A person
  * who is SSH'd in from their own PC, and an Android phone on a VPN, cannot: `localhost` is their own
- * loopback. This server binds an address and port on the machine spirits runs on and answers one path,
- * `GET /<change>/intent.html`, with the file as it stands at that moment (spec `opsx-intent` /
- * 意図編集 HTML の取得).
+ * loopback. This server binds an address and port on the machine spirits runs on and answers two paths,
+ * `GET /<change>/intent.html` and `GET /<change>/review.html`, with the file as it stands at that moment
+ * (spec `opsx-intent` / 意図編集 HTML の取得, `opsx-review-html` / レビュー結果 HTML の取得).
  *
- * Four rules shape the file:
+ * Five rules shape the file:
  *
- * - one server per extension load, started on the first page written after it was constructed, never
- *   before, and only for the interactive terminal. The entry builds it once and hands the same
+ * - one server per extension load, started on the first intent page written after it was constructed,
+ *   never before, and only for the interactive terminal. The entry builds it once and hands the same
  *   `ensureStarted` to the page layer and to the command surface, so a second write reuses the listener;
- * - the URL never becomes a file path. The path is split into two segments, the second has to be
- *   `intent.html`, and the only file read is the one joined onto the directory the `openspec` CLI named
+ * - both pages are answered by the same rule, and a review never starts a listener of its own. The review
+ *   page borrows the listener an intent write opened, which is the only place either page is served
+ *   (design Decision 2);
+ * - the URL never becomes a file path. The path is split into two segments, the second has to be one of
+ *   those two names, and the only file read is the one joined onto the directory the `openspec` CLI named
  *   for the change. `.`, `..`, a decoded separator, and a backslash are refused before the CLI is asked,
- *   and a `intent.html` that is not a regular file (a directory, a symlink) is a 404;
+ *   and a page that is not a regular file (a directory, a symlink) is a 404;
  * - the CLI is asked on every request and its answer is never kept, so a change that moved or was
  *   archived stops being served rather than continuing to answer from a remembered directory;
  * - the listen pair is read once, when the first write starts the server, and a pair that would not bind
@@ -23,8 +26,6 @@
  *   listener from holding the process open on its own.
  */
 
-import { constants as fsConstants } from "node:fs";
-import { open } from "node:fs/promises";
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
@@ -35,9 +36,11 @@ import {
 	EXTENSION_MODE_TUI,
 	INTENT_HTML_FILE_NAME,
 	INTENT_HTML_LISTEN_FAILED_NOTICE,
+	REVIEW_HTML_FILE_NAME,
 } from "../../constants.ts";
+import { readRegularFile } from "../../shared/regular-file.ts";
 import type { ChangeRootAnswer } from "../../shared/change-root-answer.ts";
-import type { IntentHtmlServeRequest, ServeIntentHtml } from "../../shared/intent-html-serving.ts";
+import type { IntentHtmlPage, IntentHtmlServeRequest, ServeIntentHtml } from "../../shared/intent-html-serving.ts";
 
 /** What the server needs to answer a request and to say where it listens. */
 export interface IntentHtmlServerOptions {
@@ -58,9 +61,26 @@ export interface IntentHtmlServerOptions {
 export interface IntentHtmlServer {
 	/** The seam the two write paths call: start if needed, then answer with the URLs for this change. */
 	ensureStarted: ServeIntentHtml;
+	/**
+	 * The URLs this listener already answers a page at, or an empty list.
+	 *
+	 * The read-only half of the seam, for a write that must not be the reason a port opens: the review page
+	 * is served by a listener the intent page started, and a server that never bound has no URL to give
+	 * (design Decision 2).
+	 */
+	servedUrls: (changeName: string, page: IntentHtmlPage) => readonly string[];
 	/** Close the listener. Nothing is started yet, or already closed, means nothing to do. */
 	close: () => Promise<void>;
 }
+
+/** The two pages of a change directory this listener answers, each by its own file name. */
+const SERVED_PAGES: Readonly<Record<IntentHtmlPage, string>> = {
+	intent: INTENT_HTML_FILE_NAME,
+	review: REVIEW_HTML_FILE_NAME,
+};
+
+/** The file names a request may ask for, which are the only paths this server answers. */
+const SERVED_FILE_NAMES: readonly string[] = [SERVED_PAGES.intent, SERVED_PAGES.review];
 
 /** The loopback range, which is never a URL host: a remote browser would open its own loopback. */
 const LOOPBACK_PREFIX = "127.";
@@ -101,15 +121,17 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 	let urlHosts: readonly string[] = [];
 	/** The first start, shared by writes that arrive while it is still binding. */
 	let starting: Promise<readonly string[]> | undefined;
+
 	/** Whether the one-per-server listen failure has already been said. */
 	let listenFailureNotified = false;
 
 	const isListening = (): boolean => state === "listening";
 
-	const urlsFor = (changeName: string): readonly string[] =>
-		urlHosts.map(
-			(host) => `http://${urlHost(host)}:${boundPort}/${encodeURIComponent(changeName)}/${INTENT_HTML_FILE_NAME}`,
-		);
+	/** The file name a page of a change directory is served under. */
+	const fileNameOf = (page: IntentHtmlPage): string => SERVED_PAGES[page];
+
+	const urlsFor = (changeName: string, fileName: string): readonly string[] =>
+		urlHosts.map((host) => `http://${urlHost(host)}:${boundPort}/${encodeURIComponent(changeName)}/${fileName}`);
 
 	async function start(request: IntentHtmlServeRequest): Promise<readonly string[]> {
 		const listen = readIntentHtmlListen(options.env ?? process.env);
@@ -163,10 +185,9 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 
 		listener = created;
 		boundPort = boundPortOf(created, listen.port);
-		urlHosts =
-			listen.address === DEFAULT_INTENT_HTML_ADDRESS ? [...listAddresses()] : [listen.address];
+		urlHosts = listen.address === DEFAULT_INTENT_HTML_ADDRESS ? [...listAddresses()] : [listen.address];
 		state = "listening";
-		return urlsFor(request.changeName);
+		return urlsFor(request.changeName, fileNameOf(request.page));
 	}
 
 	const ensureStarted: ServeIntentHtml = async (request) => {
@@ -174,7 +195,7 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 		// would otherwise bind a port for a session nobody can open a browser from.
 		if (request.mode !== EXTENSION_MODE_TUI) return [];
 		if (state === "failed" || state === "closed") return [];
-		if (state === "listening") return urlsFor(request.changeName);
+		if (state === "listening") return urlsFor(request.changeName, fileNameOf(request.page));
 		// A start that throws is a server that will not serve. It is remembered like a failed bind, so the
 		// write that asked still finishes and no later write retries it.
 		starting ??= start(request).catch(() => {
@@ -182,8 +203,17 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 			return [] as readonly string[];
 		});
 		await starting;
-		return isListening() ? urlsFor(request.changeName) : [];
+		return isListening() ? urlsFor(request.changeName, fileNameOf(request.page)) : [];
 	};
+
+	/** The read-only half: URLs of a page this listener already answers, and nothing else. */
+	function servedUrls(changeName: string, page: IntentHtmlPage): readonly string[] {
+		// No start, no retry of a failed bind, no wake-up of a closed server: a write that reads its URLs
+		// here is not the event that opens a port (design Decision 2). A server that never bound answers
+		// nothing, which is how a review ends up with a path-only notice.
+		if (!isListening()) return [];
+		return urlsFor(changeName, fileNameOf(page));
+	}
 
 	async function handle(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
 		try {
@@ -195,11 +225,12 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 				return;
 			}
 
-			const changeName = changeNameOf(incoming.url);
-			if (changeName === undefined) {
+			const asked = requestOf(incoming.url);
+			if (asked === undefined) {
 				notFound(outgoing);
 				return;
 			}
+			const { changeName, fileName } = asked;
 			const answer = await options.resolveChangeRoot(changeName);
 			if (answer.kind !== "ok") {
 				notFound(outgoing);
@@ -207,24 +238,9 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 			}
 
 			// The only file this server reads, joined onto the directory the CLI named. The request's own
-			// path never reaches `path.join`.
-			const file = path.join(answer.changeRoot, INTENT_HTML_FILE_NAME);
-			// Open without following the final symlink, then inspect and read through that same handle. A
-			// separate lstat + readFile(path) would let a replacement symlink race between the two calls.
-			const fileHandle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK).catch(() => undefined);
-			if (fileHandle === undefined) {
-				notFound(outgoing);
-				return;
-			}
-			let body: Buffer | undefined;
-			try {
-				const stats = await fileHandle.stat();
-				if (stats.isFile()) body = await fileHandle.readFile();
-			} catch {
-				body = undefined;
-			} finally {
-				await fileHandle.close();
-			}
+			// path never reaches `path.join` — it is matched against the two names above first — and the open
+			// is one that will not follow a final symlink.
+			const body = await readRegularFile(path.join(answer.changeRoot, fileName));
 			if (body === undefined) {
 				notFound(outgoing);
 				return;
@@ -253,7 +269,7 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 		await closeListener(active);
 	}
 
-	return { ensureStarted, close };
+	return { ensureStarted, servedUrls, close };
 }
 
 /**
@@ -262,19 +278,23 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
  * The entry substitutes a dormant function when the host refuses the subscription, so a write still
  * finishes and only the serving is lost (design Decision 3).
  */
-export function registerIntentHtmlServing(pi: ExtensionAPI, options: IntentHtmlServerOptions): ServeIntentHtml {
+export function registerIntentHtmlServing(pi: ExtensionAPI, options: IntentHtmlServerOptions): IntentHtmlServer {
 	const server = createIntentHtmlServer(options);
 	pi.on("session_shutdown", async () => {
 		await server.close();
 	});
-	return server.ensureStarted;
+	return server;
 }
 
-/** A `ServeIntentHtml` that never serves: the entry's substitute when the subscription was refused. */
-export const DORMANT_SERVE_INTENT_HTML: ServeIntentHtml = async () => [];
+/** A listener that never answers: the entry's substitute when the subscription was refused. */
+export const DORMANT_INTENT_HTML_SERVER: IntentHtmlServer = {
+	ensureStarted: async () => [],
+	servedUrls: () => [],
+	close: async () => {},
+};
 
-/** Read the URL segment pair, or undefined for anything this server does not answer. */
-function changeNameOf(rawUrl: string | undefined): string | undefined {
+/** The change and page a URL asks for, or undefined for anything this server does not answer. */
+function requestOf(rawUrl: string | undefined): { changeName: string; fileName: string } | undefined {
 	if (rawUrl === undefined) return undefined;
 	// The target is an origin-form path; a query string is dropped and changes nothing (spec クエリ文字列).
 	const pathname = rawUrl.split("?")[0] ?? "";
@@ -283,12 +303,14 @@ function changeNameOf(rawUrl: string | undefined): string | undefined {
 	const changeName = decodeOneSegment(segments[1] ?? "");
 	const fileName = decodeOneSegment(segments[2] ?? "");
 	if (changeName === undefined || fileName === undefined) return undefined;
-	if (fileName !== INTENT_HTML_FILE_NAME) return undefined;
+	// Only the two names of a change directory, matched exactly. Anything else is refused before the CLI is
+	// asked, so no request reaches a file it was not pointed at.
+	if (!SERVED_FILE_NAMES.includes(fileName)) return undefined;
 	// `.`, `..`, and anything that decodes into a separator are refused before the CLI is asked. The file
 	// is joined onto the resolved directory rather than onto the request, so this is the second guard.
 	if (changeName === "." || changeName === "..") return undefined;
 	if (changeName.includes("/") || changeName.includes("\\")) return undefined;
-	return changeName;
+	return { changeName, fileName };
 }
 
 /** One percent-decode of a segment. A malformed escape is not a name. */

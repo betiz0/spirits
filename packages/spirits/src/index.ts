@@ -41,8 +41,9 @@ import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
 import { registerIntentPrompt } from "./harness/intent/prompt.ts";
 import { registerIntentHtml, renderIntentHtml } from "./harness/intent/html.ts";
-import { DORMANT_SERVE_INTENT_HTML, registerIntentHtmlServing } from "./harness/intent/serve.ts";
+import { DORMANT_INTENT_HTML_SERVER, registerIntentHtmlServing } from "./harness/intent/serve.ts";
 import { registerIntentTranscript } from "./harness/intent/transcript.ts";
+import { registerReviewHtml } from "./harness/review/html.ts";
 import { createIntentTargetTracker, type IntentTargetTracker } from "./harness/intent/target.ts";
 import { registerContinualHarness } from "./harness/install.ts";
 import { getAgentDir } from "./harness/paths.ts";
@@ -259,12 +260,14 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	// One read-only listener is shared by the propose page and `/spirits-intent-apply`; its own optional
-	// registration owns the `session_shutdown` subscription, not the page layer's settle subscriptions.
-	const serveIntentHtml = optional(
+	// One read-only listener is shared by the propose page, `/spirits-intent-apply`, and the review page; its
+	// own optional registration owns the `session_shutdown` subscription, not the page layers' settle
+	// subscriptions. The review side reads it (`servedUrls`) and never starts it: a review has no business
+	// opening a port that only an intent write was allowed to open (design Decision 2).
+	const htmlServer = optional(
 		"intent html serving",
 		() => registerIntentHtmlServing(pi, { resolveChangeRoot }),
-		() => DORMANT_SERVE_INTENT_HTML,
+		() => DORMANT_INTENT_HTML_SERVER,
 	);
 
 	// The intent edit page, written when a propose run ends clean. It registers beside the display because
@@ -275,7 +278,22 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// alone: `intent.md` and the display are untouched, and no run is made to fail over a page.
 	optional(
 		"intent html",
-		() => registerIntentHtml(pi, { tracker: intentTracker, resolveChangeRoot, serveIntentHtml }),
+		() => registerIntentHtml(pi, { tracker: intentTracker, resolveChangeRoot, serveIntentHtml: htmlServer.ensureStarted }),
+		() => {},
+	);
+
+	// The review page, written when a review run ends clean. It registers beside the intent page because it
+	// borrows that page's listener, and its failure costs the page alone: the review's own answer is already on
+	// the screen and no run is made to fail over a page (spec `opsx-review-html` / run を失敗にしない).
+	optional(
+		"review html",
+		() =>
+			registerReviewHtml(pi, {
+				phase: routing.phase,
+				parseCommandInput,
+				resolveChangeRoot,
+				servedReviewUrls: (changeName) => htmlServer.servedUrls(changeName, "review"),
+			}),
 		() => {},
 	);
 
@@ -301,7 +319,7 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 			// (design Decision 11, d-verify2 S-1).
 			resolveChangeRoot,
 			renderIntentHtml,
-			serveIntentHtml,
+			serveIntentHtml: htmlServer.ensureStarted,
 		}),
 	);
 

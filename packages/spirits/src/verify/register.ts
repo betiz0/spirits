@@ -62,7 +62,8 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext, InputEvent } from "@earendil-works/pi-coding-agent";
-import type { AgentActivityOutcome, AgentMessage, AssistantMessage, SessionEntry, SessionStartReason } from "../types/host.ts";
+import type { AgentActivityOutcome, AgentMessage, SessionEntry, SessionStartReason } from "../types/host.ts";
+import { lastAssistantMessage, lastAssistantText } from "../shared/run-answer.ts";
 import {
 	INPUT_SOURCE_EXTENSION,
 	isInteractiveMode,
@@ -383,33 +384,6 @@ function continuationRecordOf(branch: readonly SessionEntry[]): ContinuationReco
  */
 function isOmittedName(firstArgument: string): boolean {
 	return firstArgument === "" || firstArgument.startsWith(OPTION_FLAG_PREFIX);
-}
-
-/**
- * The run's final answer text: the text blocks of the **last** assistant message, concatenated.
- *
- * Deliberately not the longest text of the run and not the run's texts joined (design Decision 3):
- * a progress report in the middle of a run is not the report, and joining puts one inside the other.
- * When that last message carries no text, nothing is returned: an earlier message is not reached, so
- * a run that ends on a tool call saves nothing automatically and the model's own save stays the route
- * (spec `verification-report-saving` / 空応答では自動保存しない).
- */
-function lastAssistantMessage(messages: readonly AgentMessage[]): AssistantMessage | undefined {
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		const message = messages[index];
-		if (message?.role === "assistant") return message;
-	}
-	return undefined;
-}
-
-function lastAssistantText(messages: readonly AgentMessage[]): string | undefined {
-	const message = lastAssistantMessage(messages);
-	if (message?.role !== "assistant") return undefined;
-	const text = message.content
-		.filter((part) => part.type === "text")
-		.map((part) => part.text)
-		.join("");
-	return text.trim() === "" ? undefined : text;
 }
 
 /** Register the save tool and the verification context around it. */

@@ -4,7 +4,7 @@ description: OpenSpecの変更(openspec/changes/<name>/)を実装前にレビュ
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are written against OpenSpec 1.11.0; the retire_capabilities check (B13) requires 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.2"
+  version: "1.3"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -347,7 +347,7 @@ V-1 [ERROR / WARNING / INFO] …(報告がなければ「報告なし」)
 要判断の指摘ごとに1項目を書く。該当がなければ「なし」と書く。
 ### [Q-n] 対応する R 番号
 - 問い: 利用者が答えるべき問いを1文で書く
-- 選択肢: 2〜4 個。欠陥を取り除く最小の修正を最初に書き、「対象外にする」を必ず含める。各選択肢について、採った場合に変わる挙動・スコープ・互換性・作業量を1〜2文で書く
+- 選択肢: 2〜4 個。1 選択肢 1 行の番号付きの行 `1. <選択肢名>: <説明>` で書き、選択肢名と説明を同じ行から外さない。欠陥を取り除く最小の修正を最初に書き、「対象外にする」を必ず含める。説明には、採った場合に変わる挙動・スコープ・互換性・作業量を 1〜2 文で書く
   継ぎ目に関する問いでは、継ぎ目を追加しない選択肢を必ず含め、その場合に残る重複や変更箇所を書く
 - 判断材料: 判断に必要な事実(実測値、既存の記述、未検証の点)。推測はその旨を明記する
 - 推奨: あれば選択肢名と理由を1文で書く。推奨は決定ではない

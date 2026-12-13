@@ -272,13 +272,13 @@ test("a physical parent model still hands its own model to the child", () => {
  */
 const HOST_REFUSES_BEFORE_SETTLE = "agent_before_settle is gone";
 
-// Four subscriptions stand on `agent_before_settle`, held by three optional layers: the intent
+// Five subscriptions stand on `agent_before_settle`, held by four optional layers: the intent
 // transcript, which registers right after the routing, the edit page that reads the tracker the
-// transcript feeds, and the verify layer's save **and** its report block. The block registers at the end
-// of the save's own registration, so a host that refuses the event loses both under that layer's one
-// notice. A host without that event loses all three layers, says so once each, and keeps the core — the
-// same shape as the other optional layers.
-test("a host that refuses agent_before_settle keeps the core and loses the three layers that settle on it", async () => {
+// transcript feeds, the review page, and the verify layer's save **and** its report block. The block
+// registers at the end of the save's own registration, so a host that refuses the event loses both under
+// that layer's one notice. A host without that event loses all four layers, says so once each, and keeps
+// the core — the same shape as the other optional layers.
+test("a host that refuses agent_before_settle keeps the core and loses the four layers that settle on it", async () => {
 	class HostWithoutBeforeSettle extends FakePi {
 		override readonly on: ExtensionAPI["on"] = withoutEvent(this.handlers, "agent_before_settle", HOST_REFUSES_BEFORE_SETTLE);
 	}
@@ -295,6 +295,7 @@ test("a host that refuses agent_before_settle keeps the core and loses the three
 	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(1);
 	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(1);
 	expect(first.notices.filter((notice) => notice.includes("intent html"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("review html"))).toHaveLength(1);
 	expect(pi.errors).toEqual([]);
 });
 
@@ -324,16 +325,55 @@ test("a host that refuses the intent html subscription loses only that layer", a
 	const pi = new HostWithoutHtmlSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The transcript's and the verify layer's two subscriptions (the save and its report block) are alive,
-	// and the page's `agent_settled` went with the subscription it failed on.
-	expect(pi.handlersFor("agent_before_settle")).toBe(3);
-	expect(pi.handlersFor("agent_settled")).toBe(3);
+	// The transcript's, the review page's, and the verify layer's two subscriptions (the save and its report
+	// block) are alive, and the intent page's `agent_settled` went with the subscription it failed on.
+	expect(pi.handlersFor("agent_before_settle")).toBe(4);
+	expect(pi.handlersFor("agent_settled")).toBe(4);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
 	await pi.fire("session_start", { reason: "resume" }, first.ctx);
 
 	expect(first.notices.filter((notice) => notice.includes("intent html"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(0);
+	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(0);
+	expect(pi.errors).toEqual([]);
+});
+
+// spec `opsx-review-html` / どの run が対象か: the review page's settle subscription is the third one, so a
+// host that refuses it loses the page and nothing else. The intent page keeps both of its boundaries, the
+// verify layer keeps its two, and the sentence names the review layer once.
+test("a host that refuses the review html subscription loses only that layer", async () => {
+	class HostWithoutReviewSubscription extends FakePi {
+		settles = 0;
+		override readonly on: ExtensionAPI["on"] = ((event: string, handler: (evt: never, ctx: never) => unknown) => {
+			if (event === "agent_before_settle") {
+				this.settles += 1;
+				// The transcript's and the intent page's subscriptions are taken first, so the review's is third.
+				if (this.settles === 3) throw new Error(HOST_REFUSES_BEFORE_SETTLE);
+			}
+			const record = hostEventRegistrar(this.handlers, this.unsubscribers) as unknown as (
+				e: string,
+				h: unknown,
+			) => () => void;
+			return record(event, handler);
+		}) as ExtensionAPI["on"];
+	}
+
+	const pi = new HostWithoutReviewSubscription();
+	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
+	expectCoreRegistered(pi);
+	// The refused subscription's own settle went with it: four remain, held by the transcript, the intent
+	// page, and the verify layer twice.
+	expect(pi.handlersFor("agent_before_settle")).toBe(4);
+	expect(pi.handlersFor("agent_settled")).toBe(4);
+
+	const first = fakeCatalog();
+	await pi.fire("session_start", { reason: "startup" }, first.ctx);
+	await pi.fire("session_start", { reason: "resume" }, first.ctx);
+
+	expect(first.notices.filter((notice) => notice.includes("review html"))).toHaveLength(1);
+	expect(first.notices.filter((notice) => notice.includes("intent html"))).toHaveLength(0);
 	expect(first.notices.filter((notice) => notice.includes("intent transcript"))).toHaveLength(0);
 	expect(first.notices.filter((notice) => notice.includes("verification report saving"))).toHaveLength(0);
 	expect(pi.errors).toEqual([]);
@@ -488,9 +528,10 @@ test("a host that refuses the intent transcript subscription loses only that lay
 	// block. The page holds them and can name nothing with them: the entry publishes the shared tracker only
 	// once the display has taken every subscription it asks for (d-verify1 C-1), which the case below runs
 	// end to end.
-	expect(pi.handlersFor("agent_before_settle")).toBe(3);
-	// Four settles remain, in the order they register: routing, the edit page, the commands, verify.
-	expect(pi.handlersFor("agent_settled")).toBe(4);
+	expect(pi.handlersFor("agent_before_settle")).toBe(4);
+	// Five settles remain, in the order they register: routing, the edit page, the review page, the commands,
+	// verify.
+	expect(pi.handlersFor("agent_settled")).toBe(5);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);

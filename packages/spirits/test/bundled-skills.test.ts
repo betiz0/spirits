@@ -393,6 +393,25 @@ test("sprt-opsx-review-change body carries the scope baseline and the severity g
 	expect(verdict).toContain("未回答の要判断として数えない");
 });
 
+// spec `opsx-review-html` / 利用者の判断事項の選択肢の形: the page reads one option per numbered line,
+// so the skill has to write them that way. The version bump rides with it — the frontmatter is the only
+// place the shipped skill's revision is recorded.
+test("sprt-opsx-review-change 1.3 fixes the choice form to one numbered line each", () => {
+	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
+	expect(skill).toBeDefined();
+	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
+	expect(content).toContain('version: "1.3"');
+
+	const template = section(skillBody("sprt-opsx-review-change"), "## 利用者の判断事項", "## 観点チェック");
+	// The shape the parser splits on, named in full.
+	expect(template).toContain("1. <選択肢名>: <説明>");
+	// The two rules that were already there stay, and nothing else about the section moved.
+	expect(template).toContain("欠陥を取り除く最小の修正を最初に");
+	expect(template).toContain("「対象外にする」を必ず含める");
+	expect(template).toContain("- 判断材料:");
+	expect(template).toContain("- 推奨:");
+});
+
 // spec `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, CRITICAL の認定範囲,
 // 再検証モードで判定に数える範囲, モデルへの指示で実現するシナリオに自動テストを求めない.
 test("sprt-opsx-verify-deep body carries the scope baseline, the severity gate, and the re-verification range", () => {
