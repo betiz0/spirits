@@ -381,9 +381,12 @@ test("sprt-opsx-review-change body carries the scope baseline and the severity g
 	const template = section(body, "## 3. 出力形式", "\n## 4. 制約");
 	expect(template).toContain(`\n## ${NON_COUNTING_HEADING}\n`);
 	expect(template).toContain("該当が無い場合はその旨を書く");
-	// The intent check offers the out-of-scope option, and the old wording is gone (d-verify1 C-1).
+	// A proposal item the intent does not reach is decided out of scope, not asked (決め方の規則 5), and the
+	// way to keep it is to widen the intent first; the old wording is gone (d-verify1 C-1).
 	const intent = section(body, "## 意図ファイルとの照合", "\n## 0. 事前収集");
-	expect(intent).toContain("「対象外にする」と「利用者が依頼の原文の節に追記してから再レビューする」");
+	expect(intent).toContain("「決め方の規則」の 5 で対象外（proposal・specs・design・tasks から外す）に決め、判断を機械的とする");
+	expect(intent).toContain("intent.html で `intent.md` を直してから再レビューする");
+	expect(intent).not.toContain("利用者が依頼の原文の節に追記してから再レビューする");
 	expect(intent).toContain("範囲の基準");
 	expect(body).not.toContain("今回から外す");
 	// The verdict section itself refuses the column, so keeping the heading while flipping the count
@@ -396,11 +399,11 @@ test("sprt-opsx-review-change body carries the scope baseline and the severity g
 // spec `opsx-review-html` / 利用者の判断事項の選択肢の形: the page reads one option per numbered line,
 // so the skill has to write them that way. The version bump rides with it — the frontmatter is the only
 // place the shipped skill's revision is recorded.
-test("sprt-opsx-review-change 1.3 fixes the choice form to one numbered line each", () => {
+test("sprt-opsx-review-change keeps the choice form to one numbered line each", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.3"');
+	expect(content).toContain('version: "1.4"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## 利用者の判断事項", "## 観点チェック");
 	// The shape the parser splits on, named in full.
@@ -473,6 +476,30 @@ test("the two review skills share the scope, severity, and recommendation senten
 	}
 });
 
+// spec `sprt-opsx-review-change` / 決め方の規則, 利用者に聞く場合 and `sprt-opsx-verify-deep` / 決め方の規則,
+// 利用者の判断が要る SPEC: one rule list, word for word in both skills, so neither drifts on its own.
+test("the two review skills decide with one shared rule list and ask only in its four cases", () => {
+	const [review, deep] = ["sprt-opsx-review-change", "sprt-opsx-verify-deep"].map((name) =>
+		section(skillBody(name), "## 決め方の規則", "\n## "),
+	);
+	expect(review).toBe(deep ?? "");
+	const shared = review ?? "";
+	expect(shared).toContain("仕組みを足さずにその約束を絞る");
+	expect(shared).toContain("利用者が書いたファイルが失われる問題は約束を絞らず");
+	expect(shared).toContain("新しい層・継ぎ目・検査・テスト・設定を足さない方を採る");
+	expect(shared).toContain("無くても範囲の基準を満たせるなら取り除き");
+	expect(shared).toContain("次のどれかに当たるときだけ、方向を決めずに利用者に聞く");
+	expect(shared).toContain("規約正本の `must` の規約か許可表を変えないと直せない");
+	expect(shared).toContain("決めた最小の修正を 1 つだけ書き");
+	expect(shared).toContain(RECOMMENDATION_SENTENCE);
+	// The review's decision column points at the rules instead of listing every number, scope, or seam.
+	const body = skillBody("sprt-opsx-review-change");
+	const classes = section(body, "### 判断の区分", "### 実装開始の判定");
+	expect(classes).toContain("「決め方の規則」から 1 つに決まるもの");
+	expect(classes).not.toContain("根拠の無い数値(目標値、閾値、上限値)を決める");
+	expect(body).not.toContain("人間の設計判断");
+});
+
 // spec `sprt-opsx-verify-deep` / 検証レポートの出力, 検証レポートを証拠の読み取りに含めない.
 test("sprt-opsx-verify-deep body carries the save route and the report exclusion", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
@@ -500,7 +527,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.14"');
+	expect(content).toContain('version: "1.15"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -640,18 +667,25 @@ test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix
 	const template = section(body, "## 出力形式", "\n## レポートの保存");
 	const critical = section(template, "#### CRITICAL", "#### WARNING");
 	expect(critical).toContain("満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>");
-	expect(critical).toContain("満たされていない条件を満たす最小の修正を最初に示す");
-	expect(body).toContain("最初に示す最小の修正を、「満たされていない条件」を満たす修正とする");
+	expect(critical).toContain("満たされていない条件を満たす最小の修正を 1 つ");
+	expect(body).toContain("CRITICAL の推奨に書く最小の修正は、「満たされていない条件」を満たす修正とする");
 	expect(template).toContain("ワークフロー作業・再検証の対象外");
-	// The fix instructions follow the next steps and carry CRITICAL and decided SPEC only.
+	// A SPEC the rules settle is decided and fixed; only a SPEC in the four asking cases blocks.
+	expect(spec).toContain("規則で決めた SPEC は「決定」とし、修正指示に載せる");
+	const verdict = section(body, "## 判定", "\n## 出力形式");
+	expect(verdict).toContain("**FAIL**：CRITICAL、または「決定」の SPEC が1件以上ある");
+	expect(verdict).toContain("**BLOCKED**：「利用者の判断が要る」SPEC が1件以上ある");
+	// The fix instructions follow the next steps and are one text the apply input takes as it is.
 	const nextSteps = section(template, "### 次の手順", "### 修正指示");
 	expect(nextSteps).toContain("FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する");
 	expect(nextSteps).toContain("PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい");
 	const fixes = section(template, "### 修正指示", "```");
-	expect(fixes).toContain("CRITICAL と、利用者が判断済みの SPEC だけ");
-	expect(fixes).toContain("WARNING・SUGGESTION・判定に数えない指摘は載せない");
-	expect(fixes).toContain("修正先が文書のみの WARNING は、同じ回で直してよい");
-	expect(fixes).toContain("挙動を変える WARNING と SUGGESTION は、この change では直さず、次の候補として残す");
+	expect(fixes).toContain("直す項目は、CRITICAL、「決定」の SPEC、修正先が文書のみの WARNING である");
+	expect(fixes).toContain("挙動を変える WARNING・SUGGESTION・判定に数えない指摘は直さず、ID だけを「直さないもの」に並べる");
+	expect(fixes).toContain("\n/skill:openspec-apply-change <change>\n");
+	expect(fixes).toContain("回答の無い項目は直さずに残す");
+	expect(fixes).toContain("git 操作・openspec archive・openspec sync はしない");
+	expect(fixes).not.toContain("利用者が判断済みの SPEC");
 });
 
 test("sprt-opsx-verify-deep is hidden from the model-facing skill list", async () => {
