@@ -4,7 +4,7 @@ description: OpenSpecの変更(openspec/changes/<name>/)を実装前にレビュ
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are written against OpenSpec 1.11.0; the retire_capabilities check (B13) requires 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.4"
+  version: "1.5"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -210,6 +210,8 @@ design.md が存在しない場合
 - **D4** design の Decisions と Migration Plan に対応するタスクがあるか。
 - **D5** specs/design に根拠を持たないタスク(スコープクリープ)がないか。
 - **D6** 前提となる作業(スキーマ変更、設定、共通部品)が、それを使うタスクより後に置かれていないか。
+  - `## 番号.` のグループ単位でも確認する。あるグループのタスクの実装または検証が、後ろのグループのタスクで作るもの(ファイル・関数・型・定数・登録・テスト)を前提にしていないか。tasks の文面に書かれた名前で判断し、文面から読み取れない依存は推測で立てない。
+  - この指摘は「決め方の規則」の 4 で決め、判断を機械的とし、Q にしない。修正の方向性には、前提にしている側のタスクを依存先のタスクより後ろへ移し、移したタスクのラベルを移した先のグループの番号に振り直すこと 1 つだけを書く。移したタスクを前提にする同じグループのタスクがあれば、それも一緒に移す。
   テストの順序に関する規約は、config.yaml の rules か既存の慣行に定めがある場合だけ適用する。
 - **D7** 粒度が適切か。
   - 大きすぎ: 1セッションで終わらず、単一の検証で完了を確認できない。
@@ -275,7 +277,7 @@ design.md が存在しない場合
   - 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。design の Decision の無い継ぎ目。
   - 典型: A4 の欠落・New の既存衝突、B2、B6、B11、B12、B13、C4（変更が述べたシナリオの挙動を変えうる問いに限定）、skip_specs の誤用、archive の失敗につながる INFO(事前収集 4)、F2 の Decision の不在、F5 で `must` 規約に反し正本と検査の変更タスクが無いもの
 - **Major**: 実装はできるが、検証できない、または手戻りのリスクがある。5 種類に当たらない範囲内の指摘はここに下げる。
-  - 典型: B4、B5、D2、D3、F2 の3点の欠落、F3、F4、F5 の `should` 規約との不整合
+  - 典型: B4、B5、D2、D3、D6、F2 の3点の欠落、F3、F4、F5 の `should` 規約との不整合
 - **Minor**: 可読性、慣行、一貫性の問題。
   - 典型: F6
 

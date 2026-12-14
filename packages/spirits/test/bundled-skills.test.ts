@@ -403,7 +403,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.4"');
+	expect(content).toContain('version: "1.5"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## 利用者の判断事項", "## 観点チェック");
 	// The shape the parser splits on, named in full.
