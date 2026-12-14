@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — add-openspec-bootstrap</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — add-openspec-bootstrap</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <p class="muted">intent.md なし</p>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`C/design.md` Decision 4、`C/specs/openspec-integration/spec.md`「導入済み環境で `/opsx-propose` が使える」、`C/tasks.md` 3.1–3.2</div><div class="fix">スキル本文は正本から写し、既存テンプレートと同じ引数欄を付ける。変更名付きの入力が展開後にも残ることを受入条件にする（規則 2）。</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`C/design.md` Decision 5、`C/specs/binary-distribution/spec.md`「インストーラによる OpenSpec の導入」、`C/tasks.md` 6.1–6.2</div><div class="fix">本体の配置・修復に成功した経路を同じ任意ステップに通し、対応を確認できたランチャーの版判定で未導入と分かったときだけ、制御端末で尋ねる（規則 3）。</div></li>
+      <li><code>R-4</code> — Blocker<div class="where">`C/design.md` Decision 6–7、`C/tasks.md` 4.1–4.2</div><div class="fix">CLI が明示した未初期化だけを確認の対象にし、既存の `openspec/` を保護する条件を同意後・実行直前にも適用する。判定不能なら `init` を呼ばない（規則 1）。</div></li>
+      <li><code>R-5</code> — Blocker<div class="where">`C/design.md` Decision 6、`C/tasks.md` 4.1–4.3</div><div class="fix">起動確認を TUI の初回起動に限定し、確認・CLI 呼び出しに期限を持たせる。確認の時間切れは同意なしとして記録し、起動を続ける（規則 3）。</div></li>
+      <li><code>R-6</code> — Blocker<div class="where">`C/design.md` Decision 6・8、`C/specs/openspec-integration/spec.md`「OpenSpec の設定を変えない」</div><div class="fix">この変更が裏で起動する OpenSpec にだけ `OPENSPEC_TELEMETRY=0` を渡し、親の環境や利用者の設定は変更しない（規則 1）。</div></li>
+      <li><code>R-7</code> — Blocker<div class="where">`C/design.md` Decision 6–8、`C/tasks.md` 4.1–4.2</div><div class="fix">既存のプロジェクト生成物・共有スキルを変更しないと確認できる場合にだけ、同意後の自動 `init` を許可する。確認できない場合は手動セットアップを案内する（規則 1）。</div></li>
+      <li><code>R-8</code> — Blocker<div class="where">`C/specs/openspec-integration/spec.md`「失敗時は既存を変えない」、`C/design.md` F-11・Decision 6</div><div class="fix">既存ファイルの保護は R-7 で維持しつつ、失敗時は一部の新規配置が残り得ると明記する。成功扱い・再試行・強制なしでセッションを継続する（規則 3）。</div></li>
+      <li><code>R-9</code> — Blocker<div class="where">`C/design.md` Decision 6、`C/tasks.md` 4.2</div><div class="fix">診断の文言と改行は保ち、制御文字は既存の表示用処理で無害化してから 1 回通知する（規則 3）。</div></li>
+      <li><code>R-10</code> — Blocker<div class="where">`C/specs/openspec-integration/spec.md`「導入済み環境で `/opsx-propose` が使える」、`C/design.md` F-6・Migration Plan、`C/tasks.md` 3.2・4.2</div><div class="fix">供給条件を「対応スキルを Pi が読み込み済み」と明記し、初期化成功の通知で `/reload` を案内する。既存ルートでスキル未導入の場合の手動セットアップも導入手順に載せる（規則 2）。</div></li>
+      <li><code>R-11</code> — Blocker<div class="where">`C/specs/openspec-integration/spec.md`「`/opsx-*` の供給」「OpenSpec の設定を変えない」「無効化スイッチ」「OpenSpec の有無でほかの機能が落ちない」、bundled-skills 差分「書き出しに失敗しても起動する」</div><div class="fix">Scenario を、新規供給分・読み込み済みのスキル・ステップ開始の有無で記述し直す。既存コマンド、Pi の信頼設定、通常入力は変更しない（規則 2）。</div></li>
+      <li><code>R-12</code> — Blocker<div class="where">`C/specs/binary-distribution/spec.md`「アンインストールの案内」、`C/design.md` Migration Plan、`C/tasks.md` 6.2</div><div class="fix">`--uninstall` は配置先の実行ファイルだけを削除候補として案内し、共有スキルは残ると明示する。共有領域の一括削除コマンドは出さない（規則 3）。</div></li>
+      <li><code>R-13</code> — Blocker<div class="where">`C/design.md` Decision 2・4、`C/tasks.md` 3.1–3.2</div><div class="fix">ファイル名と、説明を含む最終出力バイト列の組を、順序を固定してハッシュ化する。説明だけ違う場合も置き場が分かれることを確かめる（規則 2）。</div></li>
+      <li><code>R-14</code> — Blocker<div class="where">`C/design.md` Decisions、`C/tasks.md` 3.3・4.1・6.1</div><div class="fix">役割だけでは必要性を説明できない分割は既存 harness の構成に収める。スイッチは必要なので Decision を設け、自動の検出・供給・確認を入口で一貫して止める範囲を tasks に落とす（規則 4）。</div></li>
+      <li><code>R-15</code> — Major<div class="where">`C/design.md` Decision 1–8、`C/tasks.md` 1.1・2.1・3.1・4.1・5.1</div><div class="fix">対応表・掃除・配置は許可済みの層内で既存処理を正とし、異なる応答や永続形式が必要な部分だけ分ける。残す継ぎ目には、直接呼び出す案との差、減る変更箇所、撤回条件を既存 Decision に記録する（規則 4）。</div></li>
+      <li><code>R-16</code> — Major<div class="where">`C/design.md` F-4・F-8〜F-11、`C/tasks.md` 5.1–5.2</div><div class="fix">固定 URL・照合対象・対応 CLI の観測根拠を明記し、実配布物の確認と、既知 digest のローカル fixture による配置テストを分ける（規則 4）。</div></li>
+      <li><code>R-17</code> — Major<div class="where">`C/tasks.md` 2.2・5.2–5.3・8.1</div><div class="fix">検証条件を、版判定の決定、help への追記、PATH 優先順位の案内、`check` の終了コードに揃える（規則 2）。</div></li>
+      <li><code>R-18</code> — Minor<div class="where">`C/specs/{binary-distribution,bundled-skills}/spec.md` の `## Purpose`</div><div class="fix">既存 capability の差分から、取り込まれない Purpose を外す（規則 4）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <fieldset data-question="Q-1">
+      <legend>Q-1 — R-2</legend>
+    <p>`spirits` の先頭引数 `openspec` を予約し、これまでの入力には `--` を付ける変更を受け入れますか？</p>
+    <p class="muted">現行ランチャーは `openspec` を透過し、先頭の `--` はランチャーの解釈を止める。提案の新サブコマンドと「BREAKING はなし」は両立しない。</p>
+    <p class="muted">推奨: **予約を受け入れる**。提案した導入手順を保ちつつ、従来の入力も `--` で送れるため。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-0" name="question-0" value="0">
+      <label for="q-0-o-0">予約を受け入れる</label>
+    </div>
+      <p>`spirits openspec install` を維持し、BREAKING と `spirits -- openspec …` への移行を明記する。透過の例外を本仕様の差分とテストに反映する。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-1" name="question-0" value="1">
+      <label for="q-0-o-1">対象外にする</label>
+    </div>
+      <p>ランチャーの継ぎ目とインストーラの自動導入を追加せず、CLI は手動導入のままとする。導入済み環境でのプロンプト供給は残る。</p>
+    <div class="option">
+      <input type="radio" id="q-0-own-radio" name="question-0" value="own">
+      <label for="q-0-own-radio">自分の案</label>
+    </div>
+    <textarea id="q-0-own" spellcheck="false" disabled></textarea>
+    <label for="q-0-supplement">補足</label>
+    <textarea id="q-0-supplement" spellcheck="false"></textarea>
+    </fieldset>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">**実装開始: NO。** `validate --strict` は通過しましたが、計画どおりでは `/opsx-propose &lt;変更名&gt;` の引数が失われます。また、起動時の初期化が既存スキルを変更し得ることと、新しい `spirits openspec` が現行の引数透過仕様と矛盾することを確認しました。成果物・コードは変更していません。
+
+## 収集ログ
+
+- 対象: [`add-openspec-bootstrap`](openspec/changes/add-openspec-bootstrap)。以下、`C/` はこの change、`P/` は `packages/spirits/` を指します。
+- OpenSpec CLI **2.3.0**。`status --json` は `spec-driven`、計画ルート `/home/betiz/projects/spirits`。4 成果物とも `done`、依存順は proposal → specs/design → tasks。別スキーマ向け `instructions` は不要。`skip_specs`・`retire_capabilities` は未指定、`openspec/config.yaml` に rules あり。
+- `.openspec.yaml`、`proposal.md`、`design.md`、`tasks.md`、3 本の差分仕様を全文確認。現行の `openspec/specs/{binary-distribution,bundled-skills}/spec.md` は存在し、`openspec/specs/openspec-integration/spec.md` は未作成。`openspec list --json` で他の active change はなし。
+- `git log` に対象ファイルの履歴なし。`ls -l` の更新順は、古い順に `.openspec.yaml` → binary-distribution 差分 → openspec-integration 差分 → proposal → tasks → bundled-skills 差分 → design。
+- 規約正本: [`docs/architecture/convention-registry.md`](docs/architecture/convention-registry.md)。`AGENTS.md`、`README.md`、`docs/spirits-design.md`、層の検査も確認。既存の `harness/` と `update/` の登録は配下にも適用されるため、所属表の変更は不要。
+- 既存実装は `P/{src,bin,test}` と `scripts/` で、`OPENSPEC_CLI_TIMEOUT_MS`、`no_openspec_root`、`STEP_DEFINITIONS`、`resources_discover`、`parseFrontmatter`、`downloadArtifactWithDigest`、`applyVerifiedBinary`、`/dev/tty` を探索。`bootstrap.ts`、`src/index.ts`、`harness/{paths,bundled-skills/index,intent/prompt}.ts`、`verify/change-root.ts`、`commands/change-completion.ts`、`update/{download,apply,run}.ts`、インストーラと関連テストを照合した。Pi 1.8.0 の公式実行ファイルと OpenSpec-J 2.3.0 のインストール済みコードも読み取り確認した。
+
+## validate結果
+
+報告なし。`openspec validate add-openspec-bootstrap --strict` は終了コード `0`。手動照合でも、差分 14 要件・41 Scenario の見出し形式、既存の「アンインストールの案内」3 Scenario の保持、ADDED の同名衝突がないことを確認した。
+
+## 意図からの照合
+
+`intent.md` なし。`proposal.md` の Why と What Changes を範囲の基準にした。
+
+## 継ぎ目一覧
+
+| # | 継ぎ目 | 種別 | 出典 | 対応する Decision | 関係する規約 ID | 指摘 |
+|---|---|---|---|---|---|---|
+| N-1 | `harness/openspec/` と `detect`・`supply`・`init-prompt` のモジュール分割 | 境界 | Impact、§2–4 | 処理の判断は 1–4・6、分割の判断はなし | ARCH-LAYER-UNKNOWN、ARCH-SPIRITS-LAYER | R-14 |
+| N-2 | `PATH` 上の CLI の版判定、プロセス内キャッシュ、実行・期限の差し替え口 | 境界／拡張点 | §2 | 1 | ARCH-SPIRITS-LAYER | R-3、R-15、R-17 |
+| N-3 | `SKILL.md` から生成したファイルを、集合別の置き場と `promptPaths` で Pi に渡す契約 | 境界 | §1.2、§3 | 2–4 | ARCH-PI-BOUNDARY、ARCH-DUP | R-1、R-10、R-11、R-13、R-15 |
+| N-4 | 起動時のルート判定・同意から外部 CLI に初期化を委ねる経路 | 境界 | §4 | 6–8 | ARCH-PI-BOUNDARY、ARCH-SPIRITS-LAYER | R-4〜R-10、R-15、R-16 |
+| N-5 | `&lt;agentDir&gt;/openspec-bootstrap.json` を介した拒否の永続化 | 境界 | §4.1 | 6（永続化自体。ファイル形式の判断は未記録） | ARCH-DUP | R-15 |
+| N-6 | `SPIRITS_OPENSPEC=0` による自動処理の切り替え | 拡張点 | What Changes、§1.1・3.3・7.2 | なし | なし | R-11、R-14 |
+| N-7 | インストーラと利用者に公開する `spirits openspec install` | 境界 | What Changes、§5–6 | 5 | ARCH-SPIRITS-LAYER | R-2、R-3、R-12 |
+| N-8 | `update/openspec-artifact.ts` に委ねる取得・検証・配置 | 境界 | Impact、§5.1 | 5 | ARCH-SPIRITS-LAYER、ARCH-DUP | R-15〜R-17 |
+| N-9 | 固定版の GitHub リリース資産 | 外部依存 | Context F-10、§1.1・5.1 | 5 | なし | R-15、R-16 |
+
+`session_start`、`resources_discover`、`LauncherRuntime.fetch` 自体は既存の継ぎ目。新しいホスト改変やパッケージ依存は計画されていない。
+
+## 指摘
+
+### [R-1] Blocker | B4・C5・D3
+- 対象: `C/design.md` Decision 4、`C/specs/openspec-integration/spec.md`「導入済み環境で `/opsx-propose` が使える」、`C/tasks.md` 3.1–3.2
+- 問題: スキル本文の写しだけでは、`/opsx-propose add-example` の `add-example` がモデルに届かない。
+- 根拠: N-3。Pi 1.8.0 の `expandPromptTemplate` は本文中の引数記号を置換するだけで、引数を追記しない。`openspec-propose` のスキル本文にはその記号がない。
+- 照合先: 既存 `.pi/prompts/opsx-propose.md` は入力を `$@` で渡す。タスク 3.2 は生成ファイルを調べるが、展開後の入力は確認しない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: スキル本文は正本から写し、既存テンプレートと同じ引数欄を付ける。変更名付きの入力が展開後にも残ることを受入条件にする（規則 2）。
+
+### [R-2] Blocker | A3・A6・D3
+- 対象: `C/proposal.md` Modified Capabilities、`C/specs/binary-distribution/spec.md`「起動役による OpenSpec 実行ファイルの配置」、`C/tasks.md` §5
+- 問題: `openspec` を新たに予約すると、これまで Pi に渡った引数が拒否される一方、archive 後も本仕様には透過義務が残る。
+- 根拠: N-7。提案は「BREAKING はなし」、差分は「ホストの CLI 解釈へ透過してはならない」。現行 `planLauncherArgs` は先頭 `openspec` をホストへ渡す。
+- 照合先: `openspec/specs/binary-distribution/spec.md`「コンパイル済み spirits の起動」「後段フェーズ機能への非依存」。後者の責務・依存の記述にも、新しい呼び出しとの整合が要る。
+- 確度: 確認済
+- 判断: 要判断
+- 修正の方向性: 利用者の判断が必要（Q-1）。
+
+### [R-3] Blocker | A6・B5・D3・E3
+- 対象: `C/design.md` Decision 5、`C/specs/binary-distribution/spec.md`「インストーラによる OpenSpec の導入」、`C/tasks.md` 6.1–6.2
+- 問題: 末尾に TTY 判定だけを足すと、導入済みでも質問し、同版の再実行では質問の箇所に届かず、旧 `VERSION` では未対応の引数を Pi に渡し得る。
+- 根拠: N-2、N-7。6.1 の条件は「`/dev/tty` が開けるなら」。`scripts/install.sh:237–242` には同版の早期終了があり、現行ランチャーに `openspec` の分岐はない。README の `curl … | sh` では、標準入力がパイプでも `/dev/tty` は利用できる。
+- 照合先: `C/proposal.md` What Changes の「未導入のとき」「同意の取得と起動役の呼び出しだけ」、`P/bin/bootstrap.ts:102`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 本体の配置・修復に成功した経路を同じ任意ステップに通し、対応を確認できたランチャーの版判定で未導入と分かったときだけ、制御端末で尋ねる（規則 3）。
+
+### [R-4] Blocker | B5・C5・D3
+- 対象: `C/design.md` Decision 6–7、`C/tasks.md` 4.1–4.2
+- 問題: `root` が見つからないことだけでは、初期化してよいとは判定できない。
+- 根拠: N-4。ルートのない `/` で `openspec list --json` は `root: null`、`no_openspec_root`、終了コード **1** を返した。他の解決エラーも `root: null` になり、空の `openspec/` は CLI の有効ルートに数えられない。
+- 照合先: `P/src/verify/change-root.ts` の runner は非ゼロ時に stdout を返さない。`P/src/commands/change-completion.ts:217–259` は非ゼロ時にも stdout を読み、診断コードで区別する。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: CLI が明示した未初期化だけを確認の対象にし、既存の `openspec/` を保護する条件を同意後・実行直前にも適用する。判定不能なら `init` を呼ばない（規則 1）。
+
+### [R-5] Blocker | B5・C5・D3
+- 対象: `C/design.md` Decision 6、`C/tasks.md` 4.1–4.3
+- 問題: 「対話 UI がある」だけで起動時に `confirm` を待つと、RPC は応答を読めず、TUI も無応答から復帰する期限がない。
+- 根拠: N-4。Pi 1.8.0 の RPC は UI 付きで `session_start` を待ってから stdin の読取を開始する。TUI の `confirm` は `timeout` を指定しなければ自動では閉じない。
+- 照合先: `C/specs/openspec-integration/spec.md`「無応答のときは、そのディレクトリについて以後の確認を行わないように記録」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 起動確認を TUI の初回起動に限定し、確認・CLI 呼び出しに期限を持たせる。確認の時間切れは同意なしとして記録し、起動を続ける（規則 3）。
+
+### [R-6] Blocker | C3・C5・D3
+- 対象: `C/design.md` Decision 6・8、`C/specs/openspec-integration/spec.md`「OpenSpec の設定を変えない」
+- 問題: CLI に委譲するだけでは、設定不変も、同意前に利用統計を送らないことも保証できない。
+- 根拠: N-4。OpenSpec-J 2.3.0 の `list --json` は通知済みなら利用統計を送る。`init` は初回通知と匿名 ID の状態をグローバル `config.json` に書き得る。
+- 照合先: OpenSpec の `dist/cli/index.js` の `preAction`、`dist/telemetry/{index,config}.js`。Pi 1.8.0 の `pi.exec` は子プロセスの `env` を指定できない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: この変更が裏で起動する OpenSpec にだけ `OPENSPEC_TELEMETRY=0` を渡し、親の環境や利用者の設定は変更しない（規則 1）。
+
+### [R-7] Blocker | B5・C3・C5
+- 対象: `C/design.md` Decision 6–8、`C/tasks.md` 4.1–4.2
+- 問題: `--scope global` は追加専用ではなく、現在の確認文では既存ファイルの削除・更新を防げない。
+- 根拠: N-4。OpenSpec-J の `installGlobalSkills` は profile にない既存スキルを削除する。`setUpWithGlobalSkills` はプロジェクト側に旧生成物が残っていれば、移行時にプロンプトやスキルも取り除く。どちらも `--force` は必須ではない。
+- 照合先: OpenSpec の `dist/core/{init,global-skills,skill-installer}.js`。提案では既存プロジェクトの生成物を減らさず、確認時には共有先だけを伝える。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 既存のプロジェクト生成物・共有スキルを変更しないと確認できる場合にだけ、同意後の自動 `init` を許可する。確認できない場合は手動セットアップを案内する（規則 1）。
+
+### [R-8] Blocker | B5・C5・D3
+- 対象: `C/specs/openspec-integration/spec.md`「失敗時は既存を変えない」、`C/design.md` F-11・Decision 6
+- 問題: `init` が非ゼロでも、成功した分の新規スキルや記録は残り得る。
+- 根拠: N-4。OpenSpec-J は各スキルを配置して成功分を記録した**後**に、失敗・スキップを集計して非ゼロにする。差分仕様は「新しいファイルは作られず」と要求する。
+- 照合先: `dist/core/skill-installer.js` の `installReleaseSkills` と `dist/core/global-skills.js` の呼び出し順。タスク 4.2 は非ゼロとセッション継続を検証するが、ディスク上の結果は見ない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 既存ファイルの保護は R-7 で維持しつつ、失敗時は一部の新規配置が残り得ると明記する。成功扱い・再試行・強制なしでセッションを継続する（規則 3）。
+
+### [R-9] Blocker | B5・C3
+- 対象: `C/design.md` Decision 6、`C/tasks.md` 4.2
+- 問題: CLI の診断を「そのまま」端末へ渡すと、外部出力の制御文字まで描画経路に入る。
+- 根拠: N-4。Pi 1.8.0 の `ui.notify` は文字列を `ThemedText` へ渡す。OpenSpec の診断にはパスが含まれ得る。
+- 照合先: `P/src/constants.ts:1293` の `escapeTerminalControlChars` は、他の OpenSpec 診断を表示するための既存対策。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 診断の文言と改行は保ち、制御文字は既存の表示用処理で無害化してから 1 回通知する（規則 3）。
+
+### [R-10] Blocker | B4・C5・D3
+- 対象: `C/specs/openspec-integration/spec.md`「導入済み環境で `/opsx-propose` が使える」、`C/design.md` F-6・Migration Plan、`C/tasks.md` 3.2・4.2
+- 問題: 空の環境で初回の `init` に成功しても、その起動のプロンプト供給には新規スキルが間に合わない。
+- 根拠: N-3、N-4。Pi 1.8.0 はスキル探索 → `session_start`（ここで `init`）→ `resources_discover` の順で動く。`getCommands()` は探索済みの集合を読む。CLI だけを入れて既存ルートを開いた場合も、スキルがなければどちらの入口も出ない。
+- 照合先: Pi 1.8.0 の `createAgentSession`、`bindExtensions`、`getCommands`。提案は「対応スキルが無い名前は出さない」「既存ルートでは `init` しない」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 供給条件を「対応スキルを Pi が読み込み済み」と明記し、初期化成功の通知で `/reload` を案内する。既存ルートでスキル未導入の場合の手動セットアップも導入手順に載せる（規則 2）。
+
+### [R-11] Blocker | B4・E3
+- 対象: `C/specs/openspec-integration/spec.md`「`/opsx-*` の供給」「OpenSpec の設定を変えない」「無効化スイッチ」「OpenSpec の有無でほかの機能が落ちない」、bundled-skills 差分「書き出しに失敗しても起動する」
+- 問題: 差分が spirits の供給分だけでなく、Pi のコマンド一覧と通常入力まで変えることを要求している。
+- 根拠: N-3、N-6。たとえばこの repo に既存の `.pi/prompts/opsx-propose.md` があれば、無効化してもコマンドは残る。逆に未登録の `/opsx-ff` はステップを開かないが、Pi では通常入力になり得る。profile の値だけでも、Pi に読み込まれたスキル集合は決まらない。
+- 照合先: `C/design.md` Decision 3・8、`P/src/routing/phase.ts`、`openspec/specs/dual-model-routing/spec.md`「strong フェーズの開始」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: Scenario を、新規供給分・読み込み済みのスキル・ステップ開始の有無で記述し直す。既存コマンド、Pi の信頼設定、通常入力は変更しない（規則 2）。
+
+### [R-12] Blocker | B5・C3・D3
+- 対象: `C/specs/binary-distribution/spec.md`「アンインストールの案内」、`C/design.md` Migration Plan、`C/tasks.md` 6.2
+- 問題: `~/.spirits/bin/openspec` が存在しても、`~/.agents/skills/openspec-*` が spirits 由来とは限らない。
+- 根拠: N-7。差分は共有領域をワイルドカードで削除する案内を求める。利用者が書いた同接頭辞のスキルや、他製品が使うスキルも対象になる。案内のみでも、そのコマンドを実行すれば失われる。
+- 照合先: `C/design.md` Decision 6 は他製品からも見える共有配置を選ぶ。現行 `scripts/install.sh` の案内は spirits の配置・データ領域に限る。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: `--uninstall` は配置先の実行ファイルだけを削除候補として案内し、共有スキルは残ると明示する。共有領域の一括削除コマンドは出さない（規則 3）。
+
+### [R-13] Blocker | B4・C5・D3
+- 対象: `C/design.md` Decision 2・4、`C/tasks.md` 3.1–3.2
+- 問題: 本文だけのハッシュでは、異なる生成物が同じ置き場を使う。
+- 根拠: N-3。同じ本文で説明だけが異なる 2 プロジェクトでは、同じ `opsx-propose.md` に異なる説明を書き得る。ファイル単位の供給は余分な名前の混入を防ぐが、同じファイルの取り違えは防がない。
+- 照合先: bundled-skills 差分「集合が変われば置き場も変わる」、openspec-integration 差分「template の説明がスキルと揃う」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: ファイル名と、説明を含む最終出力バイト列の組を、順序を固定してハッシュ化する。説明だけ違う場合も置き場が分かれることを確かめる（規則 2）。
+
+### [R-14] Blocker | F2・D4
+- 対象: `C/design.md` Decisions、`C/tasks.md` 3.3・4.1・6.1
+- 問題: モジュール分割と無効化スイッチに Decision がなく、無効化を初期化確認へ適用する配線も計画されていない。
+- 根拠: N-1、N-6。Decision 3 はディレクトリ名を記すだけで、既存の登録に足す場合との比較が不在（探索範囲: Decisions 1–8）。スイッチは Migration Plan と供給タスクにあるが、初期化・インストーラの条件にない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 役割だけでは必要性を説明できない分割は既存 harness の構成に収める。スイッチは必要なので Decision を設け、自動の検出・供給・確認を入口で一貫して止める範囲を tasks に落とす（規則 4）。
+
+### [R-15] Major | C1・F2・F4
+- 対象: `C/design.md` Decision 1–8、`C/tasks.md` 1.1・2.1・3.1・4.1・5.1
+- 問題: 既存の責務を再利用するか写すかが決まっておらず、関連する Decision に撤回条件も記録されていない。
+- 根拠: N-2〜N-5、N-7〜N-9。対応表は `STEP_DEFINITIONS` に既に 12 組ある。7 日の掃除は `harness/bundled-skills/index.ts`、検証後の原子的な配置は `update/apply.ts` にある。拒否記録にも `commands/role-approvals.ts` に先例がある。
+- 照合先: `P/src/constants.ts:581` と上記実装。`harness → verify/commands`、`update → managed-pi` の直 import は許可表にないため、「同じ形」と「直接再利用」を区別する必要がある。現計画が禁止 import を指定しているわけではない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 対応表・掃除・配置は許可済みの層内で既存処理を正とし、異なる応答や永続形式が必要な部分だけ分ける。残す継ぎ目には、直接呼び出す案との差、減る変更箇所、撤回条件を既存 Decision に記録する（規則 4）。
+
+### [R-16] Major | B4・C5・D2
+- 対象: `C/design.md` F-4・F-8〜F-11、`C/tasks.md` 5.1–5.2
+- 問題: 対応する CLI 実物と配布資産の確認が、偽の版番号や fetch だけで通る計画になっている。
+- 根拠: N-4、N-8、N-9。F-10 に完全な取得 URL がなく、差分は「実行ファイル」の照合、Decision 5 は「アーカイブ」の照合を指す。固定 SHA-256 のまま fetch だけを差し替えても、任意の fixture で成功経路は検証できない。F-4 の参照先もワークスペース上では 1.6.0。
+- 照合先: `P/src/update/download.ts:67` はダウンロードしたバイト列を照合する。今回読み取れた OpenSpec は fork 2.3.0 で、下限版や別配布元の `list`・`init` の挙動は未確認。
+- 確度: 確認済（計画上の不足。未確認の配布物に不具合があるとは判定しない）
+- 判断: 機械的
+- 修正の方向性: 固定 URL・照合対象・対応 CLI の観測根拠を明記し、実配布物の確認と、既知 digest のローカル fixture による配置テストを分ける（規則 4）。
+
+### [R-17] Major | D2・D3・E3
+- 対象: `C/tasks.md` 2.2・5.2–5.3・8.1
+- 問題: 計画どおりにチェックを付けても、決定した挙動を確認したことにならない箇所がある。
+- 根拠: N-2、N-8。2.2 は `2.3.0 (something)` を受理するが Decision 1 は「素の semver」。5.2 は help が不変、5.3 は help に追記とする。既存の別 `openspec` が先に解決される場合の案内には対応タスクが不在（探索範囲: §5–8）。8.1 の「出力末尾が 0 件」も `bun run check` の出力契約ではない。
+- 照合先: binary-distribution 差分「ほかの場所の openspec との関係を案内する」、ルート `package.json` の `check`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 検証条件を、版判定の決定、help への追記、PATH 優先順位の案内、`check` の終了コードに揃える（規則 2）。
+
+### [R-18] Minor | B9
+- 対象: `C/specs/{binary-distribution,bundled-skills}/spec.md` の `## Purpose`
+- 問題: 既存 capability の差分にある Purpose は archive 時に取り込まれない。
+- 根拠: 両方に現行仕様が存在する。新規 `openspec-integration` の Purpose は 151 文字で、この指摘の対象外。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 既存 capability の差分から、取り込まれない Purpose を外す（規則 4）。
+
+## 判定に数えない指摘
+
+- [X-1] 同じ `resources_discover` 呼び出し中に別拡張が初めて返すプロンプトまで衝突を防ぐ保証。Pi は各拡張の結果を集めてから反映するため、この時点の `getCommands()` ではまだ見えない。既に見えている同名を避ける、という今回の範囲は超える（参考: Major／次の候補）。
+
+## 利用者の判断事項
+
+### [Q-1] R-2
+- 問い: `spirits` の先頭引数 `openspec` を予約し、これまでの入力には `--` を付ける変更を受け入れますか？
+- 選択肢:
+1. 予約を受け入れる: `spirits openspec install` を維持し、BREAKING と `spirits -- openspec …` への移行を明記する。透過の例外を本仕様の差分とテストに反映する。
+2. 対象外にする: ランチャーの継ぎ目とインストーラの自動導入を追加せず、CLI は手動導入のままとする。導入済み環境でのプロンプト供給は残る。
+- 判断材料: 現行ランチャーは `openspec` を透過し、先頭の `--` はランチャーの解釈を止める。提案の新サブコマンドと「BREAKING はなし」は両立しない。
+- 推奨: **予約を受け入れる**。提案した導入手順を保ちつつ、従来の入力も `--` で送れるため。
+
+## 観点チェック
+
+問題なし: A1・A2・A4、B1・B2・B3・B6・B11・B12、C2、D1・D5・D6・D7、F5・F6。B7・B8・B13 は該当する削除・改名なし。明記された層所属・公開 API の利用に規約違反はない。
+
+## 総評
+
+- **Blocker: R-1〜R-14**。Major: R-15〜R-17。Minor: R-18。
+- 判定に数えない指摘: 1 件。要判断: Q-1。継ぎ目: 9 件、判断事項に載せたものは N-7。
+- **実装開始: NO。** 先に、引数の引き渡し、初期化の判定と既存ファイルの保護、ランチャーの互換性を計画へ反映する必要がある。
+- 未確認事項: 審査基準は OpenSpec 1.11.0、実行 CLI は 2.3.0。固定する v2.4.1 資産の実物、`@fission-ai/openspec` と下限 2.1.0 の挙動は未確認。読み取り専用レビューのため `init`・インストーラ・TUI は実行していない。</pre>
+    <script type="application/json" id="review-data">{"changeName":"add-openspec-bootstrap","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[{"id":"Q-1","title":"R-2","ask":"`spirits` の先頭引数 `openspec` を予約し、これまでの入力には `--` を付ける変更を受け入れますか？","rationale":"現行ランチャーは `openspec` を透過し、先頭の `--` はランチャーの解釈を止める。提案の新サブコマンドと「BREAKING はなし」は両立しない。","recommendation":"**予約を受け入れる**。提案した導入手順を保ちつつ、従来の入力も `--` で送れるため。","options":[{"name":"予約を受け入れる","description":"`spirits openspec install` を維持し、BREAKING と `spirits -- openspec …` への移行を明記する。透過の例外を本仕様の差分とテストに反映する。"},{"name":"対象外にする","description":"ランチャーの継ぎ目とインストーラの自動導入を追加せず、CLI は手動導入のままとする。導入済み環境でのプロンプト供給は残る。"}]}],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`C/design.md` Decision 4、`C/specs/openspec-integration/spec.md`「導入済み環境で `/opsx-propose` が使える」、`C/tasks.md` 3.1–3.2","direction":"スキル本文は正本から写し、既存テンプレートと同じ引数欄を付ける。変更名付きの入力が展開後にも残ることを受入条件にする（規則 2）。"},{"id":"R-3","severity":"Blocker","target":"`C/design.md` Decision 5、`C/specs/binary-distribution/spec.md`「インストーラによる OpenSpec の導入」、`C/tasks.md` 6.1–6.2","direction":"本体の配置・修復に成功した経路を同じ任意ステップに通し、対応を確認できたランチャーの版判定で未導入と分かったときだけ、制御端末で尋ねる（規則 3）。"},{"id":"R-4","severity":"Blocker","target":"`C/design.md` Decision 6–7、`C/tasks.md` 4.1–4.2","direction":"CLI が明示した未初期化だけを確認の対象にし、既存の `openspec/` を保護する条件を同意後・実行直前にも適用する。判定不能なら `init` を呼ばない（規則 1）。"},{"id":"R-5","severity":"Blocker","target":"`C/design.md` Decision 6、`C/tasks.md` 4.1–4.3","direction":"起動確認を TUI の初回起動に限定し、確認・CLI 呼び出しに期限を持たせる。確認の時間切れは同意なしとして記録し、起動を続ける（規則 3）。"},{"id":"R-6","severity":"Blocker","target":"`C/design.md` Decision 6・8、`C/specs/openspec-integration/spec.md`「OpenSpec の設定を変えない」","direction":"この変更が裏で起動する OpenSpec にだけ `OPENSPEC_TELEMETRY=0` を渡し、親の環境や利用者の設定は変更しない（規則 1）。"},{"id":"R-7","severity":"Blocker","target":"`C/design.md` Decision 6–8、`C/tasks.md` 4.1–4.2","direction":"既存のプロジェクト生成物・共有スキルを変更しないと確認できる場合にだけ、同意後の自動 `init` を許可する。確認できない場合は手動セットアップを案内する（規則 1）。"},{"id":"R-8","severity":"Blocker","target":"`C/specs/openspec-integration/spec.md`「失敗時は既存を変えない」、`C/design.md` F-11・Decision 6","direction":"既存ファイルの保護は R-7 で維持しつつ、失敗時は一部の新規配置が残り得ると明記する。成功扱い・再試行・強制なしでセッションを継続する（規則 3）。"},{"id":"R-9","severity":"Blocker","target":"`C/design.md` Decision 6、`C/tasks.md` 4.2","direction":"診断の文言と改行は保ち、制御文字は既存の表示用処理で無害化してから 1 回通知する（規則 3）。"},{"id":"R-10","severity":"Blocker","target":"`C/specs/openspec-integration/spec.md`「導入済み環境で `/opsx-propose` が使える」、`C/design.md` F-6・Migration Plan、`C/tasks.md` 3.2・4.2","direction":"供給条件を「対応スキルを Pi が読み込み済み」と明記し、初期化成功の通知で `/reload` を案内する。既存ルートでスキル未導入の場合の手動セットアップも導入手順に載せる（規則 2）。"},{"id":"R-11","severity":"Blocker","target":"`C/specs/openspec-integration/spec.md`「`/opsx-*` の供給」「OpenSpec の設定を変えない」「無効化スイッチ」「OpenSpec の有無でほかの機能が落ちない」、bundled-skills 差分「書き出しに失敗しても起動する」","direction":"Scenario を、新規供給分・読み込み済みのスキル・ステップ開始の有無で記述し直す。既存コマンド、Pi の信頼設定、通常入力は変更しない（規則 2）。"},{"id":"R-12","severity":"Blocker","target":"`C/specs/binary-distribution/spec.md`「アンインストールの案内」、`C/design.md` Migration Plan、`C/tasks.md` 6.2","direction":"`--uninstall` は配置先の実行ファイルだけを削除候補として案内し、共有スキルは残ると明示する。共有領域の一括削除コマンドは出さない（規則 3）。"},{"id":"R-13","severity":"Blocker","target":"`C/design.md` Decision 2・4、`C/tasks.md` 3.1–3.2","direction":"ファイル名と、説明を含む最終出力バイト列の組を、順序を固定してハッシュ化する。説明だけ違う場合も置き場が分かれることを確かめる（規則 2）。"},{"id":"R-14","severity":"Blocker","target":"`C/design.md` Decisions、`C/tasks.md` 3.3・4.1・6.1","direction":"役割だけでは必要性を説明できない分割は既存 harness の構成に収める。スイッチは必要なので Decision を設け、自動の検出・供給・確認を入口で一貫して止める範囲を tasks に落とす（規則 4）。"},{"id":"R-15","severity":"Major","target":"`C/design.md` Decision 1–8、`C/tasks.md` 1.1・2.1・3.1・4.1・5.1","direction":"対応表・掃除・配置は許可済みの層内で既存処理を正とし、異なる応答や永続形式が必要な部分だけ分ける。残す継ぎ目には、直接呼び出す案との差、減る変更箇所、撤回条件を既存 Decision に記録する（規則 4）。"},{"id":"R-16","severity":"Major","target":"`C/design.md` F-4・F-8〜F-11、`C/tasks.md` 5.1–5.2","direction":"固定 URL・照合対象・対応 CLI の観測根拠を明記し、実配布物の確認と、既知 digest のローカル fixture による配置テストを分ける（規則 4）。"},{"id":"R-17","severity":"Major","target":"`C/tasks.md` 2.2・5.2–5.3・8.1","direction":"検証条件を、版判定の決定、help への追記、PATH 優先順位の案内、`check` の終了コードに揃える（規則 2）。"},{"id":"R-18","severity":"Minor","target":"`C/specs/{binary-distribution,bundled-skills}/spec.md` の `## Purpose`","direction":"既存 capability の差分から、取り込まれない Purpose を外す（規則 4）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- 問い: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- 選んだ選択肢: ${trimmed(option.name)}` : `- 選んだ選択肢: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - 対象: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - 修正の方向性: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>
