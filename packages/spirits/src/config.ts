@@ -25,6 +25,7 @@ import {
 	ENV_MEMORY_CHAR_LIMIT,
 	ENV_MEMORY_LINE_LIMIT,
 	ENV_MEMORY_PREVIEW_LINES,
+	ENV_OPENSPEC_DISABLED,
 	ENV_TODO_MAX_LINES,
 	ENV_TODO_TOGGLE_KEY,
 	MODEL_ROLES,
@@ -75,11 +76,23 @@ export interface BundledSkillsConfig {
 	enabled: boolean;
 }
 
+/**
+ * Resolved settings for the OpenSpec layer (detection, prompt supply, init confirmation).
+ *
+ * The entry reads this once and gates the whole layer with it, so a handler added to that layer later
+ * cannot be registered past the switch (design Decision 10 of the bootstrap change).
+ */
+export interface OpenspecConfig {
+	/** False only when `SPIRITS_OPENSPEC=0`; unset or any other value keeps the layer enabled. */
+	enabled: boolean;
+}
+
 /** Resolved configuration for the continual harness. */
 export interface SpiritsConfig {
 	memory: MemoryLimits;
 	todo: TodoConfig;
 	bundledSkills: BundledSkillsConfig;
+	openspec: OpenspecConfig;
 }
 
 /** Positive decimal integers only: rejects empty, signs, decimals, and leading zeros. */
@@ -640,6 +653,9 @@ export function loadConfig(env: EnvLike): SpiritsConfig {
 		todo: resolveTodoConfig(env, {}),
 		bundledSkills: {
 			enabled: readEnabled(env, ENV_BUNDLED_SKILLS),
+		},
+		openspec: {
+			enabled: readEnabled(env, ENV_OPENSPEC_DISABLED),
 		},
 	};
 }

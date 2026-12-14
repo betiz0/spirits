@@ -15,13 +15,15 @@ import type { ManagedIo } from "../src/managed-pi/install.ts";
 import { hostExecutablePath, OFFICIAL_PI_HOST, type HostDescriptor } from "../src/managed-pi/host.ts";
 import { managedCurrentPath, managedRoot } from "../src/managed-pi/layout.ts";
 import type { ManagedSpawn } from "../src/managed-pi/launch.ts";
-import { classifyHostCommandArgs, classifyUpdateArgs } from "../src/update/classify.ts";
+import { classifyHostCommandArgs, classifyOpenspecArgs, classifyUpdateArgs } from "../src/update/classify.ts";
 import {
 	formatHostCommandRefusalMessage,
+	formatOpenspecUsage,
 	formatUncompiledMessage,
 	formatUpdateRefusalMessage,
 } from "../src/update/guards.ts";
 import { runSelfUpdate, type RunUpdateOptions, type UpdateResult } from "../src/update/run.ts";
+import { installOpenspecArtifact } from "../src/update/openspec-artifact.ts";
 import type { FetchLike } from "../src/update/types.ts";
 import { checkBunVersion } from "./bun-gate.ts";
 import { computeEnvDefaults } from "./env-defaults.ts";
@@ -49,9 +51,10 @@ const SPIRITS_HELP = [
 	"  spirits update [self|pi|--self] [--force]  replace this binary, then the managed set",
 	"  spirits managed-pi <command>               manage the pinned host set:",
 	"                                               install | update | repair | help",
+	"  spirits openspec install                   place the standalone OpenSpec CLI here",
 	"",
 	"`spirits --version` prints the spirits version. The host reads its own flags behind the",
-	"separator, for example `spirits -- --help`. The host's commands (install, remove, list, config,",
+	"separator, for example `spirits -- --help` or `spirits -- openspec --help`. The host's commands (install, remove, list, config,",
 	"auth, mcp, and its own update) are not reachable here: the launcher loads the spirits bundle",
 	"first, and the host dispatches a command only from its own first argument. Run them on the host",
 	"executable under `~/.spirits/managed-pi/current/`.",
@@ -78,6 +81,16 @@ export type LauncherPlan =
 	 * neither runs the host command nor starts a model turn the caller did not ask for.
 	 */
 	| { kind: "host-command-refusal"; word: string; args: string[] }
+	/**
+	 * Place the standalone OpenSpec CLI (design Decision 5). Reserved ahead of the host launch, so a leading
+	 * `openspec` no longer reaches the host: the pass-through separator does.
+	 */
+	| { kind: "openspec-install" }
+	/**
+	 * `openspec` followed by anything other than `install`. Nothing is run and nothing is fetched; the usage
+	 * line names the one subcommand that exists.
+	 */
+	| { kind: "openspec-unknown"; args: string[] }
 	/** Hand these arguments to the verified managed host. */
 	| { kind: "host"; args: string[] };
 
@@ -90,8 +103,9 @@ function hostArgs(argv: readonly string[]): string[] {
  * Classify one launcher run.
  *
  * The order is the precedence: a spirits flag first, then the `managed-pi` subcommand, then the
- * `update` family (self-update form or refusal), and everything else is a host launch. Because the
- * subcommands are decided here, they never reach the host and never consult the removed fork route.
+ * `update` family (self-update form or refusal), then the `openspec` subcommand, and everything else is a
+ * host launch. Because the subcommands are decided here, they never reach the host and never consult the
+ * removed fork route.
  *
  * Everything behind the pass-through separator stays a host launch, so host flags and messages reach
  * the host untouched. A host *command* does not: the bundle argument comes first, and the host dispatches
@@ -108,6 +122,9 @@ export function planLauncherArgs(argv: readonly string[], host: HostDescriptor =
 	const update = classifyUpdateArgs(argv);
 	if (update.kind === "self-update") return { kind: "update", force: update.force };
 	if (update.kind === "refusal") return { kind: "update-refusal", args: update.args };
+	const openspec = classifyOpenspecArgs(argv);
+	if (openspec.kind === "install") return { kind: "openspec-install" };
+	if (openspec.kind === "unknown") return { kind: "openspec-unknown", args: openspec.args };
 	const command = classifyHostCommandArgs(argv, host.commandWords);
 	if (command.kind === "host-command") return { kind: "host-command-refusal", word: command.word, args: command.args };
 	return { kind: "host", args: hostArgs(argv) };
@@ -131,6 +148,11 @@ export interface LauncherRuntime {
 	spawn?: ManagedSpawn;
 	/** Test-only seam for the self-update, so a test never replaces the running binary. */
 	runUpdate?: SelfUpdateRunner;
+	/**
+	 * The digest the OpenSpec placement verifies against. Defaults to the pinned one; a test that serves a
+	 * fixture archive hands in that fixture's digest, which is the input the check reads.
+	 */
+	openspecSha256?: string;
 }
 
 const DEFAULT_IO: ManagedIo = {
@@ -200,9 +222,32 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				formatHostCommandRefusalMessage(
 					plan.word,
 					plan.args,
-					hostExecutablePath(managedCurrentPath(root)),
+				hostExecutablePath(managedCurrentPath(root)),
 				),
 			);
+			return 1;
+		case "openspec-install": {
+			// The placement writes next to the launcher, so a source run is refused the same way an
+			// uncompiled self-update is: there would be no install directory of its own.
+			if (!compiled) {
+				io.err(formatUncompiledMessage());
+				return 1;
+			}
+			const placed = await installOpenspecArtifact({
+				home,
+				fetch: fetchImpl,
+				env,
+				...(runtime.openspecSha256 === undefined ? {} : { expectedSha256: runtime.openspecSha256 }),
+			});
+			if (!placed.ok) {
+				io.err(placed.message);
+				return 1;
+			}
+			io.out(placed.message);
+			return 0;
+		}
+		case "openspec-unknown":
+			io.err(formatOpenspecUsage(plan.args));
 			return 1;
 		case "update": {
 			if (!compiled) {

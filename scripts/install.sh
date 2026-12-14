@@ -42,6 +42,19 @@ MANAGED_MANIFEST_URL_ENV="SPIRITS_MANAGED_PI_MANIFEST_URL"
 # Backups root holding the one-time agent directory backup taken before the first managed launch.
 BACKUP_DIR="$HOME/.spirits/backups"
 
+# The OpenSpec CLI this installer can ask to place, next to the spirits binary. The launcher's own
+# subcommand does the download, the sha256 check of the archive, and the placement; this script only
+# decides whether to ask (design Decision 5).
+OPENSPEC_BINARY="$INSTALL_DIR/openspec"
+
+# Text the placed launcher prints when it has the subcommand. A launcher too old for it prints no such
+# line, and the step is skipped rather than handing `openspec …` to the host.
+OPENSPEC_HELP_MARKER="spirits openspec install"
+
+# The control terminal the question is put on. It is not a parameter: pointing it at a file lets a pipeline
+# place a binary nobody agreed to, which is the one thing this step may not do.
+INSTALL_TTY="/dev/tty"
+
 # Temporary directory prefix inside INSTALL_DIR. Shared contract with the self-update code
 # (packages/spirits/src/constants.ts): `.spirits-tmp-<pid>`.
 TMP_PREFIX=".spirits-tmp-"
@@ -185,6 +198,50 @@ managed_set_present() {
 	[ -e "$MANAGED_ROOT/current" ]
 }
 
+# Ask about OpenSpec, and place it only on a yes. Every gate that fails ends the step in silence: anything
+# already at the placement path (the spec's "already installed" case, which must not be asked again or
+# overwritten, whatever its mode bits), a launcher without the subcommand, and a run with no controlling
+# terminal to ask on. A failed placement is reported and dropped: the spirits binary and the managed set this
+# run placed stay as they are, and the exit code stays 0.
+#
+# The placement path counts as taken by a link too, including one whose target is gone: the placement would
+# rename over it and take whatever it points at with it, and `test -e` alone cannot see a link that is.
+offer_openspec() {
+	if [ -e "$OPENSPEC_BINARY" ] || [ -L "$OPENSPEC_BINARY" ]; then
+		return 0
+	fi
+	help=$("$INSTALLED_BINARY" --help 2>/dev/null) || return 0
+	case "$help" in
+		*"$OPENSPEC_HELP_MARKER"*) ;;
+		*) return 0 ;;
+	esac
+	# Is the terminal there at all? A run with no controlling terminal ends here, so nothing is printed about
+	# a question nobody can answer. The check runs in a subshell: on a failed redirection, `exec` would end
+	# the shell that attempts it.
+	if ! (: <"$INSTALL_TTY") 2>/dev/null; then
+		return 0
+	fi
+	# Asked before being read: nobody waits behind a question they have not seen.
+	log "Install the OpenSpec CLI next to spirits? [y/N]"
+	answer=$(head -n 1 "$INSTALL_TTY" 2>/dev/null) || answer=""
+	case "$answer" in
+		[yY]*) ;;
+		*)
+			log "OpenSpec was not installed. Run \`spirits openspec install\` later."
+			return 0
+			;;
+	esac
+	rc=0
+	output=$("$INSTALLED_BINARY" openspec install 2>&1) || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		log "OpenSpec was not installed; spirits and its managed set were left as they are."
+		printf '%s\n' "$output" >&2
+		return 0
+	fi
+	printf '%s\n' "$output" >&2
+	return 0
+}
+
 # Install the managed Pi set of the tag this run resolved. Placement is delegated to the binary this
 # run just installed: it verifies the manifest's checksums, extracts the official Pi, writes the
 # overlay and the installed state, and switches `current`. The installer keeps the release pinned by
@@ -215,6 +272,11 @@ if [ "${1:-}" = "--uninstall" ]; then
 	printf 'To remove the managed Pi set the default route launches:\n  rm -rf %s\n' "$MANAGED_ROOT"
 	printf 'To remove the agent directory backups:\n  rm -rf %s\n' "$BACKUP_DIR"
 	printf 'To remove the data directory (settings, sessions, extensions):\n  rm -rf %s\n' "$AGENT_DIR"
+	# The shared skills OpenSpec may have written belong to every agent product on this machine, so they
+	# are named and never removed here.
+	if [ -e "$OPENSPEC_BINARY" ] || [ -L "$OPENSPEC_BINARY" ]; then
+		printf 'To remove the OpenSpec CLI:\n  rm -f %s\n' "$OPENSPEC_BINARY"
+	fi
 	printf 'If you added %s to your PATH, remove that line from your shell rc.\n' "$INSTALL_DIR"
 	exit 0
 fi
@@ -238,6 +300,7 @@ if [ "$version_specified" = 0 ] && [ -n "$old_version" ] && [ "$old_version" = "
 	# predates the default switch does not turn the next launch into an unannounced download.
 	managed_set_present || install_managed_set || exit 1
 	printf 'spirits %s is already up to date\n' "$new_version"
+	offer_openspec
 	exit 0
 fi
 
@@ -299,3 +362,6 @@ if command -v bun >/dev/null 2>&1; then
 else
 	printf 'Bun was not found on PATH. Bun is required separately for extension dependency resolution.\n'
 fi
+
+# The optional step runs last: nothing here can change what this run placed above it.
+offer_openspec

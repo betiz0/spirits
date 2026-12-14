@@ -24,6 +24,9 @@ const PROMPTS_DIR_NAME = "prompts";
 /** Directory that holds the versioned bundled skill trees. */
 const BUNDLED_SKILLS_DIR_NAME = "bundled-skills";
 
+/** Directory that holds one directory per bundled prompt set, named by that set's digest. */
+const BUNDLED_PROMPTS_DIR_NAME = "bundled-prompts";
+
 /** Subdirectory that keeps the override out of pi's prompt-template scan. */
 const PROMPTS_NAMESPACE = "spirits";
 
@@ -59,6 +62,22 @@ export function bundledSkillsDir(agentDir: string): string {
 /** `<agentDir>/bundled-skills/<version>/`. */
 export function bundledSkillsVersionDir(agentDir: string, version: string): string {
 	return path.join(bundledSkillsDir(agentDir), version);
+}
+
+/**
+ * `<agentDir>/bundled-prompts/`.
+ *
+ * Separate from {@link bundledSkillsDir} on purpose: a skill tree is directories holding `SKILL.md`
+ * and a prompt set is plain `.md` files, and pi reads and cleans them by different rules, so the two
+ * never share one tree (design Decision 2).
+ */
+export function bundledPromptsDir(agentDir: string): string {
+	return path.join(agentDir, BUNDLED_PROMPTS_DIR_NAME);
+}
+
+/** `<agentDir>/bundled-prompts/<setId>/`, the directory one written set lives in. */
+export function bundledPromptsSetDir(agentDir: string, setId: string): string {
+	return path.join(bundledPromptsDir(agentDir), setId);
 }
 
 /** True when `target` is `root` or a descendant (separator-aware). */

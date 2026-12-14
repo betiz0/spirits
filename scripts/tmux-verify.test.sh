@@ -182,8 +182,15 @@ assert_between() { # description low high value
 
 # --- helpers --------------------------------------------------------------------------------
 
+# Monotonic milliseconds. The stage timers in tmux-verify.sh are armed against elapsed time, and a wall
+# clock that steps (or a `date` without a nanosecond field) moves a measurement taken across one of those
+# arming points, which is how the stage-1 timing case read short once.
 now_ms() {
-	date +%s%3N
+	local uptime seconds fraction
+	read -r uptime _ < /proc/uptime
+	seconds=${uptime%%.*}
+	fraction=$(printf '%.3s' "${uptime#*.}00")
+	printf '%s' "$(( 10#$seconds * 1000 + 10#$fraction ))"
 }
 
 case_dir() { # name
@@ -711,10 +718,12 @@ case_setsid_escapee_reported() {
 case_timeout_stage1_notice() {
 	case_dir timeout-stage1-notice
 	write_timeout_config 2
-	local t0
-	t0=$(now_ms)
 	start_run "$CASE_DIR/run.log" --session notice -- sleep 300
 	assert_eq "run starts" 0 "$?"
+	# Measured from the start gate `start_run` waits for, not from before the runner was spawned: the spawn
+	# and session setup in front of that gate are what moved this measurement around once.
+	local t0
+	t0=$(now_ms)
 	wait_output "$RUN_LOG" "timeout-stage1" 60
 	local elapsed
 	elapsed=$(($(now_ms) - t0))

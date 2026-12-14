@@ -1,4 +1,6 @@
 /**
+ * Which spirits-owned first argument one invocation carries: `update`, or `openspec install`.
+ *
  * Decide whether `update` arguments ask for the program self-update.
  *
  * The launcher does not know the host's `update` grammar and does not try to: it accepts the
@@ -6,6 +8,8 @@
  * Nothing is forwarded and nothing is ignored silently, so a flag the launcher does not accept can
  * never look like a successful update.
  */
+
+import { OPENSPEC_INSTALL_SUBCOMMAND, OPENSPEC_LAUNCHER_WORD } from "../constants.ts";
 
 /** Positional arguments that name the program itself. */
 const SELF_SOURCE_WORDS = new Set(["self", "pi"]);
@@ -57,6 +61,31 @@ export function classifyUpdateArgs(argv: readonly string[]): UpdateClassificatio
 	return { kind: "self-update", force };
 }
 
+/** Result of classifying one `openspec` invocation. */
+export type OpenspecClassification =
+	/** Not an `openspec` invocation at all. */
+	| { kind: "not-openspec" }
+	/** Place the standalone OpenSpec CLI next to the launcher. */
+	| { kind: "install" }
+	/** `openspec` followed by anything else: there is one subcommand, so say so and run nothing. */
+	| { kind: "unknown"; /** The words typed after `openspec`. */ args: string[] };
+
+/**
+ * Classify one launcher invocation that starts with `openspec`.
+ *
+ * `install` is the only form (design Decision 5). Every other word is answered here rather than run,
+ * downloaded, or handed to the host, which is also why the install directory has to be checked before
+ * anything is fetched.
+ */
+export function classifyOpenspecArgs(argv: readonly string[]): OpenspecClassification {
+	if (argv[0] !== OPENSPEC_LAUNCHER_WORD) return { kind: "not-openspec" };
+	const args = argv.slice(1);
+	// Only the bare form places a file. `openspec install <extra>` and `openspec --force` are unknown too:
+	// a flag that changes nothing here would read as an install that took it.
+	if (args.length === 1 && args[0] === OPENSPEC_INSTALL_SUBCOMMAND) return { kind: "install" };
+	return { kind: "unknown", args };
+}
+
 /** Result of asking whether one invocation names a command the host dispatches itself. */
 export type HostCommandClassification =
 	| { kind: "not-host-command" }
@@ -71,6 +100,8 @@ export type HostCommandClassification =
  * copy of the host's command table.
  *
  * `update` is not in the list: {@link classifyUpdateArgs} owns it, because the launcher does update itself.
+ * Neither is `openspec`: {@link classifyOpenspecArgs} owns it, and reserving it is why a leading
+ * `openspec` now needs the pass-through separator to reach the host.
  */
 export function classifyHostCommandArgs(
 	argv: readonly string[],

@@ -125,7 +125,7 @@ export async function writeBundledSkills(options: WriteBundledSkillsOptions): Pr
 			await writeFileIfChanged(path.join(versionDir, skill.name, file.path), file.content);
 		}
 	}
-	await removeStaleVersionDirectories(options.agentDir, version, now);
+	await removeStaleSubdirectories(bundledSkillsDir(options.agentDir), version, now);
 	return versionDir;
 }
 
@@ -154,7 +154,7 @@ export function registerBundledSkills(pi: ExtensionAPI, options: RegisterBundled
 }
 
 /** Write `content` unless the destination already holds exactly the same bytes. */
-async function writeFileIfChanged(destination: string, content: string): Promise<void> {
+export async function writeFileIfChanged(destination: string, content: string): Promise<void> {
 	if (await fileEquals(destination, content)) {
 		return;
 	}
@@ -177,13 +177,15 @@ async function fileEquals(file: string, content: string): Promise<boolean> {
 	}
 }
 
-/** Remove non-current version directories last written at least the grace period ago; failures are ignored. */
-async function removeStaleVersionDirectories(
-	agentDir: string,
-	currentVersion: string,
-	now: Date,
-): Promise<void> {
-	const root = bundledSkillsDir(agentDir);
+/**
+ * Remove subdirectories of `root` other than `keep`, last written at least the grace period ago.
+ *
+ * The rule behind {@link writeBundledSkills}, exported so the bundled prompt trees apply the same one:
+ * a directory that has not been used for the grace period belongs to a session that is gone, and writing
+ * the rule a second time would be a second place to drift (design Decision 9). A root that cannot be
+ * read is no cleanup, and a directory that cannot be emptied is left alone.
+ */
+export async function removeStaleSubdirectories(root: string, keep: string, now: Date): Promise<void> {
 	let entries;
 	try {
 		entries = await readdir(root, { withFileTypes: true });
@@ -192,7 +194,7 @@ async function removeStaleVersionDirectories(
 	}
 	const threshold = now.getTime() - BUNDLED_SKILLS_STALE_AFTER_DAYS * MS_PER_DAY;
 	for (const entry of entries) {
-		if (!entry.isDirectory() || entry.name === currentVersion) {
+		if (!entry.isDirectory() || entry.name === keep) {
 			continue;
 		}
 		const target = path.join(root, entry.name);

@@ -19,6 +19,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { homedir } from "node:os";
 import { installBrandingHeader } from "./branding/header.ts";
 import {
 	deleteProjectSettingsPathIfPresent,
@@ -29,7 +30,7 @@ import {
 	globalSettingsPath,
 } from "./commands/settings-store.ts";
 import { createRoleSettingsReader } from "./commands/role-settings.ts";
-import { readRoutingSettings, resolveTodoConfig } from "./config.ts";
+import { loadConfig, readRoutingSettings, resolveTodoConfig } from "./config.ts";
 import { MODEL_ROLE_NORMAL } from "./constants.ts";
 import { createRoleBadge } from "./commands/role.ts";
 import { registerChangeNameCompletion } from "./commands/change-completion.ts";
@@ -39,6 +40,9 @@ import { createOpenspecChangeRootResolver, parseChangeRoot } from "./verify/chan
 import { OPENSPEC_CLI_NAME } from "./constants.ts";
 import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
+import { sharedOpenspecDetector } from "./harness/openspec/detect.ts";
+import { registerOpenspecInitPrompt } from "./harness/openspec/init-prompt.ts";
+import { registerOpenspecPromptSupply } from "./harness/openspec/supply.ts";
 import { registerIntentPrompt } from "./harness/intent/prompt.ts";
 import { registerIntentHtml, renderIntentHtml } from "./harness/intent/html.ts";
 import { DORMANT_INTENT_HTML_SERVER, registerIntentHtmlServing } from "./harness/intent/serve.ts";
@@ -335,6 +339,29 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	});
 	const harnessHostFns = registerContinualHarness(pi, { agentDir: getAgentDir() });
 	registerBundledSkills(pi, { agentDir: getAgentDir() });
+	// The OpenSpec layer's one gate: the resolved config decides for detection, the prompt supply, and the
+	// setup offer together, so a handler added to this layer later cannot be registered past the switch
+	// (design Decision 10). The two halves share the process's detection result: a reload runs this factory
+	// again, and a verdict held per registration would probe the CLI once more (spec の検出条件).
+	if (loadConfig(process.env).openspec.enabled) {
+		const openspecDetected = sharedOpenspecDetector();
+		optional(
+			"the OpenSpec prompt supply",
+			() => registerOpenspecPromptSupply(pi, { agentDir: getAgentDir(), detected: openspecDetected }),
+			() => {},
+		);
+		optional(
+			"the OpenSpec setup offer",
+			() =>
+				registerOpenspecInitPrompt(pi, {
+					agentDir: getAgentDir(),
+					detected: openspecDetected,
+					cwd: () => sessionCwd,
+					home: homedir(),
+				}),
+			() => {},
+		);
+	}
 	// `sh` goes to the root tsrepl only. A built-in host function reaches the `rlm` child too, and a
 	// child has no bash to run.
 	registerTsrepl(pi, { hostFns: [createShHostFn(), rlm, ...harnessHostFns] });

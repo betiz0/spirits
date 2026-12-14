@@ -10,12 +10,13 @@
 import { expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { asExtensionApi, customEntry, fakeBeforeAgentStartEvent, fakeModel, fakeSourceInfo, fakeSystemPromptOptions, hostEventRegistrar, nextEntryId, slashCommandInfo, withoutEvent } from "./host/fake-pi.ts";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
-import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, INTENT_HTML_FILE_NAME, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
+import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, ENV_OPENSPEC_DISABLED, INTENT_HTML_FILE_NAME, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
+import { OPENSPEC_DETECTION_SLOT } from "../src/harness/openspec/detect.ts";
 import { TODO_ENTRY_TYPE } from "../src/todo/state.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
 import spiritsExtension, { fallbackRoutingPhase } from "../src/index.ts";
@@ -584,6 +585,119 @@ test("a run whose display lost its settle subscription gets no edit page", async
 	await rm(root, { recursive: true, force: true });
 });
 
+// spec `openspec-integration` / OpenSpec CLI の検出 and OpenSpec の有無でほかの機能が落ちない: the setup offer
+// opens a dialog and starts CLI processes. Each way that can go wrong — no `confirm` on the surface, a
+// `confirm` that throws, a CLI process that will not start — leaves no notice, no error, and a session that
+// still has its core. The stub CLI answers with the version and the missing-root listing the real CLIs do.
+test("an offer that cannot be asked or answered keeps the session and says nothing", async () => {
+	const stage = await mkdtemp(join(tmpdir(), "spirits-offer-"));
+	const bin = join(stage, "bin");
+	await mkdir(bin);
+	await writeFile(
+		join(bin, "openspec"),
+		[
+			"#!/bin/sh",
+			'if [ "$1" = "--version" ]; then printf \'2.4.1\\n\'; exit 0; fi',
+			'case "$1 $2" in',
+			'  "list --json") printf \'%s\\n\n\' \'{"root":null,"status":[{"code":"no_openspec_root"}]}\'; exit 1 ;;',
+			"esac",
+			"exit 0",
+		].join("\n"),
+		"utf8",
+	);
+	await chmod(join(bin, "openspec"), 0o755);
+	// The session's directory has to be one the CLI can start in: a missing cwd makes every call read as a
+	// command that will not start, and the offer would stop before any dialog existed.
+	await mkdir(join(stage, "project"), { recursive: true });
+
+	const slots = globalThis as Record<symbol, unknown>;
+	const previousPath = process.env.PATH;
+	const previousHome = process.env.HOME;
+	const previousSlot = slots[OPENSPEC_DETECTION_SLOT];
+	delete slots[OPENSPEC_DETECTION_SLOT];
+	process.env.HOME = stage;
+	try {
+		// The CLI cannot be started at all: the probe's own process fails, which reads as no OpenSpec. The
+		// slot is cleared before each load, so every load below runs its own detection instead of inheriting
+		// the first load's verdict — the one answer this file has to hold per load.
+		delete slots[OPENSPEC_DETECTION_SLOT];
+		process.env.PATH = join(stage, "no-such-directory");
+		const unstartable = new FakePi();
+		expect(() => spiritsExtension(asExtensionApi(unstartable))).not.toThrow();
+		expectCoreRegistered(unstartable);
+		const closed = fakeCatalog({ cwd: join(stage, "project") });
+		await unstartable.fire("session_start", { reason: "startup" }, closed.ctx);
+		expect(closed.notices.filter((notice) => notice.includes("openspec"))).toHaveLength(0);
+
+		process.env.PATH = bin;
+		// A host with no `confirm` on its surface has nobody to ask. The CLI does answer here, so the offer
+		// reaches the point where a dialog would be opened and finds no member to open it with.
+		delete slots[OPENSPEC_DETECTION_SLOT];
+		const silent = new FakePi();
+		expect(() => spiritsExtension(asExtensionApi(silent))).not.toThrow();
+		expectCoreRegistered(silent);
+		const quiet = fakeCatalog({ cwd: join(stage, "project") });
+		await silent.fire("session_start", { reason: "startup" }, quiet.ctx);
+		await silent.fire("session_start", { reason: "resume" }, quiet.ctx);
+		expect(quiet.notices.filter((notice) => notice.includes("OpenSpec"))).toHaveLength(0);
+
+		// A host whose dialog throws is the same dead end: the offer catches, says nothing, and moves on. The
+		// counter is what shows the dialog was actually reached; a case that never called it would pass this
+		// test without testing anything.
+		delete slots[OPENSPEC_DETECTION_SLOT];
+		const throwing = new FakePi();
+		expect(() => spiritsExtension(asExtensionApi(throwing))).not.toThrow();
+		let asked = 0;
+		const brokenDialog = fakeCatalog({ cwd: join(stage, "project") });
+		brokenDialog.ctx.ui.confirm = () => {
+			asked += 1;
+			throw new Error("confirm no longer accepts this shape");
+		};
+		await throwing.fire("session_start", { reason: "startup" }, brokenDialog.ctx);
+		expect(asked).toBe(1);
+
+		for (const notices of [closed.notices, quiet.notices, brokenDialog.notices]) {
+			expect(notices.filter((notice) => notice.toLowerCase().includes("openspec"))).toHaveLength(0);
+		}
+		expect(unstartable.errors).toEqual([]);
+		expect(silent.errors).toEqual([]);
+		expect(throwing.errors).toEqual([]);
+	} finally {
+		process.env.PATH = previousPath;
+		process.env.HOME = previousHome;
+		if (previousSlot === undefined) delete slots[OPENSPEC_DETECTION_SLOT];
+		else slots[OPENSPEC_DETECTION_SLOT] = previousSlot;
+		await rm(stage, { recursive: true, force: true });
+	}
+});
+
+// spec `openspec-integration` / 無効化スイッチ: the entry reads the switch once and gates the whole layer with
+// that one read, so a disabled load registers neither of its two handlers (design Decision 10).
+test("the OpenSpec switch turns the layer off where it is registered", async () => {
+	/** What the two OpenSpec registrations add to a load: one handler on each of two events. */
+	type HandlerCounts = { discover: number; sessionStart: number };
+	const counts = (pi: FakePi): HandlerCounts => ({
+		discover: pi.handlers.get("resources_discover")?.length ?? 0,
+		sessionStart: pi.handlers.get("session_start")?.length ?? 0,
+	});
+
+	const enabled = await withSettingsDir(undefined, async (pi) => counts(pi));
+	const previous = process.env[ENV_OPENSPEC_DISABLED];
+	process.env[ENV_OPENSPEC_DISABLED] = "0";
+	let disabled: HandlerCounts = { discover: 0, sessionStart: 0 };
+	try {
+		disabled = await withSettingsDir(undefined, async (pi) => counts(pi));
+	} finally {
+		if (previous === undefined) delete process.env[ENV_OPENSPEC_DISABLED];
+		else process.env[ENV_OPENSPEC_DISABLED] = previous;
+	}
+
+	// The prompt supply and the setup offer are the two handlers the gate takes away; every other layer of
+	// the load stays registered either way.
+	expect(disabled.discover).toBe(enabled.discover - 1);
+	expect(disabled.sessionStart).toBe(enabled.sessionStart - 1);
+});
+
 // spec `opsx-intent` / 節を足さない条件: a skill the run cannot read skips the section and leaves every
 // other layer's section alone — the handler is after the harness's, so its success is visible beside it.
 test("a skill the intent layer cannot read leaves the other prompt layers working", async () => {
@@ -706,9 +820,10 @@ test("a host that refuses the completion subscription loses only that layer", as
 	const pi = new HostWithoutCompletionSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The seven other `session_start` subscriptions (header, degraded notice, the session cwd capture,
-	// routing, commands, TODO panel, verify save) landed; only the completion's was refused.
-	expect(pi.handlersFor("session_start")).toBe(7);
+	// The eight other `session_start` subscriptions (header, degraded notice, the session cwd capture,
+	// routing, commands, TODO panel, verify save, and the OpenSpec setup offer) landed; only the
+	// completion's was refused.
+	expect(pi.handlersFor("session_start")).toBe(8);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);

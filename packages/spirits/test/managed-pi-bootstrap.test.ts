@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { planLauncherArgs } from "../bin/bootstrap.ts";
+import { planLauncherArgs, runLauncher, type LauncherRuntime } from "../bin/bootstrap.ts";
 import { computeEnvDefaults } from "../bin/env-defaults.ts";
 import { copyCallerEnv, installManagedSetAfterUpdate, runDefaultManaged, runManagedStartup } from "../bin/startup.ts";
 import { resolveLaunchAgentDir } from "../src/managed-pi/agent-dir-arg.ts";
@@ -16,6 +17,20 @@ afterAll(async () => {
 	for (const fixture of fixtures) await cleanupManagedFixture(fixture);
 	await stopManagedReleaseFixtures();
 });
+
+/** The archive the launcher's OpenSpec step downloads: the shape the release ships, plus its digest. */
+async function releaseArchive(body = "#!/bin/sh\necho openspec 2.4.1\n"): Promise<{ bytes: Uint8Array; digest: string }> {
+	const source = await mkdtemp(join(tmpdir(), "spirits-launcher-openspec-"));
+	await writeFile(join(source, "openspec"), body, "utf8");
+	await chmod(join(source, "openspec"), 0o755);
+	await writeFile(join(source, "LICENSE"), "MIT\n", "utf8");
+	const archive = join(source, "openspec.tar.gz");
+	const ran = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", source, "openspec", "LICENSE"] });
+	expect(ran.exitCode).toBe(0);
+	const bytes = new Uint8Array(await readFile(archive));
+	await rm(source, { recursive: true, force: true });
+	return { bytes, digest: new Bun.CryptoHasher("sha256").update(bytes).digest("hex") };
+}
 
 /** A fixture managed set under a temporary home, with the existing agent dir left alone. */
 async function startupFixture(): Promise<{ fixture: ManagedFixture; root: string; home: string; agentDir: string; existing: string }> {
@@ -227,6 +242,138 @@ test("spirits subcommands are decided before any host launch", () => {
 	expect(planLauncherArgs(["--version"])).toMatchObject({ kind: "version" });
 	expect(planLauncherArgs(["--help"])).toMatchObject({ kind: "help" });
 });
+
+// spec `binary-distribution` / 起動役による OpenSpec 実行ファイルの配置: the leading word is the
+// launcher's, so the host never sees it and nothing is fetched for any other form.
+test("the launcher owns its openspec subcommand", () => {
+	expect(planLauncherArgs(["openspec", "install"])).toEqual({ kind: "openspec-install" });
+	expect(planLauncherArgs(["openspec"])).toEqual({ kind: "openspec-unknown", args: [] });
+	expect(planLauncherArgs(["openspec", "list"])).toEqual({ kind: "openspec-unknown", args: ["list"] });
+	// The reserved word no longer reaches the host; behind the separator it does, unchanged.
+	expect(planLauncherArgs(["--", "openspec", "--help"])).toEqual({ kind: "host", args: ["openspec", "--help"] });
+});
+
+// The two ways out of an unknown subcommand: the usage line names `install`, and nothing runs.
+test("an unknown openspec subcommand is refused with the usage line", async () => {
+	const out: string[] = [];
+	const err: string[] = [];
+	const exitCode = await runLauncherOf({ argv: ["openspec", "remove"], out, err });
+	expect(exitCode).toBe(1);
+	expect(err.join("\n")).toContain("Usage: spirits openspec install");
+	expect(out).toEqual([]);
+});
+
+// spec scenario 検証成功で配置: the launcher fetches, checks, unpacks, and places, then reports where the
+// file landed. The digest the check runs against is this fixture's own.
+test("openspec install places the archive it fetched and reports the path", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-launcher-home-"));
+	const archive = await releaseArchive();
+	const out: string[] = [];
+	const err: string[] = [];
+	const exitCode = await runLauncherOf({
+		argv: ["openspec", "install"],
+		out,
+		err,
+		home,
+		env: { PATH: "" },
+		openspecSha256: archive.digest,
+		fetch: async () => new Response(archive.bytes, { status: 200 }),
+	});
+	expect(exitCode).toBe(0);
+	const placed = join(home, ".spirits", "bin", "openspec");
+	expect(out.join("\n")).toContain(placed);
+	expect(((await stat(placed)).mode & 0o111) !== 0).toBe(true);
+	await rm(home, { recursive: true, force: true });
+});
+
+// spec scenario 検証失敗では配置しない: bytes that do not match the digest are refused before anything is
+// placed, and the reason is the whole answer. The digest is taken over other bytes than the archive served,
+// so the mismatch is built in rather than hoped for, and the file already sitting on the placement path is
+// read back afterwards: a run that overwrote it would fail here instead of passing on an absence.
+test("a mismatching archive is a non-zero exit that places nothing", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-launcher-home-"));
+	const archive = await releaseArchive();
+	const placed = join(home, ".spirits", "bin", "openspec");
+	await mkdir(join(placed, ".."), { recursive: true });
+	const existing = "#!/bin/sh\necho the file that was already here\n";
+	await writeFile(placed, existing, "utf8");
+	const out: string[] = [];
+	const err: string[] = [];
+	const exitCode = await runLauncherOf({
+		argv: ["openspec", "install"],
+		out,
+		err,
+		home,
+		env: { PATH: "" },
+		openspecSha256: new Bun.CryptoHasher("sha256").update("a different archive than the one fetched").digest("hex"),
+		fetch: async () => new Response(archive.bytes, { status: 200 }),
+	});
+	expect(exitCode).toBe(1);
+	expect(err.join("\n")).toContain("was not installed");
+	expect(out).toEqual([]);
+	expect(await readFile(placed, "utf8")).toBe(existing);
+	await rm(home, { recursive: true, force: true });
+});
+
+// spec scenario ほかの場所の openspec との関係を案内する: the placed path, the file that answers to
+// `openspec` first, and the separator are three separate facts of the notice.
+test("a placement behind another openspec says which one answers first", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-launcher-home-"));
+	const earlier = await mkdtemp(join(tmpdir(), "spirits-launcher-other-"));
+	await writeFile(join(earlier, "openspec"), "#!/bin/sh\necho the other one\n", "utf8");
+	await chmod(join(earlier, "openspec"), 0o755);
+	const archive = await releaseArchive();
+	const out: string[] = [];
+	const err: string[] = [];
+	const exitCode = await runLauncherOf({
+		argv: ["openspec", "install"],
+		out,
+		err,
+		home,
+		env: { PATH: earlier },
+		openspecSha256: archive.digest,
+		fetch: async () => new Response(archive.bytes, { status: 200 }),
+	});
+	expect(exitCode).toBe(0);
+	expect(out.join("\n")).toContain(join(home, ".spirits", "bin", "openspec"));
+	expect(out.join("\n")).toContain(join(earlier, "openspec"));
+	expect(out.join("\n")).toContain("`spirits -- openspec");
+	await rm(home, { recursive: true, force: true });
+	await rm(earlier, { recursive: true, force: true });
+});
+
+// spec `binary-distribution` / コンパイル済み spirits の起動: the help lists the new subcommand and the
+// separator spelling, and `--version` still answers alone.
+test("help lists openspec install and keeps the version line alone", async () => {
+	const out: string[] = [];
+	const err: string[] = [];
+	expect(await runLauncherOf({ argv: ["--help"], out, err })).toBe(0);
+	expect(out.join("\n")).toContain("spirits openspec install");
+	expect(out.join("\n")).toContain("spirits -- openspec --help");
+
+	const versionOut: string[] = [];
+	expect(await runLauncherOf({ argv: ["--version"], out: versionOut, err })).toBe(0);
+	expect(versionOut).toHaveLength(1);
+	expect(versionOut[0]).toContain("0.1.0");
+	expect(versionOut[0]).not.toContain("openspec");
+});
+
+/** A launcher runtime over a fixed home, with the outputs collected. */
+async function runLauncherOf(
+	partial: Partial<LauncherRuntime> & { argv: readonly string[]; out: string[]; err: string[] },
+): Promise<number> {
+	return runLauncher({
+		env: {},
+		home: "/home/tester",
+		root: "/home/tester/.spirits/managed-pi",
+		version: "0.1.0",
+		compiled: true,
+		bunVersion: "1.4.2",
+		fetch: async () => new Response("", { status: 200 }),
+		io: { out: (line) => partial.out.push(line), err: (line) => partial.err.push(line) },
+		...partial,
+	});
+}
 
 test("the default hand-off uses the pre-default environment copy", async () => {
 	const value = await startupFixture();

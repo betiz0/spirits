@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ACTION_GUARD_MODE_ENFORCE, ACTION_GUARD_MODE_OFF, ACTION_GUARD_MODE_WARN, DEFAULT_INTENT_HTML_ADDRESS, DEFAULT_INTENT_HTML_PORT, DEFAULT_MEMORY_FILE_LINE_LIMIT, DEFAULT_MEMORY_INJECTION_CHAR_LIMIT, DEFAULT_MEMORY_PREVIEW_LINES, DEFAULT_TODO_MAX_LINES, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_BUNDLED_SKILLS, ENV_INTENT_HTML_ADDRESS, ENV_INTENT_HTML_PORT, ENV_MEMORY_CHAR_LIMIT, ENV_MEMORY_LINE_LIMIT, ENV_MEMORY_PREVIEW_LINES, ENV_TODO_MAX_LINES, ENV_TODO_TOGGLE_KEY } from "../src/constants.ts";
+import { ACTION_GUARD_MODE_ENFORCE, ACTION_GUARD_MODE_OFF, ACTION_GUARD_MODE_WARN, DEFAULT_INTENT_HTML_ADDRESS, DEFAULT_INTENT_HTML_PORT, DEFAULT_MEMORY_FILE_LINE_LIMIT, DEFAULT_MEMORY_INJECTION_CHAR_LIMIT, DEFAULT_MEMORY_PREVIEW_LINES, DEFAULT_TODO_MAX_LINES, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_BUNDLED_SKILLS, ENV_INTENT_HTML_ADDRESS, ENV_INTENT_HTML_PORT, ENV_MEMORY_CHAR_LIMIT, ENV_MEMORY_LINE_LIMIT, ENV_MEMORY_PREVIEW_LINES, ENV_OPENSPEC_DISABLED, ENV_TODO_MAX_LINES, ENV_TODO_TOGGLE_KEY } from "../src/constants.ts";
 import { loadConfig, readActionGuardMode, readDefaultRoleSetting, readIntentHtmlListen, readRoutingSettings, readStrongModelSetting, resolveTodoConfig } from "../src/config.ts";
 
 test("intent html listen defaults when unset", () => {
@@ -41,7 +41,17 @@ test("defaults when unset", () => {
 		},
 		todo: { maxLines: DEFAULT_TODO_MAX_LINES, toggleKey: DEFAULT_TODO_TOGGLE_KEY, startCollapsed: false },
 		bundledSkills: { enabled: true },
+		openspec: { enabled: true },
 	});
+});
+
+// spec `openspec-integration` / 無効化スイッチ: only `0` turns the layer off, and the entry gates the whole
+// layer on this resolved value.
+test("the resolved OpenSpec setting is on unless the variable is exactly 0", () => {
+	expect(loadConfig({}).openspec.enabled).toBe(true);
+	expect(loadConfig({ [ENV_OPENSPEC_DISABLED]: "" }).openspec.enabled).toBe(true);
+	expect(loadConfig({ [ENV_OPENSPEC_DISABLED]: "1" }).openspec.enabled).toBe(true);
+	expect(loadConfig({ [ENV_OPENSPEC_DISABLED]: "0" }).openspec.enabled).toBe(false);
 });
 
 test("env overrides each limit", () => {

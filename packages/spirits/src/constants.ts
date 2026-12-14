@@ -22,6 +22,9 @@ export const SPIRITS_CONFIG_DIR_NAME = ".spirits";
 /** Agent directory segment under the config root (`~/.spirits/agent`). */
 export const SPIRITS_AGENT_DIR_NAME = "agent";
 
+/** Install directory segment under the config root (`~/.spirits/bin`), where the launcher and its tools live. */
+export const SPIRITS_BIN_DIR_NAME = "bin";
+
 /** File name of pi's settings inside the agent directory. pi owns the file; the managed commands merge into it. */
 export const SETTINGS_FILE_NAME = "settings.json";
 
@@ -1783,3 +1786,146 @@ export const CHANGE_COMPLETION_NAME = /^[a-z0-9][a-z0-9-]*$/;
  */
 export const CHANGE_COMPLETION_FAILURE_NOTICE =
 	"spirits: % completion could not read the OpenSpec change list; type the change name. @ and / completion still work.";
+
+// ---------------------------------------------------------------------------
+// OpenSpec integration (`add-openspec-bootstrap`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Environment variable that turns the OpenSpec layer off: detection, prompt supply, and the project
+ * initialization prompt all stop. Only `0` disables, the same rule as {@link ENV_BUNDLED_SKILLS}.
+ *
+ * It is read once where the handlers are registered rather than inside each handler, because a handler
+ * added later that forgot the check would keep running otherwise (design Decision 10).
+ */
+export const ENV_OPENSPEC_DISABLED = "SPIRITS_OPENSPEC";
+
+/**
+ * The lowest OpenSpec version treated as installed.
+ *
+ * `openspec init --scope` exists only from this release and the initialization procedure is built on
+ * it (design Context F-8), so an older CLI reads as not installed rather than as half working.
+ */
+export const OPENSPEC_MIN_VERSION = "2.1.0";
+
+/** Prefix of every prompt name the OpenSpec layer supplies, taken from the step names it derives. */
+export const OPENSPEC_COMMAND_PREFIX = "opsx-";
+
+/**
+ * The standalone OpenSpec archive the launcher installs, as a full URL (design Context F-10).
+ *
+ * A fixed URL rather than a composed one, because the digest below pins exactly this asset: a moving
+ * base URL would leave the checksum guessing about another release.
+ */
+export const OPENSPEC_STANDALONE_URL =
+	"https://github.com/Fission-AI/OpenSpec/releases/download/v2.4.1/openspec-linux-x64.tar.gz";
+
+/** SHA256 of {@link OPENSPEC_STANDALONE_URL}, the entry the same release's `SHA256SUMS` carries for it. */
+export const OPENSPEC_STANDALONE_SHA256 = "2eda46e7945b2cd046012e51077884f9f70d769ffc11caba5b29b408c2e2a1c0";
+
+/** Environment variable that keeps an `openspec` process spirits starts from sending usage analytics. */
+export const OPENSPEC_TELEMETRY_ENV = "OPENSPEC_TELEMETRY";
+
+/** The value of {@link OPENSPEC_TELEMETRY_ENV} that disables the telemetry (design Decision 6). */
+export const OPENSPEC_TELEMETRY_OFF = "0";
+
+/**
+ * The confirmation asked on a session start in a directory with no `openspec/` root (design Decision 6).
+ *
+ * It names the shared skill location and says other agent products read it, because that visibility is
+ * what the consent buys. A refusal and a timeout are both recorded per directory as "not here".
+ */
+export const OPENSPEC_INIT_QUESTION = [
+	"Set up OpenSpec in this project?",
+	"`openspec init --scope global --tools pi` creates the planning files the step starters read and puts",
+	"the OpenSpec skills under ~/.agents/skills, which other agent products on this machine also see.",
+].join(" ");
+
+/** The line pointing at OpenSpec's own workflow-profile switch, part of the initialization notice. */
+export const OPENSPEC_INIT_PROFILE_LINE =
+	"Run `openspec config profile` to choose which OpenSpec workflows are installed.";
+
+/** The reload line of the same notice: a skill written after this session started is not in it yet. */
+export const OPENSPEC_INIT_RELOAD_LINE = "Run `/reload` to pick up what was just written.";
+
+/**
+ * The guidance shown instead of running `openspec init` when the existing files cannot be confirmed
+ * unchanged (design Decision 6, and F-2 / F-12: `init` and `update` prune unreleased generated files).
+ */
+export const OPENSPEC_MANUAL_SETUP_GUIDANCE = [
+	"spirits did not run `openspec init` here, because it cannot confirm that your existing OpenSpec",
+	"files and shared skills would stay unchanged. Set it up yourself instead: keep the prompt templates",
+	"and skills where you keep them, or run `openspec init --scope global --tools pi <directory>` by hand.",
+].join(" ");
+
+/** One supplied prompt template: the step's own name, and the skill its content is copied from. */
+export interface OpenspecPromptSource {
+	/** The step name, which is also the file name of the supplied template. */
+	name: string;
+	/** The skill whose frontmatter description and body the template copies. */
+	skill: string;
+}
+
+/**
+ * The workflow steps that have a matching skill, derived from {@link STEP_DEFINITIONS}.
+ *
+ * The step table is the single source. A second table pairing prompt names with skill names would put
+ * that pairing in two places, where fixing one leaves an inconsistency nothing shows (design Decision 3).
+ */
+export function openspecPromptSources(): OpenspecPromptSource[] {
+	const sources: OpenspecPromptSource[] = [];
+	for (const step of STEP_DEFINITIONS) {
+		if (!step.name.startsWith(OPENSPEC_COMMAND_PREFIX)) continue;
+		const starter = step.starters.find((candidate) => candidate.startsWith(SKILL_COMMAND_PREFIX));
+		if (starter === undefined) continue;
+		sources.push({ name: step.name, skill: starter.slice(SKILL_COMMAND_PREFIX.length) });
+	}
+	return sources;
+}
+
+/**
+ * The first launcher argument that belongs to the OpenSpec layer instead of the host (design Decision 5).
+ *
+ * Reserving it is the breaking half of that decision: `spirits openspec …` used to reach the host, and now
+ * has to be spelled `spirits -- openspec …`.
+ */
+export const OPENSPEC_LAUNCHER_WORD = "openspec";
+
+/** The one subcommand under {@link OPENSPEC_LAUNCHER_WORD}. */
+export const OPENSPEC_INSTALL_SUBCOMMAND = "install";
+
+/** Name of the archive inside the temporary download directory. */
+export const OPENSPEC_ARCHIVE_NAME = "openspec.tar.gz";
+
+/** Usage line shown for `spirits openspec <anything that is not install>`. */
+export const OPENSPEC_SUBCOMMAND_USAGE = "Usage: spirits openspec install";
+
+/** Why that usage line is the whole answer: there is one subcommand, and it needs consent in an installer. */
+export const OPENSPEC_SUBCOMMAND_NOTE =
+	"`install` is the only OpenSpec subcommand; it places the standalone CLI next to the launcher.";
+
+/**
+ * What the installer's confirmation offers, so the same words appear in `--help` (design Decision 5).
+ *
+ * The installer asks only when the placed binary exists and shows this line, which is how a script tells a
+ * launcher that can install OpenSpec from one that cannot.
+ */
+export const OPENSPEC_HELP_LINE = "  spirits openspec install                     place the standalone OpenSpec CLI in ~/.spirits/bin";
+
+/**
+ * The tail of the shadow line, appended to the path that answers to `openspec` before the placed file.
+ *
+ * It is a notice, not a failure: the placement did happen, and the launcher's own subcommand still works.
+ * Only a placement that is actually shadowed says this (spec `binary-distribution` / ほかの場所の openspec
+ * との関係を案内する).
+ */
+export const OPENSPEC_SHADOW_TAIL = "resolves before the file spirits placed, so a plain `openspec` runs that one.";
+
+/**
+ * The line every successful placement ends with: how a word meant for the host gets past the reserved
+ * first argument (spec `binary-distribution` / 起動役による OpenSpec 実行ファイルの配置).
+ *
+ * It is not part of the shadow notice. The breaking rename in Decision 5 applies to a plain
+ * `spirits openspec …` whatever else answers to the name on this machine.
+ */
+export const OPENSPEC_PASS_THROUGH_LINE = "A word meant for the host goes behind the separator: `spirits -- openspec ...`.";

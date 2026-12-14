@@ -13,6 +13,8 @@ import {
 	HOST_UPDATE_PASSTHROUGH_WARNING,
 	INSTALL_COMMAND,
 	MANAGED_PI_UPDATE_COMMAND,
+	OPENSPEC_SUBCOMMAND_NOTE,
+	OPENSPEC_SUBCOMMAND_USAGE,
 	SUPPORTED_ARCH,
 	SUPPORTED_PLATFORM,
 } from "../constants.ts";
@@ -71,6 +73,18 @@ export function formatHostCommandRefusalMessage(word: string, args: readonly str
 		`Run it on the host this install uses:\n  ${hostCommand} ${word}${shown}`,
 		HOST_COMMAND_PASSTHROUGH_NOTE,
 	].join("\n");
+}
+
+/**
+ * Refusal for `spirits openspec <anything but install>`.
+ *
+ * The usage line names the one subcommand, and the note says why there is only one: the launcher places
+ * the standalone CLI here and reads OpenSpec's skills and steps out of what this session loaded, so there
+ * is nothing else for it to run on OpenSpec's behalf.
+ */
+export function formatOpenspecUsage(args: readonly string[]): string {
+	const shown = args.length > 0 ? args.join(" ") : "<command>";
+	return [`spirits openspec does not take ${shown}.`, OPENSPEC_SUBCOMMAND_USAGE, OPENSPEC_SUBCOMMAND_NOTE].join("\n");
 }
 
 /** Refusal for an unsupported platform or architecture. */
