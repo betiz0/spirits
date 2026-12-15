@@ -7,7 +7,7 @@ import { resolveSpiritsVersion } from "../src/version.ts";
 const testTheme = { fg: (_color: string, text: string) => text };
 
 /** The four startup art lines fixed by the `colorful-startup-mark` spec. */
-const ART = [".--------.", "| Spirits \\__", "| __| --------", "| : ~~~~~"];
+const ART = [".------------.     _", "|  Spirits    `---| |", "|             .---|_|`.", "'------------'      ~~~~~~"];
 
 /** Theme stub recording the first `fg()` argument for every rendered text. */
 function recordingTheme(): { theme: HeaderTheme; colorByText(): Map<string, string> } {

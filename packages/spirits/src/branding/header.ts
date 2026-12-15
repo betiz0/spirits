@@ -83,10 +83,10 @@ function compactHints(): string {
  * `dim` and `muted` tail); all four resolve to distinct colors in the built-in themes.
  */
 export const ART_LINES: ReadonlyArray<{ readonly text: string; readonly color: HeaderThemeColor }> = [
-	{ text: ".--------.", color: "border" },
-	{ text: "| Spirits \\__", color: "accent" },
-	{ text: "| __| --------", color: "dim" },
-	{ text: "| : ~~~~~", color: "muted" },
+	{ text: ".------------.     _", color: "border" },
+	{ text: "|  Spirits    `---| |", color: "accent" },
+	{ text: "|             .---|_|`.", color: "dim" },
+	{ text: "'------------'      ~~~~~~", color: "muted" },
 ];
 
 /** One-line description of what spirits offers. */
