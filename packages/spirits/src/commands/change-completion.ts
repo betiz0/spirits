@@ -105,7 +105,7 @@ interface ChangeWord {
 }
 
 /** What one `openspec list --json` round answered, in the readings of design Decision 2. */
-type ChangeList =
+export type ChangeList =
 	| { kind: "names"; names: string[] }
 	| { kind: "no-root" }
 	| { kind: "failed" }
@@ -189,7 +189,10 @@ function createChangeNameSource(pi: ExtensionAPI, ctx: ExtensionContext): Change
 	return {
 		async names(request) {
 			const result = await readChangeList(pi, ctx.cwd, request.signal);
-			if (result.kind === "names") return result.names;
+			// The list is the CLI's; what may be *inserted into a line* is this layer's decision, so the shape
+			// a name has to pass to become a candidate lives here and not in the shared read
+			// (`CHANGE_COMPLETION_NAME`, spec 安全な change 名だけを画面に出す).
+			if (result.kind === "names") return result.names.filter((name) => CHANGE_COMPLETION_NAME.test(name));
 			// A directory with no OpenSpec root is not a broken completion, and an interrupted read is the
 			// editor ending its own request, so only a round that could not read the list is noticed, and
 			// only once (spec 取得の失敗をほかの操作へ伝えない).
@@ -210,8 +213,12 @@ function createChangeNameSource(pi: ExtensionAPI, ctx: ExtensionContext): Change
  * session's, so the list is the one the user is standing in. The request's own signal reaches the run,
  * so a superseded request's CLI ends with the request instead of stalling the next one
  * (design Decision 5).
+ *
+ * It is exported because `/spirits-apply` picks its target out of the same list (`commands/apply-resolve.ts`):
+ * two readings of "the un-archived changes" is how a name stops being a candidate in one of them while the
+ * other still starts it (design Decision 8 of `add-spirits-apply`).
  */
-async function readChangeList(pi: ExtensionAPI, cwd: string, signal: AbortSignal): Promise<ChangeList> {
+export async function readChangeList(pi: ExtensionAPI, cwd: string, signal: AbortSignal): Promise<ChangeList> {
 	let answer: ExecResult;
 	try {
 		answer = await pi.exec(OPENSPEC_CLI_NAME, OPENSPEC_LIST_ARGS, { cwd, timeout: OPENSPEC_CLI_TIMEOUT_MS, signal });
@@ -228,11 +235,15 @@ async function readChangeList(pi: ExtensionAPI, cwd: string, signal: AbortSignal
 }
 
 /**
- * The change names the CLI offers, in the shape a screen may carry (design Decision 8).
+ * The change names the CLI offers, every one of them (design Decision 8).
  *
  * An unreadable answer is `undefined` — a broken round — which is not the same as a project with no
- * changes, and a name the CLI invented is dropped before it can reach a `label`, an inserted value, or
- * a notice.
+ * changes. Nothing here decides which of those names a screen may show or a command may start: the
+ * completion keeps its own shape test ({@link CHANGE_COMPLETION_NAME}) for what may be inserted into a
+ * line, and `/spirits-apply` reads this whole list and screens only what it puts on a screen
+ * (`commands/apply-resolve.ts`, `CHANGE_NAME_WORD` there). A read that filtered for one of the two would
+ * silently decide the other's business — which is how a real change stops being a candidate in exactly one
+ * of them (d-verify4 C-7).
  */
 function changeNames(stdout: string): string[] | undefined {
 	const listed = readJsonObject(stdout);
@@ -242,7 +253,7 @@ function changeNames(stdout: string): string[] | undefined {
 	const names: string[] = [];
 	for (const entry of changes) {
 		const name = typeof entry === "object" && entry !== null ? (entry as { name?: unknown }).name : undefined;
-		if (typeof name === "string" && CHANGE_COMPLETION_NAME.test(name)) names.push(name);
+		if (typeof name === "string") names.push(name);
 	}
 	return names;
 }

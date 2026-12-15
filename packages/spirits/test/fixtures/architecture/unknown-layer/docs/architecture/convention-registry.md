@@ -59,7 +59,8 @@
     "packages/spirits/src/rlm/"
   ],
   "spirits:harness": [
-    "packages/spirits/src/harness/"
+    "packages/spirits/src/harness/",
+    "packages/spirits/src/harness/listed/inner/"
   ],
   "spirits:todo": [
     "packages/spirits/src/todo/"

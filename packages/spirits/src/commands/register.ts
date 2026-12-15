@@ -22,8 +22,18 @@ import { deleteGlobalSettingsPathIfPresent, globalSettingsPathExists } from "./s
 import type { RoleSettingsReader } from "./role-settings.ts";
 import type { RoutingSettings } from "../config.ts";
 import { intentHtmlNoticeWithUrls, type ServeIntentHtml } from "../shared/intent-html-serving.ts";
+import { changeListReader, chooseChange, parseApplyArguments, type ChangeChoice, type ChangeEntry } from "./apply-resolve.ts";
+import type { ApplyOrchestrator } from "./apply-run.ts";
 import {
+	APPLY_BUSY_REASON,
+	APPLY_COMPLETED_NOTICE,
+	APPLY_LIST_UNAVAILABLE_NOTICE,
+	APPLY_NO_CHANGE_NOTICE,
+	APPLY_NOT_WIRED_NOTICE,
+	APPLY_PICK_TITLE,
+	APPLY_RUN_IN_FLIGHT_NOTICE,
 	CLEAR_ENTRY_TYPE,
+	COMMAND_SPIRITS_APPLY,
 	COMMAND_SPIRITS_CLEAR,
 	COMMAND_SPIRITS_INTENT_APPLY,
 	COMMAND_SPIRITS_ROLE,
@@ -41,6 +51,7 @@ import {
 	STEP_DEFINITIONS,
 	STEP_ENTRY_TYPE,
 	THINKING_LEVELS,
+	applyChangeNotFoundNotice,
 	isRoutingModel,
 } from "../constants.ts";
 import type { ChangeRootAnswer } from "../shared/change-root-answer.ts";
@@ -161,6 +172,14 @@ export interface ManagedCommandsDeps {
 	 * `shared/intent-document.ts` now, which both layers may read (d-verify2 S-1, S-2, W-3).
 	 */
 	resolveChangeRoot?: (changeName: string) => Promise<ChangeRootAnswer>;
+	/**
+	 * The `/spirits-apply` orchestrator, or nothing when that layer did not start.
+	 *
+	 * Two places on this surface need it and neither owns it: the command reads a line into a change name
+	 * and hands it over, and `/spirits-clear` tells it that the conversation its chunks were cut against
+	 * is gone. The entry builds it because it is the only place allowed to join the layers behind it.
+	 */
+	apply?: ApplyOrchestrator;
 	renderIntentHtml?: (html: { changeName: string; content: string; sha256: string }) => string;
 	/** The listener shared with the propose page writer; called only after apply rebuilt the page. */
 	serveIntentHtml?: ServeIntentHtml;
@@ -532,6 +551,10 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			// Clearing ends the running step: the conversation it belonged to is out of the context. The
 			// badge follows the phase back down.
 			deps.phase.endStep();
+			// A chunked apply is cut on the same boundary, and this one cuts its conversation away from
+			// underneath it: the chunks behind this line are no longer in front of the model, so the loop
+			// that would send the next one is over (spec 手動の /spirits-clear でも待機が解ける).
+			deps.apply?.release();
 			drawBadge(ctx);
 			ctx.ui.notify("conversation cleared from the model context", "info");
 		},
@@ -582,6 +605,58 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 			}
 		},
 	});
+
+	// `/spirits-apply` is the chunked apply: it reads one command line into a change and its instructions,
+	// then hands them to the orchestrator that works the `## 番号.` groups one at a time. It belongs to this
+	// surface for the same reason as the two above — one place registers the commands a session can type —
+	// and a wiring that hands it no orchestrator says so rather than starting a run with nothing behind it.
+	pi.registerCommand(COMMAND_SPIRITS_APPLY, {
+		description: "Work through a change one task group at a time, with a conversation boundary between chunks",
+		handler: async (args, ctx) => {
+			await runApply(args, ctx);
+		},
+	});
+
+	/**
+	 * Start one chunked apply from the line typed after the command word.
+	 *
+	 * The gate comes first and it is deliberate: a run pi is still streaming, and an orchestration already
+	 * holding this session, are both refused **before** the change list is read. A chunk sends its line into
+	 * the conversation and writes a boundary before anything else happens, so starting one beside a running
+	 * run would cut that run's conversation in half and queue a chunk behind it (spec 再投入は対象解決の前に
+	 * 断られる). Only then is the target resolved, out of the same list the `%` completion reads, and only an
+	 * exact match on it names a change.
+	 */
+	async function runApply(args: string, ctx: ExtensionCommandContext): Promise<void> {
+		const apply = deps.apply;
+		if (apply === undefined) {
+			ctx.ui.notify(APPLY_NOT_WIRED_NOTICE, "warning");
+			return;
+		}
+		if (apply.occupied()) {
+			ctx.ui.notify(APPLY_BUSY_REASON, "warning");
+			return;
+		}
+		// pi handles a registered command while a run is streaming, so this is the only point where a second
+		// loop can still be stopped before it writes a boundary into somebody else's conversation.
+		if (!ctx.isIdle()) {
+			ctx.ui.notify(APPLY_RUN_IN_FLIGHT_NOTICE, "warning");
+			return;
+		}
+		const parsed = parseApplyArguments(args);
+		const choice = await chooseChange(parsed.changeName, changeListReader(pi, ctx.cwd), (names) => pickChange(names, ctx));
+		const changeName = chosenName(choice);
+		if (changeName === undefined) {
+			ctx.ui.notify(refusalNotice(choice), "warning");
+			return;
+		}
+		const started = await apply.start(
+			{ changeName, ...(parsed.extraInstructions === "" ? {} : { extraInstructions: parsed.extraInstructions }), cwd: ctx.cwd },
+			ctx,
+		);
+		if (started.kind === "done") ctx.ui.notify(APPLY_COMPLETED_NOTICE, "info");
+		else if (started.kind === "refused") ctx.ui.notify(started.reason, "warning");
+	}
 
 	pi.on("context", (event, ctx) => {
 		// Fires on every prompt with the conversation pi rebuilt from the session file, so a command at
@@ -768,6 +843,44 @@ function stepConfirmWait(clock?: { timeoutMs: number; slackMs: number }): { time
 		timedOut: () => expired,
 		stop: () => clearTimeout(timer),
 	};
+}
+
+/**
+ * The name picked out of a list of several, or nothing when there was no dialog to ask.
+ *
+ * A cancellation is the same answer as a host that offers no selector: both leave the command with no
+ * target, which is why {@link chooseChange} treats a missing chooser as "nothing chosen" rather than
+ * picking the first name it was handed.
+ */
+async function pickChange(entries: readonly ChangeEntry[], ctx: ExtensionCommandContext): Promise<ChangeEntry | undefined> {
+	// The member itself is the question: a host that shows no dialogs has no `select` to call, and print
+	// mode has one that answers nothing. Either way the answer is "nothing chosen", which is what makes
+	// an ambiguous line stop rather than start the wrong change.
+	if (typeof ctx.ui.select !== "function") return undefined;
+	// The dialog shows each entry's screen-safe label and the answer is read back as the entry standing at
+	// that place, so the name a run is started with is the CLI's own string and never what was rendered
+	// beside it (d-verify4 C-7).
+	const labels = entries.map((entry) => entry.label);
+	try {
+		const picked = await ctx.ui.select(APPLY_PICK_TITLE, labels);
+		if (picked === undefined) return undefined;
+		const at = labels.indexOf(picked);
+		return at < 0 ? undefined : entries[at];
+	} catch {
+		return undefined;
+	}
+}
+
+/** The name one resolution settled on, or nothing when it settled on a reason instead. */
+function chosenName(choice: ChangeChoice): string | undefined {
+	return choice.kind === "typed" || choice.kind === "sole" || choice.kind === "selected" ? choice.changeName : undefined;
+}
+
+/** The line that says why no change was started, naming what was looked for. */
+function refusalNotice(choice: ChangeChoice): string {
+	if (choice.kind === "not-found") return applyChangeNotFoundNotice(choice.candidate);
+	if (choice.kind === "unavailable") return APPLY_LIST_UNAVAILABLE_NOTICE;
+	return APPLY_NO_CHANGE_NOTICE;
 }
 
 /**

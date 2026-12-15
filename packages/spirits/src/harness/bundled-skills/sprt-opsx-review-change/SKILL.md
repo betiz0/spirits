@@ -4,7 +4,7 @@ description: OpenSpecの変更(openspec/changes/<name>/)を実装前にレビュ
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are written against OpenSpec 1.11.0; the retire_capabilities check (B13) requires 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.5"
+  version: "1.6"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -207,6 +207,9 @@ design.md が存在しない場合
   - ADDED と MODIFIED の各 Requirement と主要な Scenario を、実装・検証するタスクがあるか。
   - REMOVED には、削除または移行のタスクがあるか。
   - Requirement ID は存在しないので、名称と内容で対応付ける。対応付けできないものだけを指摘する。
+  - specs・design・tasks が失敗系・境界で約束した挙動のうち、通常の使い方で起きるもの(利用者の指定を付けた実行、外部由来の文字列の表示、書き込み・読み取りの失敗、外部コマンドの失敗の返り値など)は、その条件をタスクの検証が実際の経路を通して起こしているか。別の条件で代用していないか。例: 指定付きの経路を指定なしの実行だけで確かめる、成功と失敗の片方の分岐だけを確かめる、書き込みの失敗を開く前の拒否だけで確かめる。
+    - 無ければ「決め方の規則」の 4 で、その条件を起こす検証を対応するタスクに足す方向に決め、判断を機械的とし、Q にしない。
+    - 通常の使い方で起きない競合・差し替え・まれな構成は対象にしない。D2 のモデルへの指示で実現するシナリオも対象にしない。
 - **D4** design の Decisions と Migration Plan に対応するタスクがあるか。
 - **D5** specs/design に根拠を持たないタスク(スコープクリープ)がないか。
 - **D6** 前提となる作業(スキーマ変更、設定、共通部品)が、それを使うタスクより後に置かれていないか。

@@ -22,6 +22,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { RegistryData, Violation } from "./registry.ts";
 
+/** Prefix shared by source paths in a workspace package. */
+const PACKAGE_SRC_PREFIX = /^packages\/[^/]+\/src\//u;
+
 export interface LayerModel {
 	/** Effective allow directions per layer. */
 	effectiveAllow: Map<string, Set<string>>;
@@ -263,6 +266,39 @@ function matchMemberLayers(repoRelativePath: string, layerMembers: Record<string
 		}
 	}
 	return matches;
+}
+
+/**
+ * Directories inside a registered one that the table does not name.
+ *
+ * A directory entry like `packages/spirits/src/commands/` covers anything below it, so a new directory
+ * nested inside one (`commands/apply/`) would be assigned without ever appearing in the table — which is
+ * the review step the convention registry's own exception clause promises. Listing the subdirectory, as
+ * `packages/spirits/src/harness/review/` already is, is what makes an addition visible.
+ *
+ * The walk goes over **every** directory between the package's `src/` and the file, not just the first one
+ * below the deepest entry: with `commands/` and `commands/new/sub/` both listed, a file under
+ * `commands/new/sub/` would otherwise hide an unlisted `commands/new/` entirely, and a check that only
+ * reads the deepest prefix cannot see it at all.
+ */
+export function unlistedNestedDirs(repoRelativeFiles: readonly string[], layerMembers: Record<string, string[]>): string[] {
+	const listed = new Set(Object.values(layerMembers).flat().filter((path) => path.endsWith("/")));
+	const found = new Set<string>();
+	for (const file of repoRelativeFiles) {
+		const srcRoot = PACKAGE_SRC_PREFIX.exec(file)?.[0];
+		if (srcRoot === undefined) continue;
+
+		const dirs: string[] = [];
+		for (let cut = file.indexOf("/", srcRoot.length); cut >= 0; cut = file.indexOf("/", cut + 1)) {
+			dirs.push(file.slice(0, cut + 1));
+		}
+		// Package-wide assignments are not directory registrations below src/.
+		if (!dirs.some((dir) => listed.has(dir))) continue;
+		for (const dir of dirs) {
+			if (!listed.has(dir)) found.add(dir);
+		}
+	}
+	return [...found].sort();
 }
 
 /**

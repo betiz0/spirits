@@ -326,6 +326,15 @@ test("layers: unregistered spirits directory fails as unknown layer", async () =
 	).toBe(true);
 }, 30_000);
 
+test("layers: an unregistered subdirectory is reported even above a registered directory", async () => {
+	const report = await checkFixture("unknown-layer");
+	const unknown = report.violations.filter((v) => v.ruleId === "ARCH-LAYER-UNKNOWN");
+	expect(unknown.some((v) => v.message.endsWith("src/harness/nested/"))).toBe(true);
+	expect(unknown.some((v) => v.message.endsWith("src/harness/listed/"))).toBe(true);
+	expect(unknown.some((v) => v.message.endsWith("src/harness/listed/inner/"))).toBe(false);
+	expect((await checkFixture("clean")).violations.filter((v) => v.ruleId === "ARCH-LAYER-UNKNOWN")).toEqual([]);
+}, 30_000);
+
 test("layers: private package missing from the registry fails as unknown layer", async () => {
 	const report = await checkFixture("unknown-layer");
 	expect(

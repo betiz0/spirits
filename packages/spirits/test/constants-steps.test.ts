@@ -18,6 +18,7 @@ import {
 	STEP_CONFIRM_TIMEOUT_SLACK_MS,
 	STEP_DEFINITIONS,
 	isRoutingModel,
+	openspecPromptSources,
 } from "../src/constants.ts";
 
 /** The table of the `dual-model-routing` spec, written out as the spec states it. */
@@ -33,7 +34,12 @@ const SPEC_TABLE: SpecRow[] = [
 	{ name: "opsx-new", starters: ["/opsx-new", "/skill:openspec-new-change"], defaultRole: undefined, continuing: true },
 	{ name: "opsx-continue", starters: ["/opsx-continue", "/skill:openspec-continue-change"], defaultRole: undefined, continuing: true },
 	{ name: "opsx-ff", starters: ["/opsx-ff", "/skill:openspec-ff-change"], defaultRole: undefined, continuing: true },
-	{ name: "opsx-apply", starters: ["/opsx-apply", "/skill:openspec-apply-change"], defaultRole: undefined, continuing: true },
+	{
+		name: "opsx-apply",
+		starters: ["/opsx-apply", "/skill:openspec-apply-change", "/skill:sprt-opsx-apply"],
+		defaultRole: undefined,
+		continuing: true,
+	},
 	{ name: "opsx-verify", starters: ["/opsx-verify", "/skill:openspec-verify-change"], defaultRole: undefined, continuing: true },
 	{ name: "opsx-archive", starters: ["/opsx-archive", "/skill:openspec-archive-change"], defaultRole: undefined, continuing: true },
 	{ name: "opsx-bulk-archive", starters: ["/opsx-bulk-archive", "/skill:openspec-bulk-archive-change"], defaultRole: undefined, continuing: true },
@@ -53,6 +59,15 @@ test("matches the step table of the spec", () => {
 		defaultRole: step.defaultRole,
 		continuing: step.continuing,
 	}))).toEqual(SPEC_TABLE);
+});
+
+// The chunked command opens the apply step through a third starter, and `openspecPromptSources()` reads
+// the **first** skill starter as the body of the supplied template. A new entry in front of the old one
+// would silently rewrite what `/opsx-apply` shows, so the pairing is pinned here rather than left to the
+// row above (design Decision 2 of `add-spirits-apply`).
+test("keeps the supplied prompt body on the first skill starter", () => {
+	const apply = openspecPromptSources().find((source) => source.name === "opsx-apply");
+	expect(apply?.skill).toBe("openspec-apply-change");
 });
 
 test("shares no name with the role vocabulary", () => {

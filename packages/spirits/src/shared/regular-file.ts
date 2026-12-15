@@ -11,7 +11,7 @@
  * link, and the type is then read off **the opened handle**, so what was inspected is what gets read.
  */
 
-import { constants as fsConstants, open } from "node:fs/promises";
+import { constants as fsConstants, open, type FileHandle } from "node:fs/promises";
 
 /** The flags every open here passes: no final symlink, and no blocking on a device or fifo. */
 const NO_FOLLOW = fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
@@ -41,6 +41,65 @@ export async function readRegularFile(filePath: string): Promise<Buffer | undefi
 export async function readRegularTextFile(filePath: string): Promise<string | undefined> {
 	const body = await readRegularFile(filePath);
 	return body?.toString("utf8");
+}
+
+/**
+ * Append one line to a regular file, refusing to write through a symbolic link.
+ *
+ * This is the write the progress log needs (`commands/apply-log.ts`): a log whose history was cut away
+ * by a rewrite is worse than no log, because the whole point of the file is that a broken tail leaves
+ * the earlier lines readable. So the open is `O_APPEND` (every write lands at the end, and a second
+ * writer appends beside the first rather than over it) and the last byte of the file is read **through
+ * the opened handle** before anything is written: when the file ends mid-line — a run killed inside an
+ * earlier append — the line separator is put back so the two entries stay two lines.
+ *
+ * False means nothing was written, with the same meaning as {@link writeRegularFile}: a link, a
+ * directory, or a file this process cannot open. A log path that answers with a symlink is refused here
+ * and reported by the caller, which is what keeps a `spirits-apply-log.jsonl -> ~/.bashrc` out of the
+ * picture (spec `spirits-apply` / 置き場が通常ファイルでなければ更新しない).
+ */
+export async function appendRegularFileLine(filePath: string, line: string): Promise<boolean> {
+	// `O_RDWR` rather than `O_WRONLY` because the tail byte below is read through this same handle.
+	const handle = await open(
+		filePath,
+		fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_APPEND | NO_FOLLOW,
+	).catch(() => undefined);
+	if (handle === undefined) return false;
+	try {
+		const stats = await handle.stat();
+		if (!stats.isFile()) return false;
+		// The separator question, answered off the bytes rather than off a fresh open: an `lstat` of the
+		// path here would inspect one file and append to another. An empty file needs none at all — refusing
+		// there would be refusing every first line of every log — and a tail that cannot be read is the one
+		// case where writing nothing beats guessing which side of a newline it ended on.
+		if (stats.size > 0) {
+			const tail = await readLastByte(handle, stats.size);
+			if (tail === undefined) return false;
+			if (tail !== NEWLINE) {
+				await handle.write("\n");
+			}
+		}
+		await handle.write(`${line}\n`);
+		return true;
+	} catch {
+		return false;
+	} finally {
+		await handle.close().catch(() => {});
+	}
+}
+
+/** The byte every complete line ends with. */
+const NEWLINE = 10;
+
+/** The last byte of an already-open file, or nothing when it cannot be read. */
+async function readLastByte(handle: FileHandle, size: number): Promise<number | undefined> {
+	const buffer = Buffer.alloc(1);
+	try {
+		const read = await handle.read(buffer, 0, 1, size - 1);
+		return read.bytesRead === 1 ? buffer[0] : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**

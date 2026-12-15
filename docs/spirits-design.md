@@ -229,6 +229,19 @@ OpenSpec ワークフローのうち変更レビューと深い検証の 2 ス�
 - **run 終端の画面表示**: 保存手段が成功した run は、その終端(`agent_before_settle`)で保存先ファイルを disk から読み戻し、LLM のコンテキストに入らない session entry として全文を描く(`verify/transcript.ts`。`intent.md` の表示と同じ仕組みで、本文は画面境界で制御文字を無害化し、ファイルは変えない)。TUI 限定で、RPC / print / json では entry を増やさない(RPC と JSON の全文保証はツール結果イベントが運ぶまま、print は保存のみ)。頻度は 1 run に高々 1 本で、同じ run で複数回保存したら最後に保存したファイルを出す。run の区別は識別子では数えない: 窓の**保存受受**(この run が保存した最後の保存先)を保存ツールが書き、`agent_before_settle` が読んで即消費し、`agent_settled` が成果を問わず消す。だから深い検証のようにステップが閉じたあとの run が保存しても、その run の終端に出る。本文がすでに画面へ出ている run では描画しない: spirits の自動保存、中断された run、保存に失敗して理由と本文を表示した run(その run 境界で spirits が同じ本文をフォールバック保存した場合も含む)。保存・連番採番・衝突防止・督促・自動保存・告知の規則は表示の導入で変わらず、表示が失敗しても保存結果と告知は変わらない
 - **層**: `packages/spirits/src/verify/` は `spirits:verify` 層として [`docs/architecture/convention-registry.md`](architecture/convention-registry.md) に登記し、依存先の許可向きは正本の層表が正である(`spirits:routing` への依存は実行中ステップを読むみの参照)。run 終端のブロックは `Box` / `Text` / `Markdown` を描くため、`verify` は `host:pi-coding-agent` に加えて `host:pi-tui` も許可される(`pi-coding-agent` はこれらを再 export しない)
 
+### 4.9 塊に分けた apply(`commands/apply-*.ts`)
+
+`/spirits-apply [change名] [追加の指示]` は 1 つの OpenSpec change を `## 番号.` のタスクグループ 1 個ずつ進める。塊をまたいだ文脈の溜まりを防ぐため、塊の間には `/spirits-clear` と同じ会話境界を入れ、各塊はその change 自分のドキュメントとシステムプロンプトの節だけで走る。実装詳細は `openspec/changes/add-spirits-apply/design.md` を参照。
+
+- **塊の単位**: `## 番号.` の見出し 1 個。マージも分割もせず、次は `openspec instructions apply --json` の追跡タスクが示す未完了を含む最初のグループ。全完了なら終了通知で終わり、CLI が読めない・未完了タスクを見出せないときは「完了と判定しない」断りで止まる
+- **塊の起動**: `pi.sendUserMessage("/skill:sprt-opsx-apply <change> …", { expandPromptTemplates: true })`。人がその行を打つのと同じ経路なので、`opsx-apply` step が開き、その step の role と thinking をそのまま使う (新規の routing 分岐は作らない)。同梱版の出处は起動前に確かめる: `source === "skill"` かつ読み込みパスが `<agentDir>/bundled-skills/` 配下。同名の利用者版だけでは起動しない
+- **run 対応付け**: 送出は pending に置いてから `before_agent_start` の user プロンプトの内容 (change 名と当該塊のタスク行の含有) で確認する。起動しなかった送出は次の settle 境界で解き、別 run の終端をその塊の完了として拾わない。応答は `agent_end` ごとに集め (1 塊で end は複数ありうる)、終端と成否は settle 境界 (`agent_before_settle.outcome` と `agent_settled.aborted`。中断・エラーでは全チェックでも次へ進まない)
+- **節**: `before_agent_start` で orchestrator の状態を読み、固定分 (intent.md・proposal・design・specs) → 可変分 (当該グループ・前の塊の要約・追加の指示) を `event.systemPromptOptions.sections` へ入れる。読めない文書はその分だけ欠ける。orchestrator が無い run (通常の `/opsx-apply` やほかの step) には節を入れない
+- **進行ログ**: `<changeRoot>/spirits-apply-log.jsonl` への 1 行追記 (`shared/regular-file.ts` の `O_APPEND` + `O_NOFOLLOW`。末尾が改行で無ければ行区切りを補う)。リンクなった置き場は書きせず通知して次の送出を止める。読み直しは全行を走るので壊れた行は 1 件分だけ損なわれ、追加の指示と要約は最終行の種類と独立に復元する
+- **解除**: 別 entry が自分を含まない step を開いたとき、`/spirits-clear`、セッションの切り替え・分岐移動・終了。待機 (未完了申告・中断) は解除ではないが、その後の対話が同じグループを片付ければ 1 行追記して次へ進む
+- **やらないこと**: verify・archive・git を自動では呼ばない (CLI の往復は塊の選択の 1 回だけ)。検証もアーカイブも人が決める
+- **層**: `packages/spirits/src/commands/apply-*.ts` は `spirits:commands` 層の一部で、新しいディレクトリは作らない (`registry:layer-members` に新しい経路を足さない)。ホストへの import は公開 entry のみ。`harness` の同梱スキル定義は呼ばず、同梱ツリーの位置は entry が inject する (`ARCH-SPIRITS-LAYER`)
+
 ## 5. ホスト版更新方針
 
 spirits は Pi をフォークしない。ホストは公式配布物であり、版の更新は「固定値をそろえて実測し直す」作業である。手順の正本は [`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md)。
@@ -286,6 +299,12 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  ├─ shared/            兄弟層が 1 つの定義を読む共有部 (`spirits:shared`)
 │     │  │  ├─ intent-document.ts intent.md の節の切り出し・フェンス規則・改版標識のダイジェスト
 │     │  │  └─ change-root-answer.ts openspec の change ディレクトリ応答の型
+│     │  ├─ commands/       入力面の登録 (role・clear・completion・intent-apply・apply)
+│     │  │  ├─ apply-run.ts    `/spirits-apply` の塊ループ (§4.9)
+│     │  │  ├─ apply-chunk.ts  tasks.md の `## 番号.` グループと塊の選択
+│     │  │  ├─ apply-log.ts    進行ログの追記と読み直し、塊の報告の読み取り
+│     │  │  ├─ apply-prompt.ts orchestrator の状態からシステムプロンプトの節を作る
+│     │  │  └─ apply-resolve.ts コマンド行から change 名と追加の指示を切る
 │     │  ├─ repl/
 │     │  │  ├─ transpile.ts    Bun.Transpiler ラッパ
 │     │  │  ├─ context.ts      vm コンテキスト生成・注入
@@ -316,6 +335,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  │  │  ├─ index.ts     定義・検証・書き出し・resources_discover 配線
 │     │  │  │  ├─ definition.ts コンパイル済みバンドル定義
 │     │  │  │  ├─ sprt-architecture-guards/ SKILL.md と references/
+│     │  │  │  ├─ sprt-opsx-apply/ SKILL.md
 │     │  │  │  ├─ sprt-opsx-intent/ SKILL.md
 │     │  │  │  ├─ sprt-opsx-review-change/ SKILL.md
 │     │  │  │  └─ sprt-opsx-verify-deep/ SKILL.md

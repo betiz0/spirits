@@ -326,10 +326,11 @@ test("a host that refuses the intent html subscription loses only that layer", a
 	const pi = new HostWithoutHtmlSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The transcript's, the review page's, and the verify layer's two subscriptions (the save and its report
-	// block) are alive, and the intent page's `agent_settled` went with the subscription it failed on.
-	expect(pi.handlersFor("agent_before_settle")).toBe(4);
-	expect(pi.handlersFor("agent_settled")).toBe(4);
+	// The transcript's, the review page's, the verify layer's two (the save and its report block), and the
+	// chunked apply loop's are alive, and the intent page's `agent_settled` went with the subscription it
+	// failed on.
+	expect(pi.handlersFor("agent_before_settle")).toBe(5);
+	expect(pi.handlersFor("agent_settled")).toBe(5);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -364,10 +365,11 @@ test("a host that refuses the review html subscription loses only that layer", a
 	const pi = new HostWithoutReviewSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The refused subscription's own settle went with it: four remain, held by the transcript, the intent
-	// page, and the verify layer twice.
-	expect(pi.handlersFor("agent_before_settle")).toBe(4);
-	expect(pi.handlersFor("agent_settled")).toBe(4);
+	// The refused subscription's own settle went with it: five remain, held by the transcript, the intent
+	// page, the verify layer twice, and the chunked apply loop — the layer that reads a run's end to decide
+	// whether its chunk finished.
+	expect(pi.handlersFor("agent_before_settle")).toBe(5);
+	expect(pi.handlersFor("agent_settled")).toBe(5);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -491,9 +493,10 @@ test("a host that refuses the intent subscription loses only that layer", async 
 	const pi = new HostWithoutIntentSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The two subscriptions that came after the refused one are alive: the harness's section and the
-	// verify layer's target section.
-	expect(pi.handlersFor("before_agent_start")).toBe(2);
+	// The subscriptions that came after the refused one are alive: the harness's section, the verify layer's
+	// target section, and the two the chunked apply runs on — the loop that matches a launch to its run and
+	// the section that carries a chunk's brief.
+	expect(pi.handlersFor("before_agent_start")).toBe(4);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -525,14 +528,14 @@ test("a host that refuses the intent transcript subscription loses only that lay
 	const pi = new HostWithoutTranscriptSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// Three subscriptions survive the refused one: the edit page's, and the verify layer's save and report
-	// block. The page holds them and can name nothing with them: the entry publishes the shared tracker only
-	// once the display has taken every subscription it asks for (d-verify1 C-1), which the case below runs
-	// end to end.
-	expect(pi.handlersFor("agent_before_settle")).toBe(4);
-	// Five settles remain, in the order they register: routing, the edit page, the review page, the commands,
-	// verify.
-	expect(pi.handlersFor("agent_settled")).toBe(5);
+	// Four subscriptions survive the refused one: the edit page's, the verify layer's save and report block,
+	// and the chunked apply loop's. The page holds them and can name nothing with them: the entry publishes
+	// the shared tracker only once the display has taken every subscription it asks for (d-verify1 C-1),
+	// which the case below runs end to end.
+	expect(pi.handlersFor("agent_before_settle")).toBe(5);
+	// Six settles remain, in the order they register: routing, the edit page, the review page, the chunked
+	// apply loop, the commands, verify.
+	expect(pi.handlersFor("agent_settled")).toBe(6);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -820,10 +823,10 @@ test("a host that refuses the completion subscription loses only that layer", as
 	const pi = new HostWithoutCompletionSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The eight other `session_start` subscriptions (header, degraded notice, the session cwd capture,
-	// routing, commands, TODO panel, verify save, and the OpenSpec setup offer) landed; only the
-	// completion's was refused.
-	expect(pi.handlersFor("session_start")).toBe(8);
+	// The nine other `session_start` subscriptions (header, degraded notice, the session cwd capture,
+	// routing, the chunked apply loop — a start ends the orchestration it was mid-way through — commands,
+	// TODO panel, verify save, and the OpenSpec setup offer) landed; only the completion's was refused.
+	expect(pi.handlersFor("session_start")).toBe(9);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);

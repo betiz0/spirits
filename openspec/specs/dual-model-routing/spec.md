@@ -48,7 +48,7 @@ OpenSpec ワークフローのリクエストを normal と strong の 2 ロー�
 - **THEN** `spirits/auto` は選択されたまま、次のリクエストも振り分けられる
 
 ### Requirement: ワークフローのステップ別ロール
-システムは、スラッシュコマンドで始まる作業区間をステップとして扱い、リクエストを次の表どおりのロールへ割り付けなければならない。(SHALL) ステップの既定ロールが「未指定」のステップはセッションのロックに従う。表に無い入力ではステップは始まらない。ステップのロールは、そのステップの設定、ステップの既定ロール、セッションのロックの順で決める。ここでいうステップの既定ロールは表の列のことであり、全体の既定ロール (`models.role`) とは別物である。
+システムは、スラッシュコマンドで始まる作業区間をステップとして扱い、リクエストを開始コマンドとステップの対応表どおりのロールへ割り付けなければならない。(SHALL) 対応表は「ステップと開始コマンドの対応」シナリオに載る。ステップの既定ロールが「未指定」のステップはセッションのロックに従う。表に無い入力ではステップは始まらない。ステップのロールは、そのステップの設定、ステップの既定ロール、セッションのロックの順で決める。ここでいうステップの既定ロールは表の列のことであり、全体の既定ロール (`models.role`) とは別物である。
 
 | ステップ | 開始コマンド | ステップの既定ロール | 継続 |
 |---|---|---|---|
@@ -56,7 +56,7 @@ OpenSpec ワークフローのリクエストを normal と strong の 2 ロー�
 | opsx-new | `/opsx-new`, `/skill:openspec-new-change` | 未指定 | する |
 | opsx-continue | `/opsx-continue`, `/skill:openspec-continue-change` | 未指定 | する |
 | opsx-ff | `/opsx-ff`, `/skill:openspec-ff-change` | 未指定 | する |
-| opsx-apply | `/opsx-apply`, `/skill:openspec-apply-change` | 未指定 | する |
+| opsx-apply | `/opsx-apply`, `/skill:openspec-apply-change`, `/skill:sprt-opsx-apply` | 未指定 | する |
 | opsx-verify | `/opsx-verify`, `/skill:openspec-verify-change` | 未指定 | する |
 | opsx-archive | `/opsx-archive`, `/skill:openspec-archive-change` | 未指定 | する |
 | opsx-bulk-archive | `/opsx-bulk-archive`, `/skill:openspec-bulk-archive-change` | 未指定 | する |
@@ -86,6 +86,11 @@ OpenSpec ワークフローのリクエストを normal と strong の 2 ロー�
 #### Scenario: 表に無いコマンドではステップが始まらない
 - **WHEN** 表に無いスキル、テンプレート、および自然言語の入力をする
 - **THEN** ステップは始まらず、リクエストはロックのロールへ割り付けられる
+
+#### Scenario: 拡張から渡した開始コマンドも同じステップを開く
+- **GIVEN** `spirits/auto` が選択され、strong の対象が設定され、`sprt-opsx-apply` がスキルとして読み込まれており、`/spirits-role opsx-apply role strong` が設定されている
+- **WHEN** `/skill:sprt-opsx-apply <change名> <塊のタスク>` がセッションへ渡され、その run でリクエストする
+- **THEN** `opsx-apply` のステップが始まり、そのリクエストは strong の対象モデルへルートされる
 
 ### Requirement: strong フェーズの開始
 システムは、ステップの開始を、その開始コマンドとして一覧に載るスラッシュコマンド入力を受け取ったときに行わなければならない。(SHALL) 名前の範囲は Pi が展開するときと同じ規則で切る。スキルは `/skill:` の直後から最初の半角スペースまで、テンプレートは `/` の直後から最初の空白文字までとする。

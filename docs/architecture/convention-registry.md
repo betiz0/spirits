@@ -45,7 +45,13 @@
 {
   "spirits:repl": ["packages/spirits/src/repl/"],
   "spirits:rlm": ["packages/spirits/src/rlm/"],
-  "spirits:harness": ["packages/spirits/src/harness/", "packages/spirits/src/harness/review/"],
+  "spirits:harness": [
+    "packages/spirits/src/harness/",
+    "packages/spirits/src/harness/bundled-skills/",
+    "packages/spirits/src/harness/intent/",
+    "packages/spirits/src/harness/openspec/",
+    "packages/spirits/src/harness/review/"
+  ],
   "spirits:todo": ["packages/spirits/src/todo/"],
   "spirits:update": ["packages/spirits/src/update/"],
   "spirits:routing": ["packages/spirits/src/routing/"],
@@ -93,7 +99,7 @@
 - **強度**: SHALL
 - **内容**: src のファイルのうち、公開パッケージ・例外層・`registry:layer-members` に登録された層のいずれにも属さないものは失敗する。未登録のファイルを既存の層に割り当ててはならない。
 - **例外**: なし。`packages/spirits/src/` に新しいディレクトリを足す変更は、同じ変更で所属表を更新しない限り通らない(新しい継ぎ目が必ずレビューに上がる)。
-- **判定方法**: ファイルが所属表の登録パス(ディレクトリは末尾 `/`)に当てはまるか、公開パッケージないし例外層のどちらかを判定し、どれにも当てはまらないファイルを規約 ID とパスを付けて報告する。
+- **判定方法**: ファイルが所属表の登録パス(ディレクトリは末尾 `/`)に当てはまるか、公開パッケージないし例外層のどちらかを判定し、どれにも当てはまらないファイルを規約 ID とパスを付けて報告する。`src/` 配下の登録ディレクトリに属するファイルについては、`src/` からファイルまでの各ディレクトリを所属表と照合する。最深の登録先より手前も含め、未登録のディレクトリは同じ規約 ID で報告する。
 - **根拠**: design decision 1・9。
 
 ## ARCH-REPL: repl の後段非依存

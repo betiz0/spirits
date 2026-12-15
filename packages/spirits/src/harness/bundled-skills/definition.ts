@@ -14,9 +14,11 @@ import sprtArchitectureGuardsConventionRegistry from "./sprt-architecture-guards
 };
 import sprtArchitectureGuardsPrinciples from "./sprt-architecture-guards/references/principles.md" with { type: "text" };
 import sprtArchitectureGuardsSkill from "./sprt-architecture-guards/SKILL.md" with { type: "text" };
+import sprtOpsxApplySkill from "./sprt-opsx-apply/SKILL.md" with { type: "text" };
 import sprtOpsxIntentSkill from "./sprt-opsx-intent/SKILL.md" with { type: "text" };
 import sprtOpsxReviewChangeSkill from "./sprt-opsx-review-change/SKILL.md" with { type: "text" };
 import sprtOpsxVerifyDeepSkill from "./sprt-opsx-verify-deep/SKILL.md" with { type: "text" };
+import { APPLY_SKILL_NAME } from "../../constants.ts";
 import type { BundledSkill } from "./index.ts";
 
 /**
@@ -42,6 +44,13 @@ export function createBundledSkills(): BundledSkill[] {
 		{
 			name: INTENT_SKILL_NAME,
 			files: [{ path: "SKILL.md", content: sprtOpsxIntentSkill }],
+		},
+		// The skill `/spirits-apply` starts once per task group. It is supplied here rather than registered
+		// by the command's own layer because the written tree below is what `getCommands()` reports, and the
+		// chunk launch checks that report for a file under it (`commands/apply-run.ts`).
+		{
+			name: APPLY_SKILL_NAME,
+			files: [{ path: "SKILL.md", content: sprtOpsxApplySkill }],
 		},
 		{
 			name: "sprt-opsx-review-change",

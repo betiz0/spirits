@@ -7,7 +7,7 @@
  * startup failure can be reproduced without touching the filesystem.
  */
 import { join, relative } from "node:path";
-import { assignLayers, buildLayerModel, layerForPath, listPackages } from "./layers.ts";
+import { assignLayers, buildLayerModel, layerForPath, listPackages, unlistedNestedDirs } from "./layers.ts";
 import { loadRegistry, type Violation } from "./registry.ts";
 import { REPORTABLE_RULE_IDS, runRules } from "./rules.ts";
 import { scanRepository, type LaunchAnalyzer } from "./scan.ts";
@@ -81,6 +81,13 @@ export async function checkArchitectureConventions(
 		violations.push({
 			ruleId: "ARCH-LAYER-UNKNOWN",
 			message: `ARCH-LAYER-UNKNOWN: src file belongs to no layer: ${file}`,
+		});
+	}
+
+	for (const dir of unlistedNestedDirs(repoRelativeFiles, registry.layerMembers)) {
+		violations.push({
+			ruleId: "ARCH-LAYER-UNKNOWN",
+			message: `ARCH-LAYER-UNKNOWN: src directory is not named in registry:layer-members: ${dir}`,
 		});
 	}
 

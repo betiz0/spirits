@@ -568,6 +568,15 @@ export interface StepDefinition {
 export const STEP_NAME_OPSX_PROPOSE = "opsx-propose";
 
 /**
+ * Name of the apply step, shared with `/spirits-apply`.
+ *
+ * The chunked command opens no step of its own: every chunk starts with a starter appended to this
+ * step's row below, so `/spirits-role opsx-apply …` decides the role and the thinking level of a chunk
+ * run exactly as it does for the plain `/opsx-apply` (design Decision 2).
+ */
+export const STEP_NAME_OPSX_APPLY = "opsx-apply";
+
+/**
  * The two verifying steps, named once for the layers that key behaviour off them: `verify/register.ts`
  * opens the saving window from either, and the auto-save and the prompt section read the deep one.
  */
@@ -586,7 +595,14 @@ export const STEP_DEFINITIONS: readonly StepDefinition[] = [
 	{ name: "opsx-new", starters: ["/opsx-new", "/skill:openspec-new-change"], continuing: true },
 	{ name: "opsx-continue", starters: ["/opsx-continue", "/skill:openspec-continue-change"], continuing: true },
 	{ name: "opsx-ff", starters: ["/opsx-ff", "/skill:openspec-ff-change"], continuing: true },
-	{ name: "opsx-apply", starters: ["/opsx-apply", "/skill:openspec-apply-change"], continuing: true },
+	{
+		name: STEP_NAME_OPSX_APPLY,
+		// `/skill:sprt-opsx-apply` goes last and never first: `openspecPromptSources()` reads the **first**
+		// skill starter as the body of the supplied prompt template, so a leading entry would swap the
+		// text `/opsx-apply` shows (design Decision 2, `test/constants-steps.test.ts`).
+		starters: ["/opsx-apply", "/skill:openspec-apply-change", "/skill:sprt-opsx-apply"],
+		continuing: true,
+	},
 	{
 		name: STEP_NAME_OPSX_VERIFY,
 		starters: [`/${STEP_NAME_OPSX_VERIFY}`, "/skill:openspec-verify-change"],
@@ -1768,8 +1784,8 @@ export const CHANGE_COMPLETION_WORD_BOUNDARY = new RegExp(`(?:^|(?:\\s|${CJK_PUN
 export const CHANGE_COMPLETION_WORD_CHARS = "[A-Za-z0-9._-]";
 
 /**
- * A change name spirits is willing to put on screen: a lower-case alphanumeric head, then lower-case
- * alphanumerics and `-`.
+ * A change name spirits is willing to put on screen as a completion candidate: a lower-case alphanumeric
+ * head, then lower-case alphanumerics and `-`.
  *
  * `openspec new` validates names to this shape (`openspec/dist/utils/change-utils.js`
  * `validateChangeName`), so anything else is a hand-made directory, and a name with control characters
@@ -1929,3 +1945,133 @@ export const OPENSPEC_SHADOW_TAIL = "resolves before the file spirits placed, so
  * `spirits openspec …` whatever else answers to the name on this machine.
  */
 export const OPENSPEC_PASS_THROUGH_LINE = "A word meant for the host goes behind the separator: `spirits -- openspec ...`.";
+
+// ---------------------------------------------------------------------------
+// Chunked apply (`add-spirits-apply`)
+// ---------------------------------------------------------------------------
+
+/**
+ * A task label as it opens a task line in `tasks.md`: `1.1`, `5.5`, `10.2`.
+ *
+ * Written once as a source because the task line and the two report forms below wrap the same label in
+ * different surroundings, and a label shape that moved in one of them but not the others is how a task
+ * stops being counted in exactly one place.
+ */
+const APPLY_TASK_LABEL_SOURCE = String.raw`\d+(?:\.\d+)+`;
+
+/** Command that works a change through one `## 番号.` task group at a time. */
+export const COMMAND_SPIRITS_APPLY = "spirits-apply";
+
+/** Name of the bundled skill each chunk run is started with, and the directory it is written to. */
+export const APPLY_SKILL_NAME = "sprt-opsx-apply";
+
+/**
+ * System prompt section carrying the change's own documents, the earlier chunks' summaries, and the
+ * extra instructions.
+ *
+ * The name is the key of `systemPromptOptions.sections`, so it is what tells this section apart from the
+ * intent section a propose run gets (`harness/intent/prompt.ts`).
+ */
+export const APPLY_PROMPT_SECTION = "spirits_apply";
+
+/** The one progress log file, written inside a change directory. */
+export const APPLY_LOG_FILE_NAME = "spirits-apply-log.jsonl";
+
+/** The task file a chunk is cut from, and the file the checked boxes are read out of. */
+export const APPLY_TASKS_FILE_NAME = "tasks.md";
+
+/** A task group heading in `tasks.md`: `## 1. 定数とステップ表 (…)`, captured as its number. */
+export const APPLY_GROUP_HEADING = new RegExp(`^##[ \\t]+(\\d+)\\.`, "u");
+
+/**
+ * A task line in `tasks.md`: `- [ ] 5.5 …` — the box, then the label that opens the description.
+ *
+ * A line with no label is not a task (spec `spirits-apply` / 塊は tasks.md のグループ 1 つ), which is what
+ * keeps prose and a task's own sub-bullets out of the counts.
+ */
+export const APPLY_TASK_LINE = new RegExp(`^[ \\t]*-[ \\t]+\\[([ xX])\\][ \\t]+(${APPLY_TASK_LABEL_SOURCE})(?=[ \\t]|$)`, "u");
+
+/** The word that marks an unfinished task in a chunk's final message. */
+export const APPLY_BLOCKED_WORD = "停止";
+
+/** The word between a stopped task and the task it waits for. */
+export const APPLY_DEPENDENCY_WORD = "依存";
+
+/** `<label> 停止 依存 <label>`: a task held up by a named later task. */
+export const APPLY_BLOCKED_DEPENDENCY = new RegExp(
+	`^(${APPLY_TASK_LABEL_SOURCE})[ \\t]+${APPLY_BLOCKED_WORD}[ \\t]+${APPLY_DEPENDENCY_WORD}[ \\t]+(${APPLY_TASK_LABEL_SOURCE})$`,
+	"u",
+);
+
+/** `<label> 停止 <理由>`: a task stopped for a reason of its own. */
+export const APPLY_BLOCKED_REASON = new RegExp(`^(${APPLY_TASK_LABEL_SOURCE})[ \\t]+${APPLY_BLOCKED_WORD}[ \\t]+(.+)$`, "u");
+
+/** Maximum length of one summary item, and of one blocked reason. Unit: characters. */
+export const APPLY_SUMMARY_ITEM_MAX_CHARS = 320;
+
+/** The two kinds of line the progress log holds: a chunk's result, and an accepted extra instruction. */
+export const APPLY_LOG_KIND_CHUNK = "chunk";
+export const APPLY_LOG_KIND_INSTRUCTIONS = "instructions";
+
+/** The headings the skill is asked to end its final message with, in the order it writes them. */
+export const APPLY_SUMMARY_HEADINGS = ["決めたこと", "design から外れた点", "後の塊が使うインターフェース", "残った課題"] as const;
+
+/** The openspec subcommand the loop reads its completion state with, before `--change <name> --json`. */
+export const APPLY_INSTRUCTIONS_APPLY_ARGS = ["instructions", "apply"] as const;
+
+/** `tasks.md` has no `## 番号.` group, so there is no chunk to build (design Decision 9). */
+export const APPLY_NO_GROUPS_NOTICE = "spirits-apply: this change's tasks.md has no numbered task group, so nothing was started.";
+
+/** The completion state could not be read from the openspec CLI, so nothing counts as finished. */
+export const APPLY_STATE_UNREADABLE_NOTICE =
+	"spirits-apply: the task completion state could not be read from the openspec CLI, so it stopped without advancing.";
+
+/** A task that maps to no heading in `tasks.md`, so the chunk boundaries cannot be trusted. */
+export const APPLY_TASKS_UNMATCHED_NOTICE =
+	"spirits-apply: an unfinished task does not map to a task group in tasks.md, so it stopped without advancing.";
+
+/** The progress log could not be appended, so no further chunk is sent (spec 進行ログ 1 ファイル). */
+export const APPLY_LOG_UNWRITABLE_NOTICE = "spirits-apply: the progress log could not be written, so no further chunk was sent.";
+
+/** The bundled skill a chunk runs on is not loaded here, so no chunk can start. */
+export const APPLY_SKILL_UNAVAILABLE_NOTICE =
+	"spirits-apply: the bundled skill sprt-opsx-apply is not loaded in this session, so nothing was started.";
+
+/** `/spirits-apply` already holds this session, so the new line is refused before anything is read. */
+export const APPLY_BUSY_REASON = "an /spirits-apply run is already in progress for this session";
+
+/** The change list could not be read, so no change can be picked and nothing runs. */
+export const APPLY_LIST_UNAVAILABLE_NOTICE =
+	"spirits-apply: the OpenSpec change list could not be read, so nothing was started.";
+
+/** The list is empty, or the offered choice was cancelled. */
+export const APPLY_NO_CHANGE_NOTICE = "spirits-apply: no OpenSpec change was chosen, so nothing was started.";
+
+/** The prompt the chooser shows when a session has more than one un-archived change. */
+export const APPLY_PICK_TITLE = "Which change should spirits-apply work through?";
+
+/** This runtime has no chunked apply to hand the line to: the layer behind the command did not start. */
+export const APPLY_NOT_WIRED_NOTICE = "spirits-apply: this runtime has no chunked apply, so nothing was started.";
+
+/** A named change that is not on the un-archived list; no other change is picked in its place. */
+export function applyChangeNotFoundNotice(name: string): string {
+	return `spirits-apply: "${escapeTerminalControlChars(name)}" is not an un-archived OpenSpec change, so nothing was started.`;
+}
+
+/** The whole `tasks.md` is checked; the loop ends on this notice and nothing else. */
+export const APPLY_COMPLETED_NOTICE = "spirits-apply: every task in this change is complete.";
+
+/** A chunk ended with unfinished tasks, so the loop waits for the conversation instead of sending the next. */
+export function applyWaitingNotice(heading: string, reports: readonly string[]): string {
+	const stops = reports.length === 0 ? "" : ` (${reports.join(", ")})`;
+	return `spirits-apply: ${escapeTerminalControlChars(heading)} left unfinished tasks and is waiting for you${stops}`;
+}
+
+/** A chunk's run was stopped or ended on an error, so the loop stops even with everything checked. */
+export const APPLY_STOPPED_NOTICE = "spirits-apply: the chunk run did not finish cleanly, so it stopped here.";
+
+/** The host refused to take a chunk's launch line, so nothing runs and nothing waits for it. */
+export const APPLY_SEND_FAILED_NOTICE = "spirits-apply: the chunk could not be sent, so it stopped here.";
+
+/** A run is already going, which is the one state a chunked apply cannot start beside. */
+export const APPLY_RUN_IN_FLIGHT_NOTICE = "spirits-apply: a run is in progress, so nothing was started. Stop it or wait for it.";

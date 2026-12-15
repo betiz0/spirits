@@ -14,6 +14,7 @@ spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifa
 - **再帰的な子エージェント** — `await rlm("prompt")` がプロセス内で子エージェントを実行し、最終回答を文字列で返します。深度上限(既定 2)、同一 REPL からの直列化、中断の子への伝播、呼び出しごとの `rlm_usage` 記録(トークン・コスト集計)を行います。
 - **Continual Harness** — `note()` でセッション横断メモリを追記、`goal()` でブランチのゴールを管理、codemode ツールでスキル管理(`spirits_skill_*`)、code-mode プロンプトの上書き(`spirits_prompt_set`)を行います。
 - **セッション TODO と非破壊クリア** — `manage_todos` が現在のセッションブランチに紐づく TODO を管理し、エディタとフッターの間にパネル表示します。`/spirits-clear` はモデル・思考レベル・拡張状態を保ったまま新しい会話ブランチを開始します。
+- **塊に分けた apply** — `/spirits-apply [change] [追加の指示]` は OpenSpec の change を `## 番号.` のタスクグループ 1 塊ずつ進めます。塊の間では `/spirits-clear` と同じ境界を会話に入れて、前の塊の会話を次の塊から見えないようにします。change 名は `%` 補完の一覧から入り、一覧に無い名前は理由を通知して断ります。同梱スキルが無いときも断るので、`SPIRITS_BUNDLED_SKILLS=0` では動きません。
 - **2 系統のモデル振り分け** — `/model spirits/auto` は 1 つの選択を保ったまま、リクエストごとに normal / strong へ振り分けます。OpenSpec のレビューと深い検証の 2 スキルだけ strong(`settings.json` の `models.strong`)、ほかは既定モデルで動きます。
 - **単一バイナリ** — 起動役は `bun build --compile` でコンパイルし、Pi のソースを含みません。初回起動で固定したホスト一式を取得してチェックサムを検証し、そのあとに起動します。実行環境に Bun / Node は不要です。
 
@@ -82,9 +83,10 @@ return await rlm("行を要約して JSON で返して。");
 
 spirits はインストール直後から使えるスキルを同梱します。起動時に `<agentDir>/bundled-skills/<spirits の版>/` へ書き出し、pi のスキル探索へ渡します。`<agentDir>/skills/` には置きません。
 
-- 同梱スキルは次の 4 つです。
+- 同梱スキルは次の 5 つです。
   - `sprt-architecture-guards` は TypeScript リポジトリを実測し、アーキテクチャ規約の正本とそのリポジトリのテストランナーで動く検査を生成します。
   - `sprt-opsx-intent` は propose の run の中で、新しい change を作った後、proposal の前に `intent.md` を書きます。手動起動では読むだけです。propose の run の終わりには、`intent.md` の全文を Markdown として TUI のトランスクリプトに 1 回出します (TUI のみ、1 つの propose で 1 回)。propose が正常に終わると `intent.md` と同じディレクトリに `intent.html` を書き、ブラウザで編集した全文を `/spirits-intent-apply` が LLM を経ずに `intent.md` へ戻します。TUI では書き込み通知に表示された `http://<ip>:4738/<change>/intent.html` を開けます。待ち受けアドレスとポートは `SPIRITS_INTENT_HTML_ADDRESS` と `SPIRITS_INTENT_HTML_PORT` で設定でき、既定値は `0.0.0.0` と `4738` です。コンテナ内では表示される IP はコンテナのアドレスで、ホストへのポート公開は podman 側で設定します。
+  - `sprt-opsx-apply` は change のタスクグループ 1 個を実装して結果を報告します。`/spirits-apply` がそのスキルをグループごとに 1 回起動し、change 自分のドキュメントと前の塊の要約はシステムプロンプトの節で渡すので読み直しは不要です。
   - `sprt-opsx-verify-deep` は OpenSpec の変更を、既定の verify とは独立に深く検証(verify2)します。
   - `sprt-opsx-review-change` は `/opsx-apply` 開始前に OpenSpec の変更をレビューし、開始可否を YES/NO で判定します。
 - 同梱スキルは `/skill:sprt-architecture-guards` のように明示起動します。ほとんどの同梱スキルは `disable-model-invocation: true` を持つため、モデルが自動選択することはありません。`sprt-opsx-review-change` は例外で、モデルが自動選択することがあります。

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ResourcesDiscoverResult } from "@earendil-works/pi-coding-agent";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { APPLY_SKILL_NAME, APPLY_SUMMARY_HEADINGS } from "../src/constants.ts";
 import { createBundledSkills } from "../src/harness/bundled-skills/definition.ts";
 import { registerBundledSkills, resolveBundledSkillsVersion, type BundledSkill, validateBundledSkills, writeBundledSkills } from "../src/harness/bundled-skills/index.ts";
 import { bundledSkillsDir, bundledSkillsVersionDir, skillsDir } from "../src/harness/paths.ts";
@@ -98,6 +99,7 @@ test("bundled skill frontmatter is valid", () => {
 	expect(createBundledSkills().map((skill) => skill.name)).toEqual([
 		"sprt-architecture-guards",
 		"sprt-opsx-intent",
+		APPLY_SKILL_NAME,
 		"sprt-opsx-review-change",
 		"sprt-opsx-verify-deep",
 	]);
@@ -403,7 +405,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.5"');
+	expect(content).toContain('version: "1.6"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## 利用者の判断事項", "## 観点チェック");
 	// The shape the parser splits on, named in full.
@@ -781,4 +783,51 @@ test("sprt-architecture-guards decides out-of-scope projects and asks when unsur
 	expect(skill).toContain("質問");
 	expect(skill).toContain("作成・変更せずに終了");
 	expect(skill).toContain("承認");
+});
+
+// spec `spirits-apply` / 塊は同梱スキル sprt-opsx-apply の起動で実行する.
+// The chunk skill is written with the others and hidden from the model the way the intent skill is: it is
+// started by `/spirits-apply`, never chosen, and a file of the same name in the user's own tree would be
+// loaded ahead of it — which is the case the chunk launch refuses.
+test("sprt-opsx-apply is written with the other skills and hidden from the model-facing list", async () => {
+	const agentDir = await makeAgentDir();
+	const handlers = captureResourcesHandlers(agentDir, { env: {}, version: "9.9.9" });
+	expect(handlers).toHaveLength(1);
+	const result = await handlers[0]?.();
+	expect(result).toEqual({ skillPaths: [bundledSkillsVersionDir(agentDir, "9.9.9")] });
+	expect(await exists(path.join(bundledSkillsVersionDir(agentDir, "9.9.9"), APPLY_SKILL_NAME, "SKILL.md"))).toBe(true);
+
+	const loaded = loadSkills({
+		cwd: agentDir,
+		agentDir,
+		skillPaths: [bundledSkillsVersionDir(agentDir, "9.9.9")],
+		includeDefaults: false,
+	});
+	const skill = loaded.skills.find((candidate) => candidate.name === APPLY_SKILL_NAME);
+	expect(skill).toBeDefined();
+	expect(skill?.disableModelInvocation).toBe(true);
+	expect(formatSkillsForPrompt(loaded.skills)).not.toContain(APPLY_SKILL_NAME);
+});
+
+// The switch is the whole disable path: with the tree never written, `getCommands()` holds no entry whose
+// file sits under it, and `/spirits-apply` refuses rather than sending a chunk nobody can run.
+test("SPIRITS_BUNDLED_SKILLS=0 leaves the chunk skill out of the written tree", async () => {
+	const agentDir = await makeAgentDir();
+	const handlers = captureResourcesHandlers(agentDir, { env: { SPIRITS_BUNDLED_SKILLS: "0" }, version: "9.9.9" });
+	expect(handlers).toHaveLength(1);
+	expect(await handlers[0]?.()).toEqual({});
+	expect(await exists(bundledSkillsDir(agentDir))).toBe(false);
+});
+
+// The four headings, the two report forms, and the two readings the rest of the design rests on: the body
+// arrives as a section, and a box is checked only for a task whose verification actually ran.
+test("sprt-opsx-apply body carries the handed-over body, the verification gate, and both report forms", () => {
+	const body = skillBody(APPLY_SKILL_NAME);
+	expect(body).toContain("システムプロンプトの節として渡し済み");
+	expect(body).toContain("コードは必要な所だけ読む");
+	expect(body).toContain("検証で確認できた項目だけ");
+	for (const heading of APPLY_SUMMARY_HEADINGS) expect(body).toContain(heading);
+	expect(body).toContain(`停止 依存`);
+	// The group, not the whole file, is the unit: no other group's box may be touched.
+	expect(body).toContain("他のグループ");
 });

@@ -143,6 +143,21 @@ export class FakePi {
 		this.entries.push({ customType, data });
 	}
 
+	/**
+	 * Messages handed to `sendUserMessage()`, in order, each with the options it was given.
+	 *
+	 * A test that drives a loop which starts runs by itself — `/spirits-apply` sending one chunk after
+	 * another — reads its progress out of this list rather than watching the terminal.
+	 */
+	readonly sent: Array<{ text: string; options: unknown }> = [];
+	/** When set, `sendUserMessage()` throws the way a host with a run in flight refuses one. */
+	refuseSend = false;
+
+	async sendUserMessage(content: string, options?: unknown): Promise<void> {
+		if (this.refuseSend) throw new Error("the fake host refused the send");
+		this.sent.push({ text: content, options });
+	}
+
 	/** Renderers registered through `registerEntryRenderer()`, keyed by the custom entry type. */
 	readonly entryRenderers = new Map<string, EntryRenderer>();
 
@@ -415,6 +430,8 @@ export function fakeCatalog(options: {
 	 * fake reports no working directory at all, the way a session that never started does not.
 	 */
 	cwd?: string;
+	/** Whether the session reports itself idle. A command that only starts on a quiet session reads this. */
+	idle?: boolean;
 } = {}): {
 	ctx: ExtensionContext;
 	notices: string[];
@@ -459,6 +476,7 @@ export function fakeCatalog(options: {
 				custom: fakeCustomScreen({ components, closes, onCustom: options.onCustom, customResult: options.customResult }),
 			}),
 			mode: options.mode ?? "tui",
+			isIdle: () => options.idle !== false,
 			thinkingLevel: options.thinkingLevel,
 			scopedModels: options.scopedModels ?? [],
 			model: options.model,

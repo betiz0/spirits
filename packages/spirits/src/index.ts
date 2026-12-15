@@ -20,6 +20,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
+import process from "node:process";
 import { installBrandingHeader } from "./branding/header.ts";
 import {
 	deleteProjectSettingsPathIfPresent,
@@ -31,8 +32,11 @@ import {
 } from "./commands/settings-store.ts";
 import { createRoleSettingsReader } from "./commands/role-settings.ts";
 import { loadConfig, readRoutingSettings, resolveTodoConfig } from "./config.ts";
-import { MODEL_ROLE_NORMAL } from "./constants.ts";
+import { MODEL_ROLE_NORMAL, isInteractiveMode } from "./constants.ts";
+import { readRegularTextFile } from "./shared/regular-file.ts";
 import { createRoleBadge } from "./commands/role.ts";
+import { registerApplyPrompt } from "./commands/apply-prompt.ts";
+import { createApplyOrchestrator } from "./commands/apply-run.ts";
 import { registerChangeNameCompletion } from "./commands/change-completion.ts";
 import { registerManagedCommands } from "./commands/register.ts";
 import { registerBashGuard } from "./guard/register.ts";
@@ -50,7 +54,7 @@ import { registerIntentTranscript } from "./harness/intent/transcript.ts";
 import { registerReviewHtml } from "./harness/review/html.ts";
 import { createIntentTargetTracker, type IntentTargetTracker } from "./harness/intent/target.ts";
 import { registerContinualHarness } from "./harness/install.ts";
-import { getAgentDir } from "./harness/paths.ts";
+import { bundledSkillsDir, getAgentDir } from "./harness/paths.ts";
 import { DEFAULT_MAX_DEPTH } from "./rlm/depth.ts";
 import { createRlmHostFn } from "./rlm/hostfn.ts";
 import { spawnChildSession } from "./rlm/spawn.ts";
@@ -301,11 +305,55 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		() => {},
 	);
 
+	// The chunked apply's shared state, built once here because two registrations read the one object: the
+	// command that starts it and the prompt section that follows it. A section gated on anything else — the
+	// step name, a second copy of the state — is how a plain `/opsx-apply` gets a chunk's brief and a chunk
+	// runs without one (design Decision 1).
+	//
+	// It needs three things no layer it lives in may reach on its own: the openspec CLI (`verify` runs it),
+	// the change directory (the resolver above), and where the bundled skills were written (`harness`). The
+	// entry is the only place allowed to join them.
+	const apply = optional(
+		"chunked apply",
+		() =>
+			createApplyOrchestrator(pi, {
+				runOpenspec: async (args, timeoutMs) => {
+					try {
+						const answer = await pi.exec(OPENSPEC_CLI_NAME, [...args], { cwd: sessionCwd, timeout: timeoutMs });
+						return answer.code === 0 && !answer.killed ? answer.stdout : undefined;
+					} catch {
+						return undefined;
+					}
+				},
+				resolveChangeRoot,
+				// No symlink and no directory: a change whose `tasks.md` is a link reads as absent rather
+				// than followed somewhere else, which is how the chunk's scope stays inside its own change.
+				readFile: readRegularTextFile,
+				listCommands: () => pi.getCommands(),
+				// The step machine's own answer about the input pi is reading. The routing registers ahead of
+				// this layer, so by the time the apply loop is asked it has already read that line.
+				stepStarted: () => routing.phase.stepStartedByInput(),
+				bundledSkillsRoot: bundledSkillsDir(getAgentDir()),
+				// The loop's own progress lines for a session nobody is watching: the same stream the verify
+				// layer writes its skipped-work facts to, so a `print` / `json` run hears that an apply
+				// stopped without its stdout changing shape (spec 起動確認と知らせの届け先).
+				writeStderr: (line) => {
+					process.stderr.write(line);
+				},
+			}),
+		() => undefined,
+	);
+	// The section the chunks run on, gated on the loop above. It registers after that loop and before the
+	// command surface: on every request the orchestrator's own `before_agent_start` runs first (it is where
+	// a launch gets confirmed and where the brief for that run is set), and the section is what reads it.
+	attempt("the chunked apply section", () => registerApplyPrompt(pi, { state: () => apply?.briefing() }));
+
 	// `/spirits-role` and `/spirits-clear` are the command surface of the bundle: they reach the role, the
 	// step, and the conversation through documented host API, so they are registered on every load and
 	// not only when something else is missing.
 	attempt("/spirits-role and /spirits-clear", () =>
 		registerManagedCommands(pi, {
+			apply,
 			phase: routing.phase,
 			badge,
 			lastRequest: () => lastRequest,
