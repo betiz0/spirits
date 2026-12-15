@@ -1463,6 +1463,31 @@ test("a run that errored after the verification already had its report files not
 	}
 });
 
+// follow-ups F-2: the finished report on disk is what closes the verification's debt, and the model's own
+// save puts it there just like the auto-save does. The write gate read `modelSaved` but the mark did not,
+// so after a model-saved verification a later failed run still raised the waiting mark.
+test("a run that errored after the model saved the report marks nothing", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		// The model files its own report through the save tool, and the run ends calmly.
+		expect((await saveThrough(s, "model's own report")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "# The finished answer" })]);
+		await settleBoundary(s);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		// An unrelated question in the still-open window ends in the retry-exhausted shape. It owes nothing:
+		// the verification already has its report, so no waiting mark is recorded.
+		await s.pi.fire("input", makeInputEvent("無関係な質問"), s.ctx);
+		await runEnded(s, [answerEnding("error", { type: "text", text: "# A failed answer to something else" })]);
+		await settleBoundary(s, "error");
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE)).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
+});
+
 // d-verify3 W-1: `/reload` replaces the runtime while the conversation stays, and the waiting mark lived
 // only in that runtime — the continuation after a reload was neither saved nor announced. The mark and
 // what it needs (the target and the series) now ride a session record the next runtime reads back on a

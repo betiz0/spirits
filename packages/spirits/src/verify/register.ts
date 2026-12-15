@@ -696,9 +696,8 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	 * afterwards is an unrelated question, and marking it would pull that question's answer into the series.
 	 */
 	const owesContinuation = (window: SaveWindow, kind: RunReportKind): boolean =>
-		kind !== "settled" && !window.autoSaved;
+		kind !== "settled" && !window.autoSaved && !window.modelSaved;
 
-	/**
 	/**
 	 * Relabel the write this run left unannounced as one the user stopped (design Decision 17).
 	 *
