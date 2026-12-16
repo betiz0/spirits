@@ -14,6 +14,8 @@ spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化
 - **递归子代理** — `await rlm("prompt")` 在进程内运行子代理并以字符串返回其最终回答。深度上限（默认 2）、同一 REPL 的调用串行化、中断向子代理传播，每次调用记录一条 `rlm_usage`（用于 token 与成本统计）。
 - **Continual Harness** — `note()` 追加跨会话记忆，`goal()` 管理当前分支的目标，codemode 工具管理技能（`spirits_skill_*`），并可覆盖 code-mode 提示词（`spirits_prompt_set`）。
 - **会话 TODO 与非破坏性清空** — `manage_todos` 管理与当前会话分支绑定的 TODO，并在编辑器和页脚之间显示面板；`/spirits-clear` 在保留模型、思考等级和扩展状态的同时开始新的对话分支。
+- **变更名补全** — 在输入框中，`%` 打开 pi 对未归档 OpenSpec change 名的补全列表（每个补全请求重新读取会话目录的 `openspec list --json`，按键之间不保留任何状态），随输入收窄，选中时只替换那个 `%` 词 — Tab 和 Enter 是插入而不是提交整行。离开自然打开的 `%` 词会关闭列表；确认只在列表出现的处所写入。Tab 打开的列表是例外：pi 会强制再次请求它，越过该词后可能转交给文件列表、下一次 Enter 直接提交。`%` 只在词边界计数，`100%` 和 `变更%` 仍是普通文本；未闭合的 `@"…"` 附件内的 `%` 保持为文件路径；`@` / `/` 补全不受影响；以 `%` 开头的文件名通过 `@` 访问。`openspec` 缺失或目录没有 OpenSpec 根时不提供任何内容。
+- **分块 apply** — `/spirits-apply [change] [附加指令]` 把 OpenSpec change 按每次一个 `## N.` 任务组推进，块与块之间用和 `/spirits-clear` 相同的会话边界切断对话；change 名来自上面的 `%` 补全，不认识的名字什么都不开始，每个块都按 `opsx-apply` 步骤的角色运行。它需要同内置技能，因此 `SPIRITS_BUNDLED_SKILLS=0` 下不可用。
 - **双模型分流** — `/model spirits/auto` 只需选择一个模型，每个请求会被分流到 normal 或 strong。只有 OpenSpec 的评审与深度验证两个技能使用 strong(设置中的 `models.strong`)，其余仍用默认模型。
 - **单文件二进制** — 启动器使用 `bun build --compile` 编译，不含 Pi 源码。首次启动会下载固定的主机套件并校验校验和，然后启动；目标机器无需安装 Bun 或 Node。
 
@@ -78,40 +80,85 @@ return await rlm("汇总这些行并以 JSON 返回。");
 
 详细说明与限制见 [`packages/spirits/README.md`](packages/spirits/README.md)。
 
+## 执行面分流与护栏
+
+模型从四个执行面中选一个：文件用 `read` / `edit` / `write`；一次跑完、输出直接读取的命令用 `bash`；对输出做代码处理与一次性代码用 `tsrepl` 单元格；不提供 `python` 执行面。选择标准写在系统提示的规则里，被拦截后的去处写在护栏的阻止理由中。
+
+- 避免实现通过 python 进行。这里禁止的是作为执行方式的 python，不禁止使用 python 编写的库。以执行者身份调用 `python` / `python3` / `pip` / `uv` / `pytest`，即使是运行/测试目标项目本身也禁止 (`P3`)；不检查其他运行时调用的处理内部。构建和测试都会执行 python 的项目，spirits 不推荐。
+- 护栏把 `bash` 调用按 `tool_call` 分类，命中时只返回 block 和一句改写去处；不注入提示、不丢弃消息、不撤回后续工具。用 `SPIRITS_ACTION_GUARD=warn`(仅记录)或 `off` 切换。
+- 这一分流基于实测：统计最近 7 天 22 个会话日志的 5,393 次 bash 调用，按与添加护栏时相同的条件重新分类，纳入漏检、过检与模型修正行为的测量结果。新增：禁止 python 执行 (`P3`)、允许 `sed -n '<行范围>p'` 显示行范围、对 shell 的 `-c` 与 `eval` 的内容重新分类、跳过命令名与 `nohup` 之类的包装。修正：护栏理由用一句话说清去处 (read / edit / write / bash / tsrepl)。
+
+判定条件与分类表在 [`packages/spirits/README.md`](packages/spirits/README.md) 的护栏一节。
+
 ## 内置技能
 
 spirits 内置了一组安装后即可使用的技能。启动时会写入 `<agentDir>/bundled-skills/<spirits 版本>/`，并交给 pi 的技能搜索；不会写入 `<agentDir>/skills/`。
 
-- 内置技能需要显式启动，例如 `/skill:sprt-architecture-guards`。`sprt-opsx-intent` 在 propose 运行中创建新 change 之后、proposal 之前写入 `intent.md`；手动启动时只读取。propose 运行结束时，`intent.md` 的全文会作为 Markdown 条目在 TUI 转录中显示一次（仅 TUI，每个 propose 一次）。propose 正常结束后会在 `intent.md` 同目录写入 `intent.html`，你在浏览器中编辑的全文由 `/spirits-intent-apply` 不经过 LLM 直接写回 `intent.md`。TUI 中可打开写入通知显示的 `http://<ip>:4738/<change>/intent.html`。可用 `SPIRITS_INTENT_HTML_ADDRESS` 和 `SPIRITS_INTENT_HTML_PORT` 设置监听地址和端口，默认值分别为 `0.0.0.0` 和 `4738`。在容器中，显示的 IP 是容器地址；向主机发布端口由 podman 配置。大多数内置技能带有 `disable-model-invocation: true`，模型不会自动选择；`sprt-opsx-review-change` 是例外，模型可以自动选择。
+- 内置技能如下：
+  - `sprt-architecture-guards` 度量一个 TypeScript 仓库并生成架构规约正本，以及在该仓库的测试运行器中执行的检查。
+  - `sprt-opsx-intent` 在 propose 运行中创建新 change 之后、proposal 之前写入 `intent.md`；手动启动时只读取。propose 运行结束时，`intent.md` 的全文会作为 Markdown 条目在 TUI 转录中显示一次（仅 TUI，每个 propose 一次）。propose 正常结束后会在 `intent.md` 同目录写入 `intent.html`，你在浏览器中编辑的全文由 `/spirits-intent-apply` 不经过 LLM 直接写回 `intent.md`。TUI 中可打开写入通知显示的 `http://<ip>:4738/<change>/intent.html`。可用 `SPIRITS_INTENT_HTML_ADDRESS` 和 `SPIRITS_INTENT_HTML_PORT` 设置监听地址和端口，默认值分别为 `0.0.0.0` 和 `4738`。在容器中，显示的 IP 是容器地址；向主机发布端口由 podman 配置。
+  - `sprt-opsx-apply` 实现 change 的一个 `## N.` 任务组并报告结果；`/spirits-apply` 按每组一次启动它，块之间用与 `/spirits-clear` 相同的会话边界切断，change 自己的文档和先前块的摘要作为系统提示节传入，不需要重读。
+  - `sprt-opsx-verify-deep` 独立于默认 verify 地对 OpenSpec change 做深度验证 (verify2)。
+  - `sprt-opsx-review-change` 在 `/opsx-apply` 开始前评审 OpenSpec change，并就可否开始实现返回 YES/NO。评审正常结束后，spirits 会在该 change 的目录写入 `review.html`(仅交互终端，且仅当技能调用的第一个参数点名了 change)：页面顶部显示当前的 `intent.md` 全文并链接到 `intent.html`，把每个需要用户判断的问题以单选按钮呈现(附“自己的方案”自由输入)，列出机械性的 R-n 条目，并按所选答案生成一条以 `/skill:openspec-update-change <change>` 开头、可复制的修订指令。下次评审会覆盖同名文件。若 intent 页面的监听已在运行，该页面经 `/<change>/review.html` 提供，此时写入通知才带 URL；否则只报路径。
+- 内置技能需要显式启动，例如 `/skill:sprt-architecture-guards`。大多数内置技能带有 `disable-model-invocation: true`，模型不会自动选择；`sprt-opsx-review-change` 是例外，模型可以自动选择。
 - 如果 `<agentDir>/skills/<名称>/` 中存在同名用户技能，则始终优先使用用户版本。pi 采用用户版本并显示冲突警告，内置副本会被跳过。
 - 使用 `SPIRITS_BUNDLED_SKILLS=0` 可禁用全部内置技能(未设置或其他值表示启用)。禁用时既不写入也不提供技能路径。
 - 更新 spirits 后，要获取新的内置内容需要重新启动 spirits。内置内容嵌在运行中的二进制文件里，因此 `/reload` 只会重新写入当前运行版本的目录树。旧版本目录只有在 7 天以上未被使用时，才会在写入时被删除。
 - `bundled-skills/` 由 spirits 管理。请勿编辑其中的文件；自己的技能请放在 `<agentDir>/skills/`。
+
+## OpenSpec
+
+spirits 不随带 OpenSpec。它读取机器上已有的东西，并在用户同意后把独立 CLI 放在自己旁边。
+
+- **安装**：`spirits openspec install` 下载固定的独立压缩包、校验 SHA256 并放置 `~/.spirits/bin/openspec`。安装器只在末尾问这一次，且仅当有控制终端并且已放置的启动器带有该子命令。`spirits openspec <其他>` 打印用法行且不运行任何东西。
+- **检测**：每个 spirits 进程运行一次 `openspec --version`。CLI 缺失、运行失败、版本读不出、低于 2.1.0，都算未安装。
+- **供给**：OpenSpec 已安装时，步骤启动子（`/opsx-propose`、`/opsx-apply` 等）作为提示模板写入 `<agentDir>/bundled-prompts/<套件>/`。只出现本会话加载过对应 `openspec-*` 技能的步骤。项目的 `.pi/prompts` 不写任何东西，已被现有提示占用的名字会被跳过。
+- **项目初始化**：没有 `openspec/` 根的目录里，首次交互启动会问一次是否运行 `openspec init --scope global --tools pi`。已有 `openspec/` 根的目录不动：`init` 和 `update` 在那里协调生成文件，所以什么都不运行、不问。若这样的项目没有供给 `/opsx-*` 启动子，请自己放置步骤技能 — 每个步骤一份 `SKILL.md`，放在 `<agentDir>/skills/<名>/` 或其他代理产品共读的 `~/.agents/skills/` — 然后运行 `/reload`；你自己的设置与生成文件保持原地（写到 `~/.agents/skills` 会被机器上其他产品读到）。拒绝和未应答的对话框按目录记录，问题不再回来。凡无法确认现有文件不变的地方 — 项目里生成的 `opsx-*` 提示或命令文件、共享或代理专属技能目录里 OpenSpec 形状的技能、读不到的目录 — spirits 不运行它而是给出上述步骤。init 之后运行 `/reload` 接管写入内容。
+- **关闭**：`SPIRITS_OPENSPEC=0` 停止检测、提示供给和设置问题。其他值保持启用。
+- **遥测**：spirits 自己运行的三条 `openspec` 命令（版本检测、根列表、被同意的 `init`）以 `OPENSPEC_TELEMETRY=0` 运行。由其他层启动的命令，如经宿主 `exec` 的变更名补全，不在此规则内。既不改变 spirits 自身的环境，也不改 OpenSpec 的用户设置。
+- **参数变化 (breaking)**：开头的 `openspec` 现在是启动器自己的子命令。要把那个词交给主机，用分隔符：`spirits -- openspec ...`。
+
+## 验证报告
+
+`/opsx-verify` 和 `/skill:sprt-opsx-verify-deep` 把最终报告留在磁盘上作为归档决定的证据。报告**先保存**：模型只经 `spirits_verify_report_save` 交出正文（在该会话开启的整个**验证**期间可见，而不只在步骤打开期间），目的地与文件名由 spirits 决定，屏幕显示的就是已保存的正文本身 — 不要求模型重新输出。以有答案但未保存结束的深验证由 spirits 自己在 **`agent_end`** 保存；宣布目的地的则是结束 run 的边界（`agent_before_settle`，用户停止的 run 为 `agent_settled(aborted)`）。该层在 [`docs/architecture/convention-registry.md`](docs/architecture/convention-registry.md) 注册为 `spirits:verify`。判定规则、严重度与可归档条件不变。
+
+- 目的地是**被该验证钉住**的 change。显式名称只按精确匹配。省略时：单个活动 change 无需确认自动选中并显示一次（`spirits: verifying "<name>" (auto-selected: …)`；print/json 走 stderr）；多个活动 change 时什么都不选，在正文开始前显示候选，直到精确回答才钉住。目标绝不从对话推断。未钉住的保存先拒绝、模型不能指向别的 change。步骤打开期间系统提示包含命名目的地的节；这是给模型的指示不是硬停。
+- 文件名按验证类型顺序编号 — `verify1.md`、… 与 `d-verify1.md`、…（现有最大号 + 1，不填洞）。已有报告不被覆盖，保存的文件要么完整要么不存在。**同时选到同一号码的两个保存都保住文件**：名字用排他 `link` 占取，输者*越过所有输掉的号*重新编号（单个目录 8 个并发写实测）；超过重试上限带理由拒绝且不动已有文件。
+- 显示按模式分：TUI 在工具结果行显示已保存全文；RPC / JSON 在 `tool_execution_end` 携带正文与目的地路径。print 只保存、stdout 无显示承诺。失败的保存显示原因与未保存正文、绝不报已保存（print/json 同样文本另走 stderr）；失败的正文在该验证内对该模型自己的保存关闭（关闭步骤不解除），但不丢弃 — run 结束时由 spirits 归档为深验证的报告（默认 `/opsx-verify` 仍留给模型自己保存）。写失败只花费同一正文的一次重试。
+- 磁盘上没有报告的结束不算完成：深验证自己写，正文是被拒的正文或只有最终答案（无日期/判定行/备注），目的地与编号跟随钉住和深系列。怎么结束按 host 自己的判定（由最后一条助手消息 `stopReason` 构成的 `outcome` 传给 `agent_before_settle`；`agent_settled` 只有 `aborted` 布尔）：用户停止只走到 `agent_settled(aborted)`，通知为被中断；重试耗尽的 run 确实 settle，其通知说**未完成**且文件只含达到的答案。默认 `/opsx-verify` 不强制保存（未保存的只被要求保存一次；尝试失败即消耗义务）。容纳不了报告的 change（只读树、磁盘满）也不丢报告：进入 `~/.spirits/agent/verify-reports/<change>/`，每个 change 一个目录、编号从 1 起；两处都写不进时说明不在盘上及原因，不假装成功。
+- **未完成的深 run 把自己标记为等待继续**，覆盖 Ctrl-C 重试耗尽的路径；同一窗口内接下来结束的 run（不开始新流程的“继续”）的答案被归档为下一个号并摘标记。**标记写入会话、能过 `/reload`**：reason=`reload` 的 `session_start` 由回到对话的 runtime 取回，先恢复保存工具和钉住目标，再在对继续输入的一侧说仍在等待；无法承接时宣告丢失而非沉默。接受的代价：标记还在时无关的问题也会被保存成报告。窗口随开始另一流程的输入、会话开始或分支移动而消失；模型自己保存的报告绝不二次写入。
+- **界限是进程不是边界**：在 `agent_end` 写入使得刚答完就死的进程也保得住报告（实测）。写进行中落下的杀进程什么都不剩（仍是要么完整要么没有）；写与边界之间死掉则文件在无通知；`agent_end` 之前没有可归档的答案。
+- 验证的开闭跟随**起始输入**而不是步骤：以 `/opsx-verify …` 或 `/skill:sprt-opsx-verify-deep …` 开始，随开始另一个流程的输入、会话开始或分支移动结束。没有打开的验证时工具不可用（先拒绝：`no verification is open in this session; …`）。步骤结束夺走*目的地*的活动性而不是保存：在步骤结束前钉住的目的地保留，稍后的 run 里保存仍进入该系列下一个号。从未钉住的验证结束时说明一次报告不在盘上、带名重开 (`/opsx-verify <change>`、`/skill:sprt-opsx-verify-deep <change>`) 才有。
+- print/json 用同一工具和规则，未保存通知走 stderr。执行只用 host 扩展 API，不依赖 OpenSpec 生成的提示文件；没有该工具的宿主回退到纯输出。
 
 ## 模型分流
 
 OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `sprt-opsx-review-change` 和深度验证的 `sprt-opsx-verify-deep`。与其手动切换模型再忘记切回，不如选择一个模型，由 spirits 按请求分流。
 
 - 用 `/model spirits/auto` 选择分流模型。默认模型设置、`--model` 和 `/model` 的行为都不变；直接选择物理模型的会话不会被分流。
-- strong 的目标写在 `settings.json`(`~/.spirits/agent/settings.json`，或项目的 `.pi/settings.json`)：
+- 选择 `spirits/auto` 时，host 在系统提示里的 model 节原本写的是虚拟选择(`Auto`)而不是实际应答的模型。spirits 只覆盖这一个节，按 host 原有的句式写成该 run 起步路由到的物理模型；它在 run 开始时确定一次，不跟随 run 中途的角色变化。直接选择物理模型的会话、以及解析不出应答模型的 run，保留 host 自己的节。
+- strong 的目标写在 role 设置文件里。默认写入目标是 **project** 文件 `<cwd>/.spirits/settings.json`（会话的工作目录；不向 git root 或上级查找）；在命令前加 `global`，或在列表的 `save to` 行选 user，则写 **user** 文件 `~/.spirits/agent/settings.json`：
 
   ```json
   { "models": { "strong": "anthropic/claude-opus-4-7" } }
   ```
 
   只写模型 ID(`"claude-opus-4-7"`)时，用当时的默认 provider 解析。但 `models.strong` 请写成 `provider/id`：在 Pi 里保存默认模型（`/model` 列表里按 Ctrl+S）可能把默认 provider 改成 `spirits`，那样省掉 provider 的 strong 就解析不出来了。`models` 是 spirits 的键，pi 保存其他设置时会保留它。
+- **project 文件只在被批准之后参与解析。** 内容在终端上关闭 `/spirits-role` 列表时、或用 `/model`（或循环键）选 `spirits/auto` 时被批准 — 那两个你索要该文件所供给解析的时刻。批准以工作目录 + 内容 sha256 的对保存在 `~/.spirits/agent/role-approvals.json`，持续到内容改变：只改格式的编辑（重排键）也撤销它，改回原内容不恢复。在此之前 project 的 `models.*` 不参与解析，每一行和 `status` 都这么说。未批准的 project 设置也不从 `.pi/settings.json` 读：**`.pi` 的 `models.*` 从不被读取**，无论 project 是否受信任；不迁移也不删除。
+- role 设置逐键解析：先看已批准 project 文件的值，其次 user 文件，再其次 Pi 默认（或未设）。`/spirits-role status` 点名每个生效值的来源（project / user / Pi default / 最近一次成功响应）、写入目标与批准状态。Pi 自己的键（`defaultProvider` / `defaultModel`、compaction）留在 Pi 放置的地方。
 - propose、apply、verify、archive 走 normal，路由到默认 provider 与默认模型。默认无法解析时改用最近一次成功响应的模型，并提示一次。运行 `sprt-opsx-review-change` 或 `sprt-opsx-verify-deep` 期间的请求走 strong，run settle 后回到**当前锁定的角色**(Escape 中断或出错也会回到)。
-- 用 `/spirits-role <normal|strong>` 锁定角色：锁定在后续输入中持续生效，锁定另一个角色时切换。`/reload` 和重新打开都会读回会话自己的 role 记录，所以本会话锁定的角色会跨过它们保留；`models.role` 只是没有 role 记录的会话的默认值。选择物理模型期间不分流，徽章显示 `[off]`（`/spirits-role status` 会点名导致 off 的模型）；锁定从切回 `spirits/auto` 之后的请求开始生效。要选中那个模型用的是 host 自己的操作：model selector（`/model`；会话被限定在自己的模型列表里时，得先把选择范围切到全部模型），或者 `/scoped-models`。`/spirits-role status` 会说出你这个会话能执行的那一个；分流用模型在这个会话从未注册、没有可执行的步骤时，它给出的是这个理由。
-- 设置列表（`/spirits-role` 不带参数）从 `role lock` 开始，接着是两个角色的 model 和 thinking，然后是各个步骤。设置前面没有操作行，也没有空行：每一行都是一项设置，按 Enter 就打开那一行的候选项。普通的编辑在你确认的那一刻就写进 **pi 的 global 设置文件**（`~/.spirits/agent/settings.json`），此外什么都不写：不写 project 文件，也不写会话记录。`role lock` 行是例外：它改变会话的锁，把 `spirits_role` 记进会话，并且写同一个 global 文件里的 `models.role`。列表关闭时只重载一次，而且只有在写入确实到了设置文件里时才重载。只是看过的列表，以及文件没有接受的编辑，都不会引起重载。这次重载就是让设置生效的步骤。如果宿主拒绝这次重载，通知会说明设置已写入、重载未完成。文件拒绝某项编辑时，列表保持打开并把原因留在那一行上。列表打开期间，那一行显示你刚写入的 global 值，关闭时的重载才让它生效；如果可信 project 的 `.pi/settings.json` 也设置了同一个键，重载之后列表行和 `/spirits-role status` 都会回到 project 的值。
+- 用 `/spirits-role <normal|strong>` 锁定角色：锁定在后续输入中持续生效，锁定另一个角色时切换。`/reload` 和重新打开都会读回会话自己的 role 记录，所以本会话锁定的角色会跨过它们保留；`models.role` 只是没有记录锁定的会话的默认，先读已批准 project 文件的值，再读 user 文件。选择物理模型期间不分流，徽章显示 `[off]`（`/spirits-role status` 会点名导致 off 的模型）；锁定从切回 `spirits/auto` 之后的请求开始生效。要选中那个模型用的是 host 自己的操作：model selector（`/model`；会话被限定在自己的模型列表里时，得先把选择范围切到全部模型），或者 `/scoped-models`。`/spirits-role status` 会说出你这个会话能执行的那一个；分流用模型在这个会话从未注册、没有可执行的步骤时，它给出的是这个理由。
+- 设置列表（`/spirits-role` 不带参数）以 `role lock` 开头，接着是两个角色的 model 和 thinking，然后是各个步骤，以 `save to` 行结束。设置前面没有操作行也没有空分隔：每一行都是一项设置，Enter 打开它的候选。普通的编辑在确认的那一刻写进 **`save to` 行所指的写入目标** — 默认是 project 的 `.spirits/settings.json`，在那里选了 user 之后是 user 的全局文件 — 此外什么都不写；不写会话记录。`save to` 行本身不写任何设置、不动锁、不结束步骤，重开列表重新从 project 开始。`role lock` 行在会话侧是例外：它改变会话的锁、把 `spirits_role` 记进会话，并把 `models.role` 写进写入目标。关闭列表即批准当时 project 文件的内容（含编辑，失败的编辑除外，没有额外询问），所以下一次解析读你刚看过的东西。列表只在确实有写入到达设置文件时于关闭重载一次：只看过的列表和文件没接受的编辑不花重载。该重载让写入在 Pi 自己的键上生效；`models.*` 每次解析都从文件读，所以两个文件的手动编辑不靠它也到达徽章与分流。宿主拒绝这次重载时，通知说明设置已落地而重载未完成。文件拒绝某项编辑时列表保持打开并把原因留在那一行；解析后路径（追 symlink）离开工作目录的 project 写入也带理由被拒绝。设置行显示其生效值的来源与 project 的批准状态。
 - 默认值属于 Pi，不属于 spirits。要保存**默认模型**，运行不带参数的 `/model`，选中候选项，然后按 Ctrl+S（`app.models.save`）；列表下方的提示会写成 `set as default`。
 - **默认 thinking 级别**单独保存：在 `/thinking` 的选择界面按 Ctrl+S（`app.thinking.save`）。保存模型不会改 thinking 的默认值，保存 thinking 级别也不会改模型。
-- 在把 `spirits/auto` 存为默认之前，先设好一个**新会话**仅凭 global 设置就能解析的 `models.normal`，例如 `/spirits-role normal model <provider/id>`，它会立即写入。想让新会话不经分流就能应答，就直接在 global 设置里写一个物理模型。
+- 在把 `spirits/auto` 存为默认之前，设好一个新会话能解析的 `models.normal` — 例如 `/spirits-role normal model <provider/id>`，它立即写入 project 文件（未批准就先批准 project，或用 `global` 写 user 文件）。想让新会话不经分流就能应答，就把物理模型留在 `defaultProvider` / `defaultModel`。
 - 交互终端之外没有可按的界面：持久化靠直接编辑 `settings.json`，会话启动时用的模型靠 `--model`。`--model` 只改变选择、不写文件，而 `defaultProvider` / `defaultModel` 只在启动时读取。要核对请看那个文件，或者在会读取该设置的会话里看 `/spirits-role status`。
 - 没有 `models.strong` 时静默保持 normal。已配置但不可用的目标(ID 不存在、provider 没有凭据)会回退到 normal，并在同一个 run 内只提示一次。
 - 徽章显示**下一个请求**将运行的角色，不是最近一次请求的记录。重画的时机是它背后的状态可能改变的那一刻：会话开始、你发送输入、在分支之间移动、锁定角色、一个 run 落幕时，以及主机的模型或 thinking 级别选择改变时。状态有 `[normal]` 和 `[strong]`，能解析到级别时紧随其后（`[strong high]`），选择物理模型期间是 `[off]`，分流生效但没有任何模型可解析时是 `[!]`。
 - 角色旁边，在另一个 status key 上，页脚用不带 provider 的模型 ID 写出将会应答的物理模型，超过 24 字符时截成前 23 字符加 `…`（`abcdefghijklmnopqrstuvw…`）。分流无效或没有可应答的模型时这里什么都不写，因为主机自己的统计行已经写出了会话所在的模型。
-- 跨 run 延续的步骤，在你重新打开当时正处于该步骤的会话时（`--resume`、fork，或者从分支末尾开始）会回来，徽章也由它绘制，所以重开后的第一个输入就按该步骤定下的角色运行。手工编辑 `settings.json` 要经过扩展重载（`/reload`）才影响徽章与分流，因为运行中的扩展只在加载时读取一次设置。
-- `/spirits-role status` 显示分流状态、锁定、进行中的步骤、最近一次请求，以及 normal / strong 的解析结果。
+- 跨 run 延续的步骤，在你重新打开当时正处于该步骤的会话时（`--resume`、fork，或者从分支末尾开始）会回来，徽章也由它绘制，所以重开后的第一个输入就按该步骤定下的角色运行。`models.*` 在每次解析都从文件读，所以任一个 role 设置文件的手动编辑都在下一次绘制到达徽章与分流；Pi 自己的键（`defaultProvider` / `defaultModel`）的手动编辑仍需 `/reload`，因为 Pi 只在加载时读它们一次。
+- 用 `/spirits-role <normal|strong>` 锁定角色，用 `/spirits-role status` 看全貌：显示分流状态、锁、写入目标与 project 批准状态、进行中的步骤、最近一次请求，以及各自的 normal / strong 解析结果。
+- **BREAKING**（自 project 级 role 设置引入）：`/spirits-role` 与列表的默认写入目标从 user 全局设置改为 project 的 `.spirits/settings.json`，且不再读取 `.pi/settings.json` 的 `models.*`。旧的用户设置继续作为 user 层生效；不迁移也不删除。project 文件在被批准（关闭列表，或选 `spirits/auto`）之前不参与解析。回滚到更旧的 release 时 project 文件完全不被读取：在回滚之前、新版还在运行时用 `/spirits-role global ...` 重新保存 — 旧版用不了 `global`，那时的恢复是手动把键复制进 `~/.spirits/agent/settings.json`。
 
 ## 已知限制
 
@@ -119,6 +166,7 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 - 仅支持 Linux x86_64。
 - role 徽章画在扩展的 status 行上，因此与主机的模型显示不在同一行，也不共享其显示位置与是否清除。role 命令是 `/spirits-role ...`；主机的 `/model` 没有 role 参数。
 - 在选择物理模型的会话里启动一个期待角色的步骤时会先询问：询问会说清这个角色现在不会被使用，并给出重新启用分流的做法，等待 10 秒。倒计时结束或者选择继续，输入就会发送；选择停止或者按 Escape，输入不发送，步骤回到该输入之前的状态。询问只出现在交互式终端，由扩展发出的输入不会触发，所以脚本驱动的会话不会被拦下。
+- 主机的模型列表把分流用模型显示为 `spirits  auto`（`--list-models` 里它的 context window 是 0，因为按请求解析）。
 - 主机的命令无法通过 `spirits` 运行：`spirits update <其他参数>`、`spirits install`、`spirits list` 等会被拒绝并给出主机可执行文件路径。启动器先加载扩展包，而主机只在自身第一个参数是命令时才 dispatch。
 - 没有自动更新。升级用 `spirits update` 或重新运行安装器。
 - 首次启动需要网络：把固定的主机 tarball（Pi 1.10.0 为 59,061,180 字节）与 spirits 扩展包下载到 `~/.spirits/managed-pi`，安装后占用 182 MB。之后在本地校验已安装的套件，损坏时用 `spirits managed-pi repair` 重建。`PI_OFFLINE=1` 作用于 `spirits update`，不作用于 managed 套件。
