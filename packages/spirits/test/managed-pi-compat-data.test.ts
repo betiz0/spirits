@@ -99,7 +99,7 @@ test("reads a redacted existing agent fixture", async () => {
 		expect(settings).toMatchObject({ defaultProvider: "compat-fake", defaultModel: "fake-model" });
 		const auth = await Bun.file(join(runner.agentDir, "auth.json")).json();
 		expect(auth).toMatchObject({ "compat-redacted": { key: "redacted" } });
-		// Pi 1.8.0 reports a stored credential as configured only when the provider resolves through the
+		// Pi 1.10.0 reports a stored credential as configured only when the provider resolves through the
 		// runtime, so the fixture defines the provider whose key it copies (pi CHANGELOG 1.6.1, #12164).
 		// The control provider stays undefined: a configured status there would mean the read leaked.
 		const models = (await Bun.file(join(runner.agentDir, "models.json")).json()) as {
@@ -140,7 +140,7 @@ test("existing agent fixture is unchanged", async () => {
 		await mkdir(packageDir, { recursive: true });
 		await writeFile(
 			join(packageDir, "package.json"),
-			`${JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "1.8.0", piConfig: { name: "spirits", configDir: ".pi" } }, null, "\t")}\n`,
+			`${JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "1.10.0", piConfig: { name: "spirits", configDir: ".pi" } }, null, "\t")}\n`,
 		);
 		const statePath = join(runner.workRoot, "probe-state.json");
 		const env = computeManagedEnv({

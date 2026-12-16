@@ -110,6 +110,12 @@ test("a host that cannot take a virtual model keeps the core and says so once", 
 	expectCoreRegistered(pi);
 	// The commands cover the gap the missing routing leaves, so they are registered here.
 	expect([...pi.commands.keys()]).toContain(COMMAND_SPIRITS_ROLE);
+	// Five, not the six a healthy host takes: with no routing there is no answer for the routed model
+	// section to name, so that subscription is not asked for either (design D3). The six are the intent
+	// section, the routed model section, the harness's own section, the verify layer's target section, and
+	// the two the chunked apply runs on, which is what `a host that refuses the intent subscription
+	// loses only that layer` counts.
+	expect(pi.handlersFor("before_agent_start")).toBe(5);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);
@@ -386,7 +392,7 @@ test("a host that refuses the review html subscription loses only that layer", a
  * The wording the host itself throws for an action method called inside the load window. The host owns
  * it: `createExtensionRuntime()` builds one `notInitialized` closure and hands that same closure to
  * every stub, including `getActiveTools` and `setActiveTools`, so the two refusals below cannot legally
- * disagree. Measured in the host entity of each pinned version (1.5.0, 1.6.0 and 1.8.0 `pi/pi` each hold
+ * disagree. Measured in the host entity of each pinned version (1.5.0, 1.6.0, 1.8.0 and 1.10.0 `pi/pi` each hold
  * exactly one occurrence of this sentence), so a pin bump checks this line against the artifact instead
  * of leaving one stand-in behind with the old text.
  */
@@ -493,10 +499,12 @@ test("a host that refuses the intent subscription loses only that layer", async 
 	const pi = new HostWithoutIntentSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The subscriptions that came after the refused one are alive: the harness's section, the verify layer's
-	// target section, and the two the chunked apply runs on — the loop that matches a launch to its run and
-	// the section that carries a chunk's brief.
-	expect(pi.handlersFor("before_agent_start")).toBe(4);
+	// The subscriptions that came after the refused one are alive: the routed model section, the harness's
+	// section, the verify layer's target section, and the two the chunked apply runs on — the loop that
+	// matches a launch to its run and the section that carries a chunk's brief. The routing registered
+	// here, so the routed model section stands even though its neighbour's subscription was refused
+	// (design D3: it is an `attempt` of its own, not part of the routing or of the intent layer).
+	expect(pi.handlersFor("before_agent_start")).toBe(5);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);

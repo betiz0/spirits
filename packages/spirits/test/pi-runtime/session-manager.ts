@@ -7,4 +7,8 @@
  * `test/` level.
  */
 
-export { sessionEntryToContextMessages, SessionManager } from "@earendil-works/pi-coding-agent";
+export {
+	buildSessionProjection,
+	sessionEntryToContextMessages,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";

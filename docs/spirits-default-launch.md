@@ -20,7 +20,7 @@
 
 ## 保存先を決める規則
 
-専用 Pi は `--agent-dir <dir>` を「後から `SPIRITS_CODING_AGENT_DIR` を上書きする」形で適用する (Pi 1.7.0 で追加され、固定している 1.8.0 で実測。1.6.0 には無い語)。そのまま放置すると、初回バックアップがコピーする dir と host が実際に開く dir が食い違う。既定経路は host と**同じ規則**で保存先を決める。引数は読み取りだけで、削除も複製も並び替えもせずにそのまま host へ渡す。
+専用 Pi は `--agent-dir <dir>` を「後から `SPIRITS_CODING_AGENT_DIR` を上書きする」形で適用する (Pi 1.7.0 で追加され、固定している 1.10.0 で実測。1.6.0 には無い語)。そのまま放置すると、初回バックアップがコピーする dir と host が実際に開く dir が食い違う。既定経路は host と**同じ規則**で保存先を決める。引数は読み取りだけで、削除も複製も並び替えもせずにそのまま host へ渡す。
 
 - **優先**: `--agent-dir <dir>` > `SPIRITS_CODING_AGENT_DIR` > `~/.spirits/agent`。
 - **読む列**: 専用 Pi に渡す引数列、つまり起動役が自分の先頭で受け取る `--` を除いたうしろの列。`spirits -- --agent-dir <dir>` は効く (先頭の `--` は除かれて host にも届く)。列の中の最初の `--` で走査を止めるので、`spirits -- -- --agent-dir <dir>` は効かず、host 側でも prompt として扱われる。
@@ -39,7 +39,7 @@ managed の一式（公式 Pi と拡張 bundle）は、**起動役のバイナ�
 - `scripts/install.sh` … 実行ファイルを配置した後、同じタグの manifest URL を指定して導入する
 - 初回の `spirits` 起動 … 一式が無ければ、そのバイナリのリリースから取得して導入する
 
-初回起動が落とするもの (Pi 1.8.0 の実測、`docs/spirits-host-upgrade.md` の「実測の記録」から写した値): ホストの tarball **59,026,468 バイト** と spirits の拡張 bundle。導入後の一式は **182 MB**（展開した `pi/` と取得した tarball を置きっぱなしにする内訳）。導入時間の実測は 698 ms（loopback 配信・`installManagedSet` 全体）。後の起動は一式をローカルで検証するだけ。
+初回起動が落とするもの (Pi 1.10.0 の実測、`docs/spirits-host-upgrade.md` の「実測の記録」から写した値): ホストの tarball **59,061,180 バイト** と spirits の拡張 bundle。導入後の一式は **182 MB**（展開した `pi/` と取得した tarball を置きっぱなしにする内訳。`du -sb` で 191,105,813 バイト）。導入時間の実測は 715 ms（loopback 配信・`installManagedSet` 全体）。後の起動は一式をローカルで検証するだけ。
 
 一式が無く、取得もできなかった場合は黙って別のホストを起動しない。理由、`spirits managed-pi repair`、取得元を表示して非ゼロで終わる。
 

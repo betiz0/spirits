@@ -14,10 +14,10 @@ function validManifest(): ManagedManifest {
 test("manifest accepts the first supported set", () => {
 	const manifest = parseManagedManifest(validManifest());
 	expect(manifest.platform).toBe("linux-x64");
-	// Independent expectation copied from the 1.8.0 release's `SHA256SUMS` (design D5: a wrong pin has to
+	// Independent expectation copied from the 1.10.0 release's `SHA256SUMS` (design D5: a wrong pin has to
 	// fail here, not only fail to be noticed by the propagation case below).
-	expect(manifest.pi.version).toBe("1.8.0");
-	expect(manifest.pi.artifact.sha256).toBe("acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0");
+	expect(manifest.pi.version).toBe("1.10.0");
+	expect(manifest.pi.artifact.sha256).toBe("9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82");
 	expect(manifest.extension.version).toBe("0.1.0");
 	expect(manifest.overlay.sha256).toHaveLength(64);
 });

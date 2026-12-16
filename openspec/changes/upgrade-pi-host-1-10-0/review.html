@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — upgrade-pi-host-1-10-0</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — upgrade-pi-host-1-10-0</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent
+
+## Anchor
+
+- A1: 「固定ホストの公式 Pi を 1.8.0 から 1.10.0 へ上げる」— 対象は pinned devDependencies と `PINNED_PI` が指す公式 Pi の固定版で、spirits 起動役自身の版ではない。
+- A2: 「1.9.1 は起動時に全画面の広告が出る版なので採用せず、1.10.0 へ直接上げる」— 中間版 1.9.x を踏まない。
+- A3: 「docs/spirits-host-upgrade.md の手順どおりに固定版を 1.10.0 へ上げる」— 手順 1〜9 を順に実行し、参考値 (tarball 59,061,180 バイト / SHA256 `9d3ab63c…`、overlay SHA256 `5e2a9a69…`) は実測で照合する。
+- A4: 「spirits/auto を選んでいるとき、システムプロンプトの model 節に、実際の送信先の物理モデルを出す」— 1.9.1 以降の host が入れた model 節が仮想モデルの名前を出す問題の修正。
+- A5: 「送信先は既存の resolveRequestPlan（packages/spirits/src/routing/plan.ts）で決め、解決規則を新しく書かない」「文の形は Pi の既定と同じにする」
+- A6: 「物理モデルを直接選んでいるとき、送信先を解決できないときは上書きしない」
+- A7: 「作業は今の作業ツリーで行う」— 専用の git worktree もブランチも作らない。
+
+## やること・やらないこと
+
+やること
+
+- A1, A3: 型の pin (`packages/spirits/package.json` の devDependencies) と `PINNED_PI` (版・artifact SHA256・overlay 版・overlay SHA256) を 1.10.0 へそろえる。
+- A3: 手順書どおりの実測を通す — 候補の門の確認、公式 tarball とリリース `SHA256SUMS` の照合、型検査、bundle と manifest の再生成、公式モードの互換性実測 (一次)、ビルドした起動役の tmux 対話検証、host コマンド語と起動引数の照合、自己更新の検証。
+- A3: 版と SHA256 を独立した期待値として持つテストを 1.10.0 へ追従させ、手順 9 の文書 (手順書・`docs/spirits-design.md`・`docs/spirits-managed-pi.md`・`docs/spirits-default-launch.md`・README 4 言語) の記録値を更新する。
+- A4, A5, A6: `before_agent_start` で、`spirits/auto` を選んだセッションの run に限って model 節を送信先の物理モデルへ上書きする。解決は既存の `resolveRequestPlan` をそのまま使い、新しい解決規則・新しい層は書かない。単体テストで normal と strong の送信先と、上書きしない 2 条件を固定する。
+- 1.8.0 → 1.10.0 で増減した推移依存と、利用者に効く上流の挙動変更を記録する。
+
+やらないこと
+
+- A2: 1.9.0 / 1.9.1 を踏む中間 bump、および Radius の表示を抑える仕組み・広告を検出する検査の追加はしない (1.10.0 で上流が起動時の intro を止めたことを実測で確認だけする)。
+- 1.9.0〜1.10.0 で増えた host API (`pi.registerPendingNamespace()`、`pi.getPendingNamespaces()`、`SystemPromptModel` など) の採用はしない。壊れないことの確認だけ行う。
+- 1 回の run の途中で送信先が変わった場合の model 節の追従 (節の作り直し・run 中の再送) はしない。
+- 手順書にない計測・テストの追加、互換性ランナーの項目追加、成功判定を緩める変更はしない。
+- 今回の変更と無関係な既存の問題・文書の修正、`bun.lock` の宣言外 drift の取り込み、agent dir のデータ移行はしない。
+- spirits のリリース発行、git の worktree / ブランチ / コミット操作、OpenSpec の archive / sync。
+
+## 完了条件
+
+- `bun run check` (ルート) が報告 0 件、`cd packages/spirits &amp;&amp; bun test` に今回の変更による失敗が 0 件。
+- 公式 1.10.0 の互換性ランナー (一次、作業ツリー) が `Compatibility met` 真・`failed` 0 件で、結果 JSON がこの変更ディレクトリの `evidence/primary-result.json` に在る。
+- 手順書の tmux 対話検証が通る (`tmux-verify.sh check --session &lt;name&gt;` が `clean`、run ごとに `evidence/tmux/&lt;session&gt;.exit`)。新しい agent dir での初回起動の画面に全画面の広告が出ない。
+- 自己更新 smoke (`sh scripts/self-update-smoke.sh &lt;old-bin&gt; &lt;new-bin&gt; &lt;検証用版&gt; …`) が終了コード 0。
+- model 節の単体テストで、`spirits/auto` 選択中の run の system prompt が normal では normal の物理モデル名、strong では strong の物理モデル名を出し、物理モデル直接選択と解決不能では上書きしないことが `test(...)` 名で並ぶ。
+- 手順 9 の検索コマンドが、旧固定値 (`1.8.0`、`59,026,468`、`acb943e3…`) を歴史注記と検査 fixture 以外で 0 件で返す。
+
+## 未決事項
+
+- model 節の上書きを `before_agent_start` (run 開始時 1 回) だけでやるため、同一 run の内で route が別の物理モデルへ移るケース (fit gate の要約先、strong→normal のフォールバック) では節と実送信先が食い違う。この不一致を今回そのまま受け入れる範囲。
+- `rlm` の子セッションは拡張をロードしないので model 節の上書きも効かない。子セッションの model 節は host が選んだ物理モデルをそのまま出す前提でよいか。
+- print / JSON / RPC モード (非対話) の起動でも同じ上書きが効くか。手順書の tmux 検証は対話 pane のみなので、非対話側の確認をどこまで取るか。
+- 1.9.x が導入した `radiusIntroShown` のような settings キーが、1.8.0 から上げた既存 agent dir の `settings.json` にどう現れるか (書かれない / 読まれるだけ) の観測範囲。
+
+## 依頼の原文
+
+```text
+upgrade-pi-host-1-10-0
+
+## 依頼
+固定ホストの公式 Pi を 1.8.0 から 1.10.0 へ上げる。1.9.1 は起動時に全画面の広告が出る版なので採用せず、1.10.0 へ直接上げる。
+あわせて、この更新で起きる「spirits/auto のとき、モデルに誤ったモデル名が伝わる」問題を直す。
+
+## やること
+1. docs/spirits-host-upgrade.md の手順どおりに固定版を 1.10.0 へ上げる
+   - devDependencies、PINNED_PI、版と SHA256 を期待値に持つテスト、手順 9 の文書を更新する
+   - 参考値（必ず手順どおり実測して照合する）
+     - pi-linux-x64.tar.gz: 59,061,180 バイト / 9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82
+     - overlay SHA256: 5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c
+2. spirits/auto を選んでいるとき、システムプロンプトの model 節に、実際の送信先の物理モデルを出す
+   - Pi 1.9.1 以降は model 節を自動で入れる。仮想モデルの選択中は "You are powered by the model Auto (id: auto, provider: spirits)." になる（1.10.0 で実測）
+   - before_agent_start で event.systemPromptOptions.sections.model を設定すると上書きできる（1.10.0 で実測）
+   - 送信先は既存の resolveRequestPlan（packages/spirits/src/routing/plan.ts）で決め、解決規則を新しく書かない
+   - 文の形は Pi の既定と同じにする
+   - 物理モデルを直接選んでいるとき、送信先を解決できないときは上書きしない
+
+## やらないこと
+- 1.9.0〜1.10.0 で増えた host API の採用（registerPendingNamespace など）
+- Radius 関連の表示を消す仕組みや、広告を検出する検査の追加
+- 1 回の run の途中で送信先が変わった場合の model 節の追従
+- 手順書にない計測・テストの追加、互換性ランナーの項目追加
+- 今回の変更と関係のない既存の問題や文書の修正
+- リリースの発行
+
+## 完了条件
+- bun run check の報告が 0 件で、bun test に今回の変更による失敗が無い
+- 公式 1.10.0 での互換性ランナー（一次）が Compatibility met、failed 0 件
+- 手順書の tmux 対話検証と自己更新の検証が通る。tmux 検証の新しい agent dir での初回起動で、全画面の広告が出ない
+- spirits/auto で送ったリクエストの model 節に、normal では normal の、strong では strong の物理モデル名が入る（単体テストで確かめる）
+
+## tasks.md の書き方
+- /spirits-apply で実装する。「## 番号.」のグループごとに完結させ、後ろのグループを待つタスクを作らない
+- git 操作（worktree・ブランチ・コミット）、OpenSpec の archive / sync、レビューと深い検証の実行をタスクにしない。作業は今の作業ツリーで行う
+- 手順 10 の正式な再測定はコミット後にしかできないので、チェックボックスにせず Workflow follow-up に実行コマンドだけを書く
+- 開始時に bun.lock に無関係な差分があれば、手を付けずに報告して止まる
+```
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`design.md` D4、`tasks.md` 2.2・2.4、delta「送信先を解決できないときは上書きしない」</div><div class="fix">節の `previous` を Pi が最初のルートに使う圧縮後の会話に揃え、既存の `resolveRequestPlan` を使ったまま、2.4 の解決不能ケースでこの差を検証する（規則1）。</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">delta「spirits が追加する他の節と両方に入る」、`design.md` D2</div><div class="fix">順序の保証を外し、`model` と他の節が共存して内容が変わらないことだけを契約に残す。順序まで保証したい場合は、先に `intent.html` から意図を改訂して再レビューする（規則1・5）。</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`design.md` D3、`tasks.md` 2.3</div><div class="fix">routing 成功時だけ節を登録し、その登録だけを既存の `attempt` で隔離する。2.3 で、既存の intent 拒否テストが引き続き intent を拒否することも確認する（規則2）。</div></li>
+      <li><code>R-4</code> — Blocker<div class="where">`tasks.md` 2.1・3.1・4.1–4.2、`design.md` D6</div><div class="fix">2.1 は 1.1 の実解決先を参照し、3.1〜4.2 は手順書の tarball・展開先・manifest の参照名に揃える（規則2）。</div></li>
+      <li><code>R-5</code> — Blocker<div class="where">`tasks.md` 5.1–5.3、6.1</div><div class="fix">検証用一式の導入と手順7の環境初期化を先に置き、host 版の検証と初回画面の確認は、その環境で実際に起動するタスクへ移して番号を振り直す。手順7b の host 起動も同じ隔離条件に揃える（規則2・4）。</div></li>
+      <li><code>R-6</code> — Blocker<div class="where">`tasks.md` 5.3–5.6</div><div class="fix">5.3〜5.6 の合格条件を手順7の既存項目に揃え、各 run の予約ポート、実際に終了を待って得た `0`、同じ状態置き場での `clean` と観測結果を残す（規則2）。</div></li>
+      <li><code>R-7</code> — Blocker<div class="where">`tasks.md` 4.1・5.1・7.1</div><div class="fix">手順7c に従い、旧版より大きいローカル検証用版で起動役・bundle・manifest を揃え、Pi の版表示は同じ組を据えた隔離環境の結果から取る（規則2）。</div></li>
+      <li><code>R-8</code> — Blocker<div class="where">`tasks.md` 8.3</div><div class="fix">必須 suite がスキップされた場合は未完了のままにし、実行可能な環境での成功記録を受け取ってから完了にする（規則2）。</div></li>
+      <li><code>R-9</code> — Major<div class="where">delta の normal・strong シナリオ、`tasks.md` 2.4・9.1</div><div class="fix">2.4 の既定の normal・strong 用例で、開始入力から組み立てた同じリクエストの送信先と `model` 節の全文を照合する。2 種の文型をその用例で示し、ランナーの項目は増やさない（規則4）。</div></li>
+      <li><code>R-10</code> — Major<div class="where">`design.md` D5・Open Questions、`tasks.md` 2.2・2.4(v)</div><div class="fix">設計を「拡張をロードした通常の run の構造化 prompt」に揃え、`sections` のない fake を forced prompt の証拠にする用例を外す。確認済みの起動経路は未決事項でなく根拠として記録する（規則1・2）。</div></li>
+      <li><code>R-11</code> — Major<div class="where">`tasks.md` 2.2–2.3、3.2–3.3、4.3・5.2</div><div class="fix">登録確認を 2.3、fixture 利用テストの確認を 3.3 の実在する用例に移す。4.3 の据え置き測定は 5.2 の後ろへ移し、移動先のグループで番号を振り直す（規則4）。</div></li>
+      <li><code>R-12</code> — Major<div class="where">`design.md` D2・D3・D6</div><div class="fix">現行の登録に直接置く案・購読しない案との差を実コードに即して書き、Pi が振り分け後のモデルを初回リクエストの既定節に出せるようになったら両方の継ぎ目を外すと記録する（規則4）。</div></li>
+      <li><code>R-13</code> — Major<div class="where">`proposal.md` Impact、`design.md` D8、`tasks.md` 6.1–6.3</div><div class="fix">6.1〜6.3 を手順7bの差分判定に揃え、意味が変わった語も含め、修正が必要なときだけ該当成果物の再生成と両経路の再確認を行う（規則2）。</div></li>
+      <li><code>R-14</code> — Major<div class="where">`design.md` Risks の `codemode`、`proposal.md` Impact、`tasks.md` 9.1</div><div class="fix">`reachesTools` の変更を影響条件付きの上流 **BREAKING** として実測記録の対象にし、既存検証で確認できる既定経路と区別する。新 API は採用しない（規則1・2）。</div></li>
+      <li><code>R-15</code> — Major<div class="where">`design.md` Migration Plan、`tasks.md` 1.2 と Workflow follow-up</div><div class="fix">手順書の停止条件を明記し、コミット前は今回触った pin と lockfile を一組で戻し、正式測定は承認済みの clean なツリーから取る。コミットと正式測定はチェックボックスにしない（規則1・2）。</div></li>
+      <li><code>R-16</code> — Major<div class="where">`proposal.md` Impact、`tasks.md` 9.1–9.3</div><div class="fix">9.1〜9.3 の照合対象を手順9と intent に揃え、旧版・旧サイズ（表記違いを含む）・旧 SHA256 を現行値と区別して検査する。歴史資料と正当な日本語の句読点は書き換えない（規則1・2）。</div></li>
+      <li><code>R-17</code> — Minor<div class="where">`proposal.md` Modified Capabilities</div><div class="fix">Modified には `dual-model-routing` だけを残し、変更しない capability の説明は Impact に移す（規則4）。</div></li>
+      <li><code>R-18</code> — Minor<div class="where">`design.md` D5・D7・D8</div><div class="fix">各 Decision に、現行の選択に対して見送った案と見送り理由を1つずつ記録する（規則2）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">**実装開始: NO。** `openspec validate --strict` は成功しました。ただし、通常のセッション再開で `model` 節の約束を満たせないケースがあり、自己更新 smoke も計画どおりの成果物では成功しません。
+
+## 収集ログ
+
+- 対象: `upgrade-pi-host-1-10-0`。OpenSpec `2.4.1`、schema `spec-driven`、planning root `/home/betiz/projects/spirits`。`skip_specs`・`retire_capabilities` は未指定。`openspec/config.yaml` の rules あり。
+- `status --json`: proposal → specs・design → tasks の全成果物あり。`instructions apply --json`: `ready`、0/31 件、全件に `sourcePath` と `line` あり。`list --json`: 他の active change なし。
+- 対象ディレクトリの全7ファイル、現行 `dual-model-routing`・`host-upgrade`・`managed-pi`・`managed-pi-compatibility`・`spirits-apply` の各 `spec.md`、`AGENTS.md`、`docs/spirits-host-upgrade.md`、`docs/spirits-design.md` を確認。欠けている現行 spec はなし。規約正本は `docs/architecture/convention-registry.md`。
+- `git log` に対象成果物の履歴がないため、`ls -l` の更新順を使用: `.openspec.yaml` → `intent.md` → `proposal.md` → delta → `tasks.md` → `design.md` → `intent.html`。
+- `packages/spirits/src`・`test`・`scripts` で `resolveRequestPlan`、`latestSuccessfulModel`、`before_agent_start`、`systemPromptOptions`、`installManagedSet`、旧版・サイズ・SHA256 を検索。routing、拡張登録とテスト、manifest・overlay・起動・自己更新、検証スクリプトを照合。Pi はローカルの `node_modules` の 1.8.0 と、展開済みの `/tmp/pi110/package`・`/tmp/tui110/package` の 1.10.0 を読み取った。コードや成果物は変更していない。
+
+## validate結果
+
+報告なし。`openspec validate upgrade-pi-host-1-10-0 --strict` は終了コード `0`。
+
+## 意図からの照合
+
+- **原文 → intent:** A1〜A7、やること、完了条件は原文と、原文が指定するホスト更新手順から辿れる。手順10をコミット後に回す扱いも一致する。
+- **intent → proposal:** 固定版・テスト・文書の更新、`spirits/auto` の節の補正、CLI・tmux・自己更新の確認はいずれも辿れる。一方、delta が追加した**既存セッションでも保証する節順**は原文から辿れない（R-2）。
+- 行数: **30 / 60 行**。`intent.html` の写しも一致。run 中の追従と既存データの書き戻し保証は今回の対象外。
+
+## 継ぎ目一覧
+
+| # | 継ぎ目 | 種別 | 出典 | Decision | 規約 ID | 指摘 |
+|---|---|---|---|---|---|---|
+| N-1 | `index.ts` → `routing/model-section.ts` の登録関数 | モジュール境界 | proposal Impact、tasks 2.2–2.3 | D3 | `ARCH-LAYER-UNKNOWN`、`ARCH-SPIRITS-LAYER` | R-3、R-12 |
+| N-2 | routing から `before_agent_start` を購読し、Pi の `model` 節を置換 | 拡張点 | proposal What Changes、tasks 2.2 | D2・D5・D6 | `ARCH-PI-BOUNDARY` | R-1、R-2、R-3、R-10、R-12 |
+
+型パッケージの pin 更新は既存の依存経路を使う。新規の公開型・設定切替・外部サービス・Pi 本体への変更は計画されていない。`renderModel` の文型の複製には、非公開実装を import しないという理由がある。
+
+## 指摘
+
+以下、`design.md`・`tasks.md`・`specs/dual-model-routing/spec.md` は対象 change 内のパス。
+
+### [R-1] Blocker | B5・C5・D3・F4
+- 対象: `design.md` D4、`tasks.md` 2.2・2.4、delta「送信先を解決できないときは上書きしない」
+- 問題: 節の判定が読む履歴と、最初の送信先を決める Pi が読む履歴が異なる。
+- 根拠: N-2 は `getBranch()` から直近の成功モデルを拾う。圧縮済みセッションでその応答が要約より前にあり、normal の他の候補がなければ、節は旧モデル名を書くが、Pi の送信経路には `previous` が無く、振り分けはエラーになる。これは run 中の切替ではない。
+- 照合先: `packages/spirits/src/routing/{register,resolve,router}.ts`、Pi 1.10.0 `core/agent-session.js:505–543`、`core/model-runtime.js:751–773`。
+- 確度: 確認済（コード経路の照合）
+- 判断: 機械的
+- 修正の方向性: 節の `previous` を Pi が最初のルートに使う圧縮後の会話に揃え、既存の `resolveRequestPlan` を使ったまま、2.4 の解決不能ケースでこの差を検証する（規則1）。
+
+### [R-2] Blocker | B4・D3・E3
+- 対象: delta「spirits が追加する他の節と両方に入る」、`design.md` D2
+- 問題: 1.8.0 で保存したセッションを開くと、`model` が既存の追加節より後ろに入り得る。
+- 根拠: N-2 が置換する新規組み立てでは `model` が先だが、保存済みの `spirits_intent` などがある場合、Pi は新しい `model` を差分として追記する。既存キーの順は並べ替えない。
+- 照合先: Pi 1.10.0 `core/agent-session.js:1432`、`core/system-prompt.js` の `diffSystemPromptSections`、`bundle/chunks/chunk-GY4LWJZJ.js` の `getCurrentSystemMessage`。
+- 確度: 確認済（差分の適用順を静的に確認）
+- 判断: 機械的
+- 修正の方向性: 順序の保証を外し、`model` と他の節が共存して内容が変わらないことだけを契約に残す。順序まで保証したい場合は、先に `intent.html` から意図を改訂して再レビューする（規則1・5）。
+
+### [R-3] Blocker | A5・C5・D3
+- 対象: `design.md` D3、`tasks.md` 2.3
+- 問題: `model` 節の登録失敗を routing 本体の登録失敗と一緒に扱うと、既存の routing とテストを壊す。
+- 根拠: N-1・N-2 を先頭の成功分岐に入れると、最初の `before_agent_start` を拒否する既存テストが intent でなく新しい handler を拒否する。さらに同じ `optional` からその例外が出ると、登録済みのルーターは残る一方、entry は代替の phase を受け取る。
+- 照合先: `packages/spirits/src/index.ts:143–151,204–224`、`packages/spirits/test/extension-degradation.test.ts:475–508`。
+- 確度: 確認済（計画の登録順と既存 fixture を照合）
+- 判断: 機械的
+- 修正の方向性: routing 成功時だけ節を登録し、その登録だけを既存の `attempt` で隔離する。2.3 で、既存の intent 拒否テストが引き続き intent を拒否することも確認する（規則2）。
+
+### [R-4] Blocker | D2・D4
+- 対象: `tasks.md` 2.1・3.1・4.1–4.2、`design.md` D6
+- 問題: npm パッケージ・公式 tarball・manifest の参照先が混ざり、正規の成果物を用意しても記載どおりには照合できない。
+- 根拠: 2.1 の `.bun` 配下にはパッケージまでの `node_modules/@earendil-works/pi-coding-agent` が抜けている。3.1 の `package/package.json` は公式配布物の `pi/package.json` と異なる。4.2 は展開先ではなく tarball を直接置いたディレクトリを要求し、4.1 の manifest キーは `pi.artifactSha256` でなく `pi.artifact.sha256`。
+- 照合先: `docs/spirits-host-upgrade.md` 手順2・4〜6、`packages/spirits/src/managed-pi/manifest.ts`、`scripts/managed-pi-compat/official.ts:148`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 2.1 は 1.1 の実解決先を参照し、3.1〜4.2 は手順書の tarball・展開先・manifest の参照名に揃える（規則2）。
+
+### [R-5] Blocker | C3・D6
+- 対象: `tasks.md` 5.1–5.3、6.1
+- 問題: ホストの版表示を、一式の導入と環境の隔離より前に求めている。
+- 根拠: 5.1 の `&lt;binary&gt; -- --version` は起動役だけの表示ではない。既存 `current` があれば旧版を使い、空の HOME なら未公開の検証用リリースを取りに行く。さらに HOME だけ変えても、継承した agent/session dir が実データを指し得る。
+- 照合先: `packages/spirits/src/managed-pi/default-route.ts` の `requireCurrentSet` と `runDefaultManagedStartup`、`docs/spirits-host-upgrade.md:178–203`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 検証用一式の導入と手順7の環境初期化を先に置き、host 版の検証と初回画面の確認は、その環境で実際に起動するタスクへ移して番号を振り直す。手順7b の host 起動も同じ隔離条件に揃える（規則2・4）。
+
+### [R-6] Blocker | D3・D4
+- 対象: `tasks.md` 5.3–5.6
+- 問題: `clean` と `.exit` の存在だけでは、手順7が要求する回収と画面・送信内容の確認を満たせない。
+- 根拠: 5.3 のコマンドには `--port` が無く、5.5・5.6 には run ごとの実終了コードの条件がない。手順書の背景起動直後の `$?` も、run が終了したときの値ではない。さらに `/spirits-clear` 後の provider 本文、CSI-u、program resume、`--session-dir` の記録が列挙されていない。
+- 照合先: `docs/spirits-host-upgrade.md:205–300`、`scripts/tmux-verify.sh` の `cmd_run`・`check_record`、現行 `host-upgrade`「tmux 検証の隔離と証拠」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 5.3〜5.6 の合格条件を手順7の既存項目に揃え、各 run の予約ポート、実際に終了を待って得た `0`、同じ状態置き場での `clean` と観測結果を残す（規則2）。
+
+### [R-7] Blocker | D3・D4
+- 対象: `tasks.md` 4.1・5.1・7.1
+- 問題: `0.9.4` から `0.0.0-verify` には自己更新されない。
+- 根拠: 7.1 は 5.1 の成果物を更新先に使うが、updater は導入済み版の方が新しいと実行ファイルを置換しない。また smoke は起動可否を検証するが、Pi の版文字列を合格出力には載せない。
+- 照合先: `packages/spirits/src/update/version.ts:17–28`、`scripts/self-update-smoke.sh`、`docs/spirits-host-upgrade.md` 手順7c。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 手順7c に従い、旧版より大きいローカル検証用版で起動役・bundle・manifest を揃え、Pi の版表示は同じ組を据えた隔離環境の結果から取る（規則2）。
+
+### [R-8] Blocker | D2・D3
+- 対象: `tasks.md` 8.3
+- 問題: CI 相当の必須 suite を実行していなくても、タスクを完了できる。
+- 根拠: 8.3 の完了条件は「exit 0」と未実行 suite の記録。`tmux` または `strace` が無いローカル環境では、suite 本体が `skip` を出して `0` を返す。
+- 照合先: `scripts/tmux-verify.test.sh:95–102`、`scripts/test-clean-env.sh`、`docs/spirits-host-upgrade.md` 手順8・失敗時の中止。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 必須 suite がスキップされた場合は未完了のままにし、実行可能な環境での成功記録を受け取ってから完了にする（規則2）。
+
+### [R-9] Major | B4・D3
+- 対象: delta の normal・strong シナリオ、`tasks.md` 2.4・9.1
+- 問題: `FakePi.fire()` でイベントへの代入だけを見ても、実際の prompt と送信先の一致は確かめられない。
+- 根拠: delta の `provider/id` は識別子で、Pi の出力は表示名を含む文。`name === id` の短縮形もある。2.4 の strong が実際の開始入力で開くことや、9.1 が記録する送信結果の取得元は不明。
+- 照合先: `packages/spirits/test/routing/fake-pi.ts` の `fire()`、Pi 1.10.0 `core/system-prompt.js:68–71`。既存ランナーの prompt 観測は物理モデルを直接選ぶ。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 2.4 の既定の normal・strong 用例で、開始入力から組み立てた同じリクエストの送信先と `model` 節の全文を照合する。2 種の文型をその用例で示し、ランナーの項目は増やさない（規則4）。
+
+### [R-10] Major | C4・C5・D5
+- 対象: `design.md` D5・Open Questions、`tasks.md` 2.2・2.4(v)
+- 問題: `sections` のない fake event は、Pi 1.10.0 の forced prompt の経路を再現しない。
+- 根拠: N-2 のイベントには Pi が `sections` を必ず用意する。forced prompt は別の値で、送信直前に構造化された節を置き換える。通常の print・JSON・RPC は同じ `session.prompt()` を通る。`rlm` の子は拡張をロードせず、既存の解決で物理モデルを受け取る。
+- 照合先: Pi 1.10.0 `core/extensions/runner.js:1136–1165`、`core/agent-session.js:1471–1485`、`modes/{print-mode.js,rpc/rpc-mode.js}`、`packages/spirits/src/{routing/child,rlm/spawn}.ts`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 設計を「拡張をロードした通常の run の構造化 prompt」に揃え、`sections` のない fake を forced prompt の証拠にする用例を外す。確認済みの起動経路は未決事項でなく根拠として記録する（規則1・2）。
+
+### [R-11] Major | D2・D6
+- 対象: `tasks.md` 2.2–2.3、3.2–3.3、4.3・5.2
+- 問題: 完了確認が、まだ用意されていない登録・fixture・隔離一式に依存する。
+- 根拠: 2.2 が 2.3 の `index.ts` 登録を検索する。3.2 の `managed-pi-fixtures.test.ts` は不在（`packages/spirits/test/` を確認）で、3.3 は fixture を「実行せず」としながら実行コマンドにも含める。4.3 の容量・時間測定に使う隔離一式の据え置きは 5.2 にある。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 登録確認を 2.3、fixture 利用テストの確認を 3.3 の実在する用例に移す。4.3 の据え置き測定は 5.2 の後ろへ移し、移動先のグループで番号を振り直す（規則4）。
+
+### [R-12] Major | F2・C1
+- 対象: `design.md` D2・D3・D6
+- 問題: N-1・N-2 の Decision はあるが、境界を増やす対価と撤回条件が揃っていない。
+- 根拠: D3 は「`routing-register.test.ts` の全ケースが `model` 節の書き込みを伴う」とするが、登録だけでイベントは発火しない。D2 は別フィールドへの代入と比較しているが、購読しない案との比較がない。撤回条件は不在（D2・D3・D6 と Risks を確認）。
+- 照合先: `packages/spirits/test/routing-register.test.ts`、`packages/spirits/src/routing/register.ts`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 現行の登録に直接置く案・購読しない案との差を実コードに即して書き、Pi が振り分け後のモデルを初回リクエストの既定節に出せるようになったら両方の継ぎ目を外すと記録する（規則4）。
+
+### [R-13] Major | A5・D3・D4
+- 対象: `proposal.md` Impact、`design.md` D8、`tasks.md` 6.1–6.3
+- 問題: CLI 語の追加・削除だけを見る計画では、同じ語の意味変更と、起動役修正後の再検証を取りこぼす。
+- 根拠: 6.1 は追加・削除だけを完了条件にし、6.3 は修正後に「該当 run をもう 1 本」とする。手順7b は意味変更も判定し、語表等を変えたら成果物を再生成して host 側と起動役側の両方を測る。
+- 照合先: `docs/spirits-host-upgrade.md:302–380`、`packages/spirits/src/managed-pi/{host,agent-dir,agent-dir-arg}.ts`。
+- 確度: 確認済（条件付き経路の計画を照合。CLI 実体は未実行）
+- 判断: 機械的
+- 修正の方向性: 6.1〜6.3 を手順7bの差分判定に揃え、意味が変わった語も含め、修正が必要なときだけ該当成果物の再生成と両経路の再確認を行う（規則2）。
+
+### [R-14] Major | A3・C5・E2
+- 対象: `design.md` Risks の `codemode`、`proposal.md` Impact、`tasks.md` 9.1
+- 問題: 「 Pi の codemode tool を load しない」という前提で、上流の破壊的変更の影響範囲を狭く見積もっている。
+- 根拠: 通常の Pi CLI は組み込み `codemode` をロードする。既定では非アクティブだが、`--tools +codemode` や MCP の構成で有効になる。ランナーの通常プローブは `--no-extensions` を使い、この構成の互換性を証明しない。
+- 照合先: Pi 1.10.0 `main.js:500`・`extensions/codemode/index.js`、上流リリースノートの `reachesTools`、`scripts/managed-pi-compat/run.ts` の `launchCommand`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: `reachesTools` の変更を影響条件付きの上流 **BREAKING** として実測記録の対象にし、既存検証で確認できる既定経路と区別する。新 API は採用しない（規則1・2）。
+
+### [R-15] Major | C3・D4
+- 対象: `design.md` Migration Plan、`tasks.md` 1.2 と Workflow follow-up
+- 問題: 途中停止と正式再測定で、どの状態を正とするかが揃っていない。
+- 根拠: 1.2 は「pin を戻す」とするが、更新した `bun.lock` をどう揃えるかが不明。正式再測定も `--commit` の指定だけでは、承認済みの clean なツリーからビルドした証拠にならない。
+- 照合先: `docs/spirits-host-upgrade.md:448–472`、同書の「撤回条件」、`scripts/managed-pi-compat/run.ts` の `runnerProvenance`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 手順書の停止条件を明記し、コミット前は今回触った pin と lockfile を一組で戻し、正式測定は承認済みの clean なツリーから取る。コミットと正式測定はチェックボックスにしない（規則1・2）。
+
+### [R-16] Major | A6・D2・E3
+- 対象: `proposal.md` Impact、`tasks.md` 9.1–9.3
+- 問題: 文書の完了条件では、intent が要求する旧固定値の残存を検出しきれない。
+- 根拠: 9.2 は `1.8.0` だけを検索し、旧サイズ・SHA256 は検索しない。proposal の旧 overlay SHA256 も `ed810c98…` と記載され、現行 pin の `ed810c83…` と異なる。9.3 の全角句読点チェックは手順9の簡体字チェックにはない。
+- 照合先: `intent.md` 完了条件、`packages/spirits/src/constants.ts:810–818`、`docs/spirits-host-upgrade.md:421–446`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 9.1〜9.3 の照合対象を手順9と intent に揃え、旧版・旧サイズ（表記違いを含む）・旧 SHA256 を現行値と区別して検査する。歴史資料と正当な日本語の句読点は書き換えない（規則1・2）。
+
+### [R-17] Minor | A4
+- 対象: `proposal.md` Modified Capabilities
+- 問題: 変更しない `host-upgrade`・`managed-pi`・`managed-pi-compatibility` が Modified の箇条書きに混じっている。
+- 根拠: 各行は「変えない」と明記し、実際の delta は `dual-model-routing` のみ。必要な delta の欠落ではない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: Modified には `dual-model-routing` だけを残し、変更しない capability の説明は Impact に移す（規則4）。
+
+### [R-18] Minor | C1
+- 対象: `design.md` D5・D7・D8
+- 問題: 採用する条件はあるが、代替案と採用理由の対が書かれていない。
+- 根拠: 代替案の明記は不在（D5・D7・D8 を確認）。`openspec/config.yaml` の design rules は Decision ごとに代替案を1つ要求する。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 各 Decision に、現行の選択に対して見送った案と見送り理由を1つずつ記録する（規則2）。
+
+## 判定に数えない指摘
+
+- [X-1] 同一 run 内の切替に節を追従させる保証は追加しない（参考: Major / 次の候補）。R-1 は初回送信のため別扱い。
+- [X-2] 既存 agent dir への書き戻し互換や、過去の `radiusIntroShown` の移行検証は追加しない（参考: Major / 次の候補）。Pi 1.10.0 の起動時 intro はコード上無効で、今回の初回画面確認は残す。
+- [X-3] 遅延ツール登録に依存する任意の外部拡張の互換性までは保証しない（参考: Major / まれな構成）。既知の上流変更の記録は R-14 に含める。
+
+## 利用者の判断事項
+
+なし。指摘は既存の意図・仕様・手順から修正方向を決められる。
+
+## 観点チェック
+
+- 問題なし: A1・A2、B1–B3・B10–B13、C2、D1・D7、E1、F1・F3・F5・F6。
+- B6–B9: 該当なし。delta は既存 capability への `ADDED` 1 件・Scenario 5 件。同名要件、他 change との衝突、削除・改名はない。
+- 規約: `entry → routing → shared / host:pi-coding-agent` は許可済み。新しい層、許可表の変更、非公開 API の import は不要。
+
+## 総評
+
+- **Blocker:** R-1〜R-8。**実装開始: NO。**
+- 判定に数えない指摘: 3 件。要判断: なし。継ぎ目: 2 件、利用者判断に回すものなし。
+- 未確認事項: **審査基準と CLI の版が異なる**（1.11.0 基準、実行は 2.4.1）。公式 Linux 配布物・リリース日時と checksum の再照合、型検査、互換性ランナー、tmux、自己更新は読み取り専用レビューのため未実行。静的確認をこれらの合格とは扱っていない。</pre>
+    <script type="application/json" id="review-data">{"changeName":"upgrade-pi-host-1-10-0","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`design.md` D4、`tasks.md` 2.2・2.4、delta「送信先を解決できないときは上書きしない」","direction":"節の `previous` を Pi が最初のルートに使う圧縮後の会話に揃え、既存の `resolveRequestPlan` を使ったまま、2.4 の解決不能ケースでこの差を検証する（規則1）。"},{"id":"R-2","severity":"Blocker","target":"delta「spirits が追加する他の節と両方に入る」、`design.md` D2","direction":"順序の保証を外し、`model` と他の節が共存して内容が変わらないことだけを契約に残す。順序まで保証したい場合は、先に `intent.html` から意図を改訂して再レビューする（規則1・5）。"},{"id":"R-3","severity":"Blocker","target":"`design.md` D3、`tasks.md` 2.3","direction":"routing 成功時だけ節を登録し、その登録だけを既存の `attempt` で隔離する。2.3 で、既存の intent 拒否テストが引き続き intent を拒否することも確認する（規則2）。"},{"id":"R-4","severity":"Blocker","target":"`tasks.md` 2.1・3.1・4.1–4.2、`design.md` D6","direction":"2.1 は 1.1 の実解決先を参照し、3.1〜4.2 は手順書の tarball・展開先・manifest の参照名に揃える（規則2）。"},{"id":"R-5","severity":"Blocker","target":"`tasks.md` 5.1–5.3、6.1","direction":"検証用一式の導入と手順7の環境初期化を先に置き、host 版の検証と初回画面の確認は、その環境で実際に起動するタスクへ移して番号を振り直す。手順7b の host 起動も同じ隔離条件に揃える（規則2・4）。"},{"id":"R-6","severity":"Blocker","target":"`tasks.md` 5.3–5.6","direction":"5.3〜5.6 の合格条件を手順7の既存項目に揃え、各 run の予約ポート、実際に終了を待って得た `0`、同じ状態置き場での `clean` と観測結果を残す（規則2）。"},{"id":"R-7","severity":"Blocker","target":"`tasks.md` 4.1・5.1・7.1","direction":"手順7c に従い、旧版より大きいローカル検証用版で起動役・bundle・manifest を揃え、Pi の版表示は同じ組を据えた隔離環境の結果から取る（規則2）。"},{"id":"R-8","severity":"Blocker","target":"`tasks.md` 8.3","direction":"必須 suite がスキップされた場合は未完了のままにし、実行可能な環境での成功記録を受け取ってから完了にする（規則2）。"},{"id":"R-9","severity":"Major","target":"delta の normal・strong シナリオ、`tasks.md` 2.4・9.1","direction":"2.4 の既定の normal・strong 用例で、開始入力から組み立てた同じリクエストの送信先と `model` 節の全文を照合する。2 種の文型をその用例で示し、ランナーの項目は増やさない（規則4）。"},{"id":"R-10","severity":"Major","target":"`design.md` D5・Open Questions、`tasks.md` 2.2・2.4(v)","direction":"設計を「拡張をロードした通常の run の構造化 prompt」に揃え、`sections` のない fake を forced prompt の証拠にする用例を外す。確認済みの起動経路は未決事項でなく根拠として記録する（規則1・2）。"},{"id":"R-11","severity":"Major","target":"`tasks.md` 2.2–2.3、3.2–3.3、4.3・5.2","direction":"登録確認を 2.3、fixture 利用テストの確認を 3.3 の実在する用例に移す。4.3 の据え置き測定は 5.2 の後ろへ移し、移動先のグループで番号を振り直す（規則4）。"},{"id":"R-12","severity":"Major","target":"`design.md` D2・D3・D6","direction":"現行の登録に直接置く案・購読しない案との差を実コードに即して書き、Pi が振り分け後のモデルを初回リクエストの既定節に出せるようになったら両方の継ぎ目を外すと記録する（規則4）。"},{"id":"R-13","severity":"Major","target":"`proposal.md` Impact、`design.md` D8、`tasks.md` 6.1–6.3","direction":"6.1〜6.3 を手順7bの差分判定に揃え、意味が変わった語も含め、修正が必要なときだけ該当成果物の再生成と両経路の再確認を行う（規則2）。"},{"id":"R-14","severity":"Major","target":"`design.md` Risks の `codemode`、`proposal.md` Impact、`tasks.md` 9.1","direction":"`reachesTools` の変更を影響条件付きの上流 **BREAKING** として実測記録の対象にし、既存検証で確認できる既定経路と区別する。新 API は採用しない（規則1・2）。"},{"id":"R-15","severity":"Major","target":"`design.md` Migration Plan、`tasks.md` 1.2 と Workflow follow-up","direction":"手順書の停止条件を明記し、コミット前は今回触った pin と lockfile を一組で戻し、正式測定は承認済みの clean なツリーから取る。コミットと正式測定はチェックボックスにしない（規則1・2）。"},{"id":"R-16","severity":"Major","target":"`proposal.md` Impact、`tasks.md` 9.1–9.3","direction":"9.1〜9.3 の照合対象を手順9と intent に揃え、旧版・旧サイズ（表記違いを含む）・旧 SHA256 を現行値と区別して検査する。歴史資料と正当な日本語の句読点は書き換えない（規則1・2）。"},{"id":"R-17","severity":"Minor","target":"`proposal.md` Modified Capabilities","direction":"Modified には `dual-model-routing` だけを残し、変更しない capability の説明は Impact に移す（規則4）。"},{"id":"R-18","severity":"Minor","target":"`design.md` D5・D7・D8","direction":"各 Decision に、現行の選択に対して見送った案と見送り理由を1つずつ記録する（規則2）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- 問い: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- 選んだ選択肢: ${trimmed(option.name)}` : `- 選んだ選択肢: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - 対象: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - 修正の方向性: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

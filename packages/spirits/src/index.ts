@@ -59,6 +59,7 @@ import { DEFAULT_MAX_DEPTH } from "./rlm/depth.ts";
 import { createRlmHostFn } from "./rlm/hostfn.ts";
 import { spawnChildSession } from "./rlm/spawn.ts";
 import { createChildModelResolver } from "./routing/child.ts";
+import { registerRoutingModelSection } from "./routing/model-section.ts";
 import { type RoutingPhase, parseCommandInput } from "./routing/phase.ts";
 import { registerDualModelRouting } from "./routing/register.ts";
 import type { RoutedRequest } from "./routing/register.ts";
@@ -202,26 +203,43 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// The last request the routing answered. The routing layer decides it and the command surface reports
 	// it, and the two are sibling layers, so this file is the only place that can carry it across.
 	let lastRequest: RoutedRequest | undefined;
+	// Whether the routing really registered, which is what decides the model section below: the substitute
+	// phase stands for a runtime with no route, and a section naming an answer no route makes is a prompt
+	// that lies (design D3).
+	let routingRegistered = false;
 	const routing = optional(
 		"model routing",
-		() =>
-			registerDualModelRouting(
+		() => {
+			const registered = registerDualModelRouting(
 				pi,
 				{
 					// Only the record of what a request ran on, which is what `status` reports. The badge is not
 					// supplied from here: it is drawn from the state, by the command surface.
 					onRequest: (request) => {
-					lastRequest = request;
+						lastRequest = request;
+					},
 				},
-			},
-			{ readSettings: roleSettings.readRouting },
-		),
+				{ readSettings: roleSettings.readRouting },
+			);
+			routingRegistered = true;
+			return registered;
+		},
 		() => ({ phase: fallbackRoutingPhase(() => roleSettings.readRouting().defaultRole) }),
 	);
 	// The intent section follows the step the routing just updated, so it registers after the routing.
 	// Its failure costs that section only: every read and parse error inside the run is already swallowed
 	// there, and this layer only reports a subscription the host would not take.
 	optional("intent before propose", () => registerIntentPrompt(pi, { phase: routing.phase }), () => {});
+	// The section that names the physical model a routed run answers on, in place of the virtual selection
+	// pi would write. It is its own `attempt` rather than part of the routing's registration: a host that
+	// refuses this subscription loses the section and keeps the router, the route, and every other section,
+	// where folding it into the routing would report `model routing` as degraded and hand the substitute
+	// phase to the layers behind it with a live router still registered (design D3).
+	if (routingRegistered) {
+		attempt("the routed model section", () =>
+			registerRoutingModelSection(pi, { phase: routing.phase, readSettings: roleSettings.readRouting }),
+		);
+	}
 	// The transcript shows what the propose run just wrote, so it reads the same step and registers
 	// beside it. The two parsers come from sibling layers — routing splits the command line, verify
 	// reads the CLI's answer — and this is the one place allowed to join them (design Decision 5).

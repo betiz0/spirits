@@ -36,7 +36,7 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 - `overlay.version` / `overlay.sha256`: 生成する overlay `package.json` の版と SHA256。
 - `assets`: 追加アセットの `name`、`url`、`sha256`。
 
-現在の対応 set は Pi `1.8.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、overlay `1.8.0-spirits.1` (SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`)。直前の set は Pi `1.6.0`、SHA256 `ef77dbe4379b3bdeb425a1e1b862fa3c915c255000dfe4965c98eee96a5765d1`。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
+現在の対応 set は Pi `1.10.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82`、overlay `1.10.0-spirits.1` (SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c`)。直前の set は Pi `1.8.0`、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、overlay `1.8.0-spirits.1` (SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`)。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
 
 ## 配置とロールバック
 
@@ -159,7 +159,7 @@ host の実体を bundle に含めないのは、rlm の子セッションが親
 
 ## role / `/clear` / `/model` の限定互換モード
 
-公式 Pi には 1.5.0 / 1.6.0 / 1.8.0 のどれにも `registerModelRoles` がない (1.8.0 の公式モード実測でも `roleApi` は偽)。spirits 拡張は API の有無を起動時に判定し、ある場合は既存の role 登録を使う。ない場合は仮想モデル `spirits/auto`、skill に基づく strong フェーズ、設定からの既定 role 読み取りを残したうえで、同じ状態に届く別コマンドを登録する。起動時に一度だけ制限内容を通知する。
+公式 Pi には 1.5.0 / 1.6.0 / 1.8.0 / 1.10.0 のどれにも `registerModelRoles` がない (1.10.0 の公式モード実測でも `roleApi` は偽)。spirits 拡張は API の有無を起動時に判定し、ある場合は既存の role 登録を使う。ない場合は仮想モデル `spirits/auto`、skill に基づく strong フェーズ、設定からの既定 role 読み取りを残したうえで、同じ状態に届く別コマンドを登録する。起動時に一度だけ制限内容を通知する。
 
 `/spirits-role` は「対象 項目 値」の 1 行でロールとステップの設定をする。既定の書き込み先はプロジェクトの `.spirits/settings.json` で、先頭語 `global`（`/spirits-role global <対象> ...`）を選んだときだけユーザーの global settings に書く。`global` は設定操作の書き込み先を切り替えるだけで、`global <role>` のロック挙動は従来どおりで既定ロールをユーザー設定へ書く。`global` 単独と `global status` は誤り入力。引数なしは対話端末なら設定一覧、RPC なら `status` と同じ実行報告を通知し、print では一覧も稼働状況も出さない。語の照合は大文字小文字を問わない。解釈できない行・項目の省略・空の参照では何も変えず、理由だけを出す。設定を書いたあとは `ctx.reload()` を呼ぶので、そのコマンドの `pi` ハンドルと context はそれ以降使わない。設定の書き込みだけが失敗したときは、session の変更を取り消さず、保存に失敗した旨を分けて伝え、reload はしない（読み直す既定値が変わっていないため）。
 

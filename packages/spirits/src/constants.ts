@@ -807,15 +807,15 @@ export const MANAGED_PI_PLATFORM = "linux-x64";
  */
 export const PINNED_PI = {
 	/** Host version the managed set installs. */
-	version: "1.8.0",
+	version: "1.10.0",
 	/** Release asset name of the host artifact for {@link MANAGED_PI_PLATFORM}. */
 	artifactName: "pi-linux-x64.tar.gz",
 	/** SHA256 of the host artifact. */
-	artifactSha256: "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0",
+	artifactSha256: "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82",
 	/** Overlay version recorded in the manifest for this pinned Pi version. */
-	overlayVersion: "1.8.0-spirits.1",
+	overlayVersion: "1.10.0-spirits.1",
 	/** SHA256 of the overlay `package.json` generated from the pinned artifact. */
-	overlaySha256: "ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd",
+	overlaySha256: "5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c",
 } as const;
 
 /** Pinned Pi version, kept as a name for the manifest and the build scripts. */

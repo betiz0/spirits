@@ -24,7 +24,7 @@ export interface HeaderTheme {
  *
  * The component contract is the host's own `Component` (read through `src/types/host.ts`), not a
  * hand-written copy: pi owns the array `render()` hands back (`readonly string[]` in pi-tui 1.6.0 and
- * still in 1.8.0, and `Container` reuses a child's array while the child is unchanged), so a local
+ * still in the pinned 1.10.0, where `renderChildLines` keeps a child's array while nothing changed), so a local
  * interface would let an in-place edit of that array compile silently.
  */
 export type HeaderFactory = (tui: unknown, theme: HeaderTheme) => Component & { dispose?(): void };

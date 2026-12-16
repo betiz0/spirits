@@ -129,8 +129,8 @@ describe("SpiritsHeader", () => {
 
 	test("leaves the array render() returns to the host", () => {
 		const component: Component = new SpiritsHeader(testTheme);
-		// The host owns the lines a component renders: 1.6.0 declared them `readonly string[]` and 1.8.0 still does, reusing a
-		// child's array in `Container`. Writing to it through the host type has to stay a type error, which is
+		// The host owns the lines a component renders: 1.6.0 declared them `readonly string[]`, 1.8.0 kept that and the pinned
+		// 1.10.0 still does, reusing a child's array in `Container`. Writing to it through the host type has to stay a type error, which is
 		// the one direction `string[]` and `readonly string[]` differ in. If the contract is ever loosened,
 		// this directive goes unused and `bun run check` fails.
 		// @ts-expect-error render() hands back a host-owned array; a caller must not modify it
