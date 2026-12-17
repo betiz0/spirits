@@ -604,6 +604,29 @@ test("does not count queue wait toward the limit", async () => {
 	expect(await second).toBe("b");
 });
 
+// 設定で与えた上限は入れ子の rlm ホスト関数にも渡り、孫の呼び出し（子のセッションからの rlm）を同じ値で打ち切る。
+test("duration limit reaches the child session's own rlm too", async () => {
+	let childTool: SpawnParams["childTool"] | undefined;
+	const hanging = hangingSpawn();
+	const spawn: SpawnFn = (params) => {
+		if (params.prompt === "root") {
+			childTool = params.childTool;
+			return Promise.resolve(completedResult("root"));
+		}
+		return hanging(params);
+	};
+	const entry = createRlmHostFn({ pi: new FakePi(), depth: 0, maxDepth: 2, spawn, maxChildDurationMs: 30 });
+	await callRlm(entry, rlmScope(), "root");
+	if (childTool === undefined) {
+		throw new Error("the root call did not hand a child tool to spawn");
+	}
+
+	const cell = await runCell(childTool, 'try { await rlm("deep") } catch (e) { return String(e) }');
+	expect(cell.isError).toBe(false);
+	expect(cell.value).toContain("30");
+	expect(cell.value).toContain("実行時間");
+});
+
 test("parent abort is not reported as the duration limit", async () => {
 	const controller = new AbortController();
 	const entry = createRlmHostFn({

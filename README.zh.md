@@ -6,7 +6,7 @@ spirits 是运行在官方 [Pi](https://github.com/earendil-works/pi) 固定 art
 
 spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化的 TypeScript REPL（`tsrepl`）作为模型的主要接口：模型编写 TypeScript 单元格（cell），在单元格之间保持状态，调用宿主函数，并可以递归地启动子代理。代理还可以跨会话维护自己的记忆、技能和 code-mode 提示词（Continual Harness）。
 
-> **状态：** M1–M4 已实现：持久化 REPL、单文件二进制分发、同步 `rlm`、Continual Harness。M5（Phase 2 增强）等待基于 dogfooding 的 Go/No-Go 判定。发布标签为 `spirits-v*`；目前仅支持 Linux x86_64。
+> **状态：** M1–M4 已实现：持久化 REPL、单文件二进制分发、同步 `rlm`、Continual Harness。M5（Phase 2 增强）已完成基于 dogfooding 的 Go/No-Go 判定：两项均为 No-Go（标准见 docs/decisions/m5-gate.md）。发布标签为 `spirits-v*`；目前仅支持 Linux x86_64。
 
 ## 功能
 
@@ -170,7 +170,8 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 - 主机的命令无法通过 `spirits` 运行：`spirits update <其他参数>`、`spirits install`、`spirits list` 等会被拒绝并给出主机可执行文件路径。启动器先加载扩展包，而主机只在自身第一个参数是命令时才 dispatch。
 - 没有自动更新。升级用 `spirits update` 或重新运行安装器。
 - 首次启动需要网络：把固定的主机 tarball（Pi 1.10.0 为 59,061,180 字节）与 spirits 扩展包下载到 `~/.spirits/managed-pi`，安装后占用 182 MB。之后在本地校验已安装的套件，损坏时用 `spirits managed-pi repair` 重建。`PI_OFFLINE=1` 作用于 `spirits update`，不作用于 managed 套件。
-- `rlm` 是同步且串行的。异步 fan-out 将在 M5 评估。
+- `rlm` 是同步且串行的。异步 fan-out 已在 M5 门禁判定为 No-Go（见 docs/decisions/m5-gate.md）。
+- 单次 `rlm` 的子运行时长默认为 10 分钟；在 agent 目录的 `settings.json` 中写 `rlm.timeoutMinutes`（正整数，单位为分钟）可更改上限，未设置或无效值保持默认。
 - 配置、会话与认证位于 `~/.spirits/agent/`（若设置了 `SPIRITS_CODING_AGENT_DIR` 则以该变量为准）。外部扩展放在 `~/.spirits/agent/extensions/`。
 - **BREAKING**：不再读取旧的 `PI_CODING_AGENT_DIR`。默认路径 `~/.spirits/agent/` 不变，现有数据可继续使用。
 - **BREAKING**：编译后的二进制文件不再读取启动目录中的 `.env`、`.env.local` 或 `.env.<NODE_ENV>` 文件。请在 shell 中用 `export` 设置 API 密钥等环境变量，或在启动命令前指定。

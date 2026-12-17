@@ -65,8 +65,9 @@ export interface CreateRlmHostFnOptions {
 	 */
 	resolveChildModel?: ChildModelResolver;
 	/**
-	 * Wall-clock limit of one child run, for tests only. Production always takes
-	 * `RLM_MAX_CHILD_DURATION_MS`.
+	 * Wall-clock limit of one child run, in ms. Production passes the value resolved from the global
+	 * settings file (`resolveRlmChildDurationMs` in `config.ts`); a nested instance inherits it, so a
+	 * configured limit reaches children and grandchildren alike. Unset takes `RLM_MAX_CHILD_DURATION_MS`.
 	 */
 	maxChildDurationMs?: number;
 }
@@ -94,7 +95,7 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 
 	return {
 		name: "rlm",
-		description: buildRlmGuidance({ depth, maxDepth }),
+		description: buildRlmGuidance({ depth, maxDepth, maxChildDurationMs: childDurationLimitMs }),
 		create(scope: HostFnScope): HostFnCallable {
 			return async (prompt: unknown, opts?: unknown): Promise<string> => {
 				const started = Date.now();
@@ -175,9 +176,16 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 					}
 					const childMax = resolveChildMaxDepth(maxDepth, parsed.requestedMaxDepth);
 					childTool = createTsreplTool({
-						// The same resolver, so a child that delegates again never sees a virtual model either.
+						// The same resolver and the same duration limit, so a child that delegates again keeps both.
 						hostFns: [
-							createRlmHostFn({ pi, depth: depth + 1, maxDepth: childMax, spawn, resolveChildModel }),
+							createRlmHostFn({
+								pi,
+								depth: depth + 1,
+								maxDepth: childMax,
+								spawn,
+								resolveChildModel,
+								maxChildDurationMs: childDurationLimitMs,
+							}),
 						],
 						// A child has no bash, so the tool-selection rules do not apply to it.
 						promptGuidelines: [],

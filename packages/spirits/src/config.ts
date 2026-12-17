@@ -37,6 +37,8 @@ import {
 	SETTINGS_KEY_DEFAULT_PROVIDER,
 	SETTINGS_KEY_MODELS,
 	SETTINGS_KEY_NORMAL_MODEL,
+	SETTINGS_KEY_RLM,
+	SETTINGS_KEY_RLM_TIMEOUT_MINUTES,
 	SETTINGS_KEY_ROLE,
 	SETTINGS_KEY_STEPS,
 	SETTINGS_KEY_STRONG_MODEL,
@@ -639,6 +641,24 @@ export function resolveTodoConfig(env: EnvLike, settings: unknown): TodoConfig {
 			DEFAULT_TODO_TOGGLE_KEY,
 		startCollapsed: settingsValue(todo, SETTINGS_KEY_TODO_START_COLLAPSED) === true,
 	};
+}
+
+/** The largest `setTimeout` delay: beyond it a JS timer fires immediately, so such a limit is no limit. */
+const MAX_TIMER_DELAY_MS = 2147483647;
+
+/**
+ * Resolve the `rlm` child run duration limit, in ms, from the global settings file only
+ * (`rlm.timeoutMinutes`, whole minutes) — the same read and timing as `todo.startCollapsed`, so
+ * neither the project settings file nor an environment variable is a candidate.
+ *
+ * Returns undefined for an absent or invalid candidate — not a number, not an integer, zero or
+ * below, or a value whose ms form exceeds `MAX_TIMER_DELAY_MS` — and the caller then takes the
+ * `RLM_MAX_CHILD_DURATION_MS` default without notification.
+ */
+export function resolveRlmChildDurationMs(settings: unknown): number | undefined {
+	const minutes = settingsValue(settingsValue(settings, SETTINGS_KEY_RLM), SETTINGS_KEY_RLM_TIMEOUT_MINUTES);
+	if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes <= 0) return undefined;
+	return minutes * 60000 <= MAX_TIMER_DELAY_MS ? minutes * 60000 : undefined;
 }
 
 /** Resolve the harness configuration, falling back to defaults for absent or invalid values. */

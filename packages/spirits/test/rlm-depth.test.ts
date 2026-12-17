@@ -7,7 +7,7 @@ test("default max depth", () => {
 });
 
 test("child duration limit default", () => {
-	expect(RLM_MAX_CHILD_DURATION_MS).toBe(120000);
+	expect(RLM_MAX_CHILD_DURATION_MS).toBe(600000);
 });
 
 test("child max clamps down", () => {

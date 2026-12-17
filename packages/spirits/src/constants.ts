@@ -144,6 +144,15 @@ export const SETTINGS_KEY_TODO_TOGGLE_KEY = "toggleKey";
 /** Settings key under SETTINGS_KEY_TODO holding the initial collapsed state. Only boolean `true` collapses. */
 export const SETTINGS_KEY_TODO_START_COLLAPSED = "startCollapsed";
 
+/** Settings key holding the `rlm` runtime settings. pi keeps the key because it keeps unknown keys. */
+export const SETTINGS_KEY_RLM = "rlm";
+
+/**
+ * Settings key under SETTINGS_KEY_RLM holding the child run duration limit, in whole minutes.
+ * A positive integer; every other value leaves the `RLM_MAX_CHILD_DURATION_MS` default (config.ts).
+ */
+export const SETTINGS_KEY_RLM_TIMEOUT_MINUTES = "timeoutMinutes";
+
 /** File `note()` appends to. Also the only file whose excerpt is taken from the tail. */
 export const MEMORY_NOTES_FILE_NAME = "notes.md";
 

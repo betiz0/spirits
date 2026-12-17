@@ -6,7 +6,7 @@ spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifa
 
 個々のツール呼び出しのループではなく、永続 TypeScript REPL(`tsrepl`)をモデルの主インターフェースにします。モデルは TypeScript のセルを書き、セルをまたいで状態を保持し、ホスト関数を呼び出し、子エージェントを再帰的に起動できます。さらに、セッションを跨いで自分のメモリ・スキル・code-mode プロンプトを更新できます(Continual Harness)。
 
-> **ステータス:** M1–M4(永続 REPL、単一バイナリ配布、同期 `rlm`、Continual Harness)は実装済み。M5(Phase 2 拡張)はドッグフーディングに基づく Go/No-Go 判断待ち。リリースタグは `spirits-v*`。対応は Linux x86_64 のみ。
+> **ステータス:** M1–M4(永続 REPL、単一バイナリ配布、同期 `rlm`、Continual Harness)は実装済み。M5(Phase 2 拡張)はドッグフーディングに基づく Go/No-Go 判断が確定し、2 件とも No-Go(基準: docs/decisions/m5-gate.md)。リリースタグは `spirits-v*`。対応は Linux x86_64 のみ。
 
 ## 機能
 
@@ -170,7 +170,8 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 - host のコマンドは `spirits` 経由で使えません。`spirits update <その他の引数>`、`spirits install`、`spirits list` などは拒否され、host 実行ファイルのパスが表示されます。起動役が拡張 bundle を先に渡すため、host はコマンドを自身の第一引数のときにだけ dispatch します。
 - 自動アップデートはありません。更新は `spirits update` かインストーラの再実行です。
 - 初回起動はネットワークが要ります。固定したホストの tarball (Pi 1.10.0 で 59,061,180 バイト) と spirits bundle を `~/.spirits/managed-pi` に取得し、導入後は 182 MB を使います。2 回目以降は導入済みの一式をローカルで検証し、壊れていたら `spirits managed-pi repair` で作り直します。`PI_OFFLINE=1` は `spirits update` に効き、managed 一式には効きません。
-- `rlm` は同期・直列です。非同期 fan-out は M5 で採否判断します。
+- `rlm` は同期・直列です。非同期 fan-out は M5 のゲートで No-Go が確定し、対象外です(docs/decisions/m5-gate.md)。
+- 1 回の `rlm` の子実行時間は既定で 10 分までです。agent ディレクトリの `settings.json` に `rlm.timeoutMinutes`(正の整数、単位は分)を書くと変わり、未設定・不正な値は既定のままです。
 - 設定・セッション・認証は `~/.spirits/agent/`(`SPIRITS_CODING_AGENT_DIR` 指定時はそちら)。外部拡張は `~/.spirits/agent/extensions/` に置きます。
 - **BREAKING**: 旧 `PI_CODING_AGENT_DIR` は読まれません。既定パス `~/.spirits/agent/` は変わらないため、既存データはそのまま使えます。
 - **BREAKING**: コンパイル済みバイナリは起動ディレクトリの `.env` / `.env.local` / `.env.<NODE_ENV>` を読みません。API キーなどの環境変数はシェルで `export` するか、起動コマンドの前に指定してください。

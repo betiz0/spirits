@@ -6,7 +6,7 @@ spirits is an extension bundle plus a thin launcher for the official [Pi](https:
 
 Instead of driving the model through a loop of individual tool calls, spirits gives it a persistent TypeScript REPL (`tsrepl`) as its main interface: the model writes TypeScript cells, keeps state across cells, calls host functions, and can start child agents recursively. Agents can also maintain their own memory, skills, and code-mode prompt across sessions (a "continual harness").
 
-> **Status:** milestones M1–M4 are implemented: the persistent REPL, single-binary distribution, synchronous `rlm`, and the continual harness. M5 (Phase 2 enhancements) is decided by a dogfooding-based Go/No-Go gate. Releases are tagged `spirits-v*`; only Linux x86_64 is supported.
+> **Status:** milestones M1–M4 are implemented: the persistent REPL, single-binary distribution, synchronous `rlm`, and the continual harness. M5 (Phase 2 enhancements) is closed: the dogfooding-based Go/No-Go gate rejected both candidates (see docs/decisions/m5-gate.md). Releases are tagged `spirits-v*`; only Linux x86_64 is supported.
 
 ## Features
 
@@ -174,7 +174,8 @@ Only two OpenSpec workflow steps ask for a stronger model: the change review ski
 - The host's model list carries the routing model as `spirits  auto` (`--list-models` shows it with a zero context window, because it resolves per request).
 - The host's own commands are not reachable through `spirits`: `spirits update <other args>`, `spirits install`, `spirits list`, and the rest are refused with the host executable path, because the launcher loads the spirits bundle first and the host dispatches a command only from its own first argument.
 - Updates replace the binary in place (`spirits update`) or via the installer; there is no background or startup update check.
-- `rlm` is synchronous and serialized. Async fan-out is evaluated in M5.
+- `rlm` is synchronous and serialized. Async fan-out was ruled No-Go at the M5 gate (docs/decisions/m5-gate.md) and stays out of scope.
+- Each `rlm` call caps one child run at 10 minutes by default; `rlm.timeoutMinutes` (a positive integer, in minutes) in the agent directory's `settings.json` changes the cap, and an unset or invalid value keeps the default.
 - Configuration, sessions, and auth live in `~/.spirits/agent/` (or `SPIRITS_CODING_AGENT_DIR`, which must name that directory). External extensions go to `~/.spirits/agent/extensions/`.
 - **BREAKING**: the old `PI_CODING_AGENT_DIR` variable is no longer read. The default `~/.spirits/agent/` is unchanged, so existing data keeps working.
 - **BREAKING**: the compiled binary no longer reads `.env`, `.env.local`, or `.env.<NODE_ENV>` files from the start directory. Set API keys and other variables in the shell (`export ANTHROPIC_API_KEY=...` or `export SPIRITS_...`) or inline before the command instead.

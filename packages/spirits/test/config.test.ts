@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 import { ACTION_GUARD_MODE_ENFORCE, ACTION_GUARD_MODE_OFF, ACTION_GUARD_MODE_WARN, DEFAULT_INTENT_HTML_ADDRESS, DEFAULT_INTENT_HTML_PORT, DEFAULT_MEMORY_FILE_LINE_LIMIT, DEFAULT_MEMORY_INJECTION_CHAR_LIMIT, DEFAULT_MEMORY_PREVIEW_LINES, DEFAULT_TODO_MAX_LINES, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_BUNDLED_SKILLS, ENV_INTENT_HTML_ADDRESS, ENV_INTENT_HTML_PORT, ENV_MEMORY_CHAR_LIMIT, ENV_MEMORY_LINE_LIMIT, ENV_MEMORY_PREVIEW_LINES, ENV_OPENSPEC_DISABLED, ENV_TODO_MAX_LINES, ENV_TODO_TOGGLE_KEY } from "../src/constants.ts";
-import { loadConfig, readActionGuardMode, readDefaultRoleSetting, readIntentHtmlListen, readRoutingSettings, readStrongModelSetting, resolveTodoConfig } from "../src/config.ts";
+import {
+	loadConfig,
+	readActionGuardMode,
+	readDefaultRoleSetting,
+	readIntentHtmlListen,
+	readRoutingSettings,
+	readStrongModelSetting,
+	resolveRlmChildDurationMs,
+	resolveTodoConfig,
+} from "../src/config.ts";
 
 test("intent html listen defaults when unset", () => {
 	expect(readIntentHtmlListen({})).toEqual({ address: DEFAULT_INTENT_HTML_ADDRESS, port: DEFAULT_INTENT_HTML_PORT });
@@ -170,6 +179,30 @@ test("startCollapsed は真偽値 true のときだけ true", () => {
 	// 環境変数を持たないため、環境だけでは折りたたまれない。
 	expect(resolveTodoConfig({ [ENV_TODO_TOGGLE_KEY]: "ctrl+k" }, {}).startCollapsed).toBe(false);
 	expect(resolveTodoConfig({}, "not an object").startCollapsed).toBe(false);
+});
+
+// 未設定・不正な値は通知せず既定（undefined → hostfn が RLM_MAX_CHILD_DURATION_MS）へ戻る。正の整数分だけ ms になる。
+test("resolveRlmChildDurationMs は rlm.timeoutMinutes だけを読み、不正は undefined", () => {
+	const invalidSettings: unknown[] = [
+		{},
+		"not an object",
+		{ rlm: null },
+		{ rlm: {} },
+		{ rlm: { timeoutMinutes: "10" } },
+		{ rlm: { timeoutMinutes: true } },
+		{ rlm: { timeoutMinutes: null } },
+		{ rlm: { timeoutMinutes: 1.5 } },
+		{ rlm: { timeoutMinutes: Number.NaN } },
+		{ rlm: { timeoutMinutes: Number.POSITIVE_INFINITY } },
+		{ rlm: { timeoutMinutes: 0 } },
+		{ rlm: { timeoutMinutes: -5 } },
+		{ rlm: { timeoutMinutes: 35792 } }, // ms に直すと 2147483647 を超える (setTimeout がすぐ発火する)
+	];
+	for (const settings of invalidSettings) {
+		expect(resolveRlmChildDurationMs(settings)).toBeUndefined();
+	}
+	expect(resolveRlmChildDurationMs({ rlm: { timeoutMinutes: 1 } })).toBe(60000);
+	expect(resolveRlmChildDurationMs({ rlm: { timeoutMinutes: 35791 } })).toBe(2147460000);
 });
 
 test("reads a provider-qualified strong model setting", () => {

@@ -6,7 +6,7 @@ spirits ist eine Erweiterungsbündelung plus ein schlanker Launcher für das off
 
 Statt das Modell über eine Schleife einzelner Tool-Aufrufe zu steuern, erhält es bei spirits eine persistente TypeScript-REPL (`tsrepl`) als Hauptschnittstelle: Das Modell schreibt TypeScript-Zellen, behält den Zustand über Zellen hinweg, ruft Host-Funktionen auf und kann Kind-Agenten rekursiv starten. Agenten können zudem ihr eigenes Gedächtnis, ihre Skills und ihren Code-Mode-Prompt über Sitzungen hinweg pflegen (ein "Continual Harness").
 
-> **Status:** Die Meilensteine M1–M4 sind umgesetzt: persistente REPL, Single-Binary-Verteilung, synchrones `rlm` und Continual Harness. M5 (Phase-2-Erweiterungen) wird durch ein dogfooding-basiertes Go/No-Go-Gate entschieden. Releases werden mit `spirits-v*` getaggt; unterstützt wird nur Linux x86_64.
+> **Status:** Die Meilensteine M1–M4 sind umgesetzt: persistente REPL, Single-Binary-Verteilung, synchrones `rlm` und Continual Harness. M5 (Phase-2-Erweiterungen) ist abgeschlossen: Das dogfooding-basierte Go/No-Go-Gate hat beide Kandidaten abgelehnt (siehe docs/decisions/m5-gate.md). Releases werden mit `spirits-v*` getaggt; unterstützt wird nur Linux x86_64.
 
 ## Funktionen
 
@@ -172,7 +172,8 @@ Im OpenSpec-Workflow verlangen nur zwei Schritte ein stärkeres Modell: die Vorp
 - Die eigenen Befehle des Hosts sind über `spirits` nicht erreichbar: `spirits update <weitere argumente>`, `spirits install`, `spirits list` und der Rest werden abgelehnt und nennen den Pfad der Host-Binärdatei. Der Launcher lädt zuerst das Erweiterungsbündel, und der Host dispatcht einen Befehl nur aus seinem ersten Argument.
 - Keine automatischen Updates. Aktualisieren mit `spirits update` oder erneutem Installer-Lauf.
 - Der erste Start braucht Netzwerk: Er lädt den angepinnten Host-Tarball (59.061.180 Bytes für Pi 1.10.0) und das Erweiterungsbündel nach `~/.spirits/managed-pi`, danach belegt das Set 182 MB. Spätere Starts prüfen das Set lokal; `spirits managed-pi repair` baut es neu. `PI_OFFLINE=1` gilt für `spirits update`, nicht für das Managed-Set.
-- `rlm` ist synchron und serialisiert. Asynchrones Fan-out wird in M5 beurteilt.
+- `rlm` ist synchron und serialisiert. Asynchrones Fan-out wurde im M5-Gate als No-Go entschieden (docs/decisions/m5-gate.md) und bleibt außerhalb des Rahmens.
+- Jeder `rlm`-Aufruf begrenzt einen Kindlauf standardmäßig auf 10 Minuten; `rlm.timeoutMinutes` (positive ganze Zahl, Minuten) in der `settings.json` des Agent-Verzeichnisses ändert die Grenze – ein fehlender oder ungültiger Wert lässt den Standard.
 - Konfiguration, Sitzungen und Authentifizierung liegen in `~/.spirits/agent/` (oder in `SPIRITS_CODING_AGENT_DIR`). Externe Erweiterungen gehören nach `~/.spirits/agent/extensions/`.
 - **BREAKING**: Die alte Variable `PI_CODING_AGENT_DIR` wird nicht mehr gelesen. Der Standardpfad `~/.spirits/agent/` bleibt gleich, bestehende Daten funktionieren weiter.
 - **BREAKING**: Die kompilierte Binärdatei liest die Dateien `.env`, `.env.local` und `.env.<NODE_ENV>` im Startverzeichnis nicht mehr. API-Schlüssel und andere Variablen im Shell mit `export` setzen oder vor dem Startbefehl angeben.

@@ -39,7 +39,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 | 実装方式 | 拡張(Extension)+ 起動役のみ。ホストのソース差分は 0 | 確定 |
 | 参照実装 | Prime Agent(MIT)のアーキテクチャを TS に移植。コードコピーはしない | 確定 |
 | 配布形態 | `bun build --compile` による起動役 + `curl install.sh`。初回起動で固定したホスト一式を取得する。ターゲットは Linux x86_64 のみ | **確定(v0.2/v0.3/v0.5)** |
-| rlm() の実行形態 | Phase 1 は同期呼び出しで開始。非同期 fan-out は M5 で採否判断 | **確定(v0.2)** |
+| rlm() の実行形態 | Phase 1 は同期呼び出しで開始。非同期 fan-out は M5 のゲートで No-Go 確定、同期直列のまま(docs/decisions/m5-gate.md) | **確定(v0.2)**・判断確定 2026-12-16 |
 | lockfile | root の `bun.lock` 1 本。workspace は `packages/spirits` のみ | **確定(v0.5)** |
 | 依存の年齢 gate | `bunfig.toml` の `[install] minimumReleaseAge` (既定 172800 秒)。npm の `min-release-age` を Bun は読まない (実測) | **確定(v0.5)** |
 | ライセンス | MIT | **確定(v0.2)** |
@@ -134,7 +134,7 @@ import 許可範囲:
 - 同じ REPL からの `rlm` は直列に実行する。親セルの abort(timeout を含む)は子へ伝播し、abort の完了を待ってから子を破棄する
 - 1 呼び出しあたりの子のモデル発行ツール呼び出しは既定 50 回で打ち切り、部分テキスト付きの途中結果サマリを返す
 - コスト・トークン集計は `rlm_usage` カスタムエントリとしてルートセッションへ記録する(`depth` は子の深度、`tokens` / `cost` / `durationMs` / `outcome` を持つ)
-- **Phase 2(非同期 fan-out)**: Prime Agent 流の「即時ハンドル返却 + 後から `agent_message` で回収」。採否は M5 で Phase 1 の使用実感を見て判断する
+- **Phase 2(非同期 fan-out)**: Prime Agent 流の「即時ハンドル返却 + 後から `agent_message` で回収」。2026-12-16 の判断ゲートで No-Go 確定、実装しない(使用実感の指標集計は docs/decisions/m5-gate.md)
 
 ### 4.4 Continual Harness 相当
 
@@ -383,7 +383,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 | M2 | `bun build --compile` で `spirits` バイナリ生成 + install.sh + リリース workflow | install.sh から linux-x64 環境へ導入可能 |
 | M3 | rlm() 同期版 + 深度制限 + コスト伝播 | REPL 内から子エージェント呼び出しが安定動作 |
 | M4 | Continual Harness(memory / skill CRUD) | セッション横断メモリが機能 |
-| M5 | Phase 2 群(パーサによる最終式返却、非同期 fan-out)を採否判断の上実装 | 使用実感に基づく |
+| M5 | Phase 2 群(パーサによる最終式返却、非同期 fan-out)は使用実感に基づく判断ゲートで 2 件とも No-Go 確定。実装なし | 判断記録を docs/decisions/m5-gate.md に残して完了(2026-12-16) |
 
 開発時の起動は `bun packages/spirits/bin/spirits.ts` で、ホストは同じ managed の一式を使う(未コンパイルの実行は一式を取得しないので、先に `managed-pi install` するかビルド済み manifest を指す)。Pi のソースをロードする開発経路は無い。
 

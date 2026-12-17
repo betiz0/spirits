@@ -13,6 +13,12 @@ test("guidance root covers await, string, timeout, serial, limits", () => {
 	expect(text).toContain(String(RLM_MAX_TOOL_CALLS));
 });
 
+test("guidance shows the configured duration limit, not just the default constant", () => {
+	const text = buildRlmGuidance({ depth: 0, maxDepth: 2, maxChildDurationMs: 90000 });
+	expect(text).toContain("90000ms");
+	expect(text).not.toContain(String(RLM_MAX_CHILD_DURATION_MS));
+});
+
 test("guidance mentions the child duration limit", () => {
 	const text = buildRlmGuidance({ depth: 0, maxDepth: 2 });
 	expect(text).toContain(String(RLM_MAX_CHILD_DURATION_MS));

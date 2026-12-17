@@ -31,7 +31,12 @@ import {
 	globalSettingsPath,
 } from "./commands/settings-store.ts";
 import { createRoleSettingsReader } from "./commands/role-settings.ts";
-import { loadConfig, readRoutingSettings, resolveTodoConfig } from "./config.ts";
+import {
+	loadConfig,
+	readRoutingSettings,
+	resolveRlmChildDurationMs,
+	resolveTodoConfig,
+} from "./config.ts";
 import { MODEL_ROLE_NORMAL, isInteractiveMode } from "./constants.ts";
 import { readRegularTextFile } from "./shared/regular-file.ts";
 import { createRoleBadge } from "./commands/role.ts";
@@ -393,11 +398,15 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		}),
 	);
 
+	// One read of the global settings file for this load, shared by the `rlm` duration limit below and
+	// the TODO config further down: neither re-reads, so an edit lands on the next `/reload`.
+	const globalSettings = readGlobalSettings();
 	const rlm = createRlmHostFn({
 		pi,
 		depth: 0,
 		maxDepth: DEFAULT_MAX_DEPTH,
 		spawn: spawnChildSession,
+		maxChildDurationMs: resolveRlmChildDurationMs(globalSettings),
 		resolveChildModel: createChildModelResolver({
 			phase: routing.phase,
 			readSettings: roleSettings.readRouting,
@@ -432,10 +441,10 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// child has no bash to run.
 	registerTsrepl(pi, { hostFns: [createShHostFn(), rlm, ...harnessHostFns] });
 	// One resolved TODO config and one open/closed state feed both registrations: the tool and the panel
-	// handlers then cannot disagree on the line limit or on what the user last chose. The settings file is
-	// read here and only here, so the toggle key is fixed for the load, which is what pi's shortcut
-	// registration needs, and an edit lands on the next `/reload`.
-	const todo = resolveTodoConfig(process.env, readGlobalSettings());
+	// handlers then cannot disagree on the line limit or on what the user last chose. The settings file was
+	// read once above for this load — here and nowhere else — so the toggle key is fixed for the load,
+	// which is what pi's shortcut registration needs, and an edit lands on the next `/reload`.
+	const todo = resolveTodoConfig(process.env, globalSettings);
 	const todoPanel = createTodoPanelState(todo.startCollapsed);
 	registerManageTodos(pi, todo, todoPanel);
 	registerTodoPanel(pi, todo, todoPanel);

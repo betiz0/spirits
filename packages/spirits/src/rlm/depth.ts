@@ -12,10 +12,11 @@ export const DEFAULT_MAX_DEPTH = 2;
 export const RLM_MAX_TOOL_CALLS = 50;
 
 /**
- * Wall-clock limit of one child session run, in ms. Waiting for this session's turn in the
- * serialization queue does not count against it.
+ * Default wall-clock limit of one child session run, in ms. The global settings file can override it
+ * through `rlm.timeoutMinutes` (`resolveRlmChildDurationMs` in `config.ts`). Waiting for this session's
+ * turn in the serialization queue does not count against the limit.
  */
-export const RLM_MAX_CHILD_DURATION_MS = 120000;
+export const RLM_MAX_CHILD_DURATION_MS = 600000;
 
 /** Clamp a requested limit to the inherited limit. A raise is reduced to the inherited value. */
 export function resolveChildMaxDepth(inherited: number, requested: number | undefined): number {

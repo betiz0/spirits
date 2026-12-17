@@ -82,7 +82,7 @@ REPL セル内から子エージェントを同期的に起動できる `rlm()` 
 
 ### タイムアウトとコスト上限
 
-- 1 回の `rlm` 呼び出しの子実行時間に `RLM_MAX_CHILD_DURATION_MS`(既定 120000ms)を設ける。超えた時点で子を中断し、その完了を待ってから、上限の値を含む例外を投げる(セル内で catch でき、`rlm_usage` は `outcome: aborted`、中断時点の tokens、戻りまでの `durationMs` で記録する)。直列化キューの待機時間は上限に含めない(タイマーは自分の番になってから開始する)。上限のタイマーが火を上げた後でも子が `completed` で戻った場合は、その最終回答を返し、`outcome` は `completed` のままにする
+- 1 回の `rlm` 呼び出しの子実行時間に `RLM_MAX_CHILD_DURATION_MS`(既定 600000ms。`<agentDir>/settings.json` の `rlm.timeoutMinutes` が正の整数分のとき優先する。未設定・不正は既定で、その値は入れ子の rlm ホスト関数にも伝播する)。超えた時点で子を中断し、その完了を待ってから、上限の値を含む例外を投げる(セル内で catch でき、`rlm_usage` は `outcome: aborted`、中断時点の tokens、戻りまでの `durationMs` で記録する)。直列化キューの待機時間は上限に含めない(タイマーは自分の番になってから開始する)。上限のタイマーが火を上げた後でも子が `completed` で戻った場合は、その最終回答を返し、`outcome` は `completed` のままにする
 - 1 rlm 呼び出しあたりの子のモデル発行ツール呼び出し回数を `RLM_MAX_TOOL_CALLS`(既定 50)で制限する。`parentToolCallId` を持たない `tool_execution_start` だけを数え、51 回目で子を abort して、上限超過の旨と部分テキストを途中結果サマリとして返す
 
 ### コスト・トークン集計
@@ -131,5 +131,5 @@ REPL セル内から子エージェントを同期的に起動できる `rlm()` 
 - **SDK API の変動**(上流は活発開発中)→ spawn.ts を薄いラッパに集中させ、API 差分の吸収を 1 ファイルに限定
 - **子セッションのコスト錯綜**: 親子で同時に課金計上され二重計上に見える可能性 → `rlm_usage` に `depth` を含め、「ルートセッション自身の usage + 全 `rlm_usage`」を集計規約として README 化
 - **直列化による待ち時間の合計**: 複数の `rlm` を呼ぶセルで timeout に達しやすい → 案内文に「直列で待ち時間が合計される」と明記
-- **子の 1 ターンが長い場合**: 実行時間上限 120000ms で打ち切られ、消費済みのトークンが無駄に見える可能性 → 案内文に「委譲を分割する」「子に結果をファイルへ書かせてパスだけを返す」を記載し、`outcome: aborted` の `durationMs` と tokens を集計して上限の再設計は非同期化の change に委ねる
+- **子の 1 ターンが長い場合**: 実行時間上限で打ち切られ、消費済みのトークンが無駄に見える可能性 → 案内文に「委譲を分割する」「子に結果をファイルへ書かせてパスだけを返す」を記載し、`outcome: aborted` の `durationMs` と tokens を集計していた。非同期 fan-out は M5 のゲートで No-Go となり、上限の再設計はそこに委ねられたままになっていたが、既定を 600000ms へ引き上げ、`rlm.timeoutMinutes` で設定できるようにして対応した(経緯は docs/decisions/m5-gate.md)
 - **第三者拡張が登録した provider のモデルは、子側が認証を解決できないため子の対象にしても応答しない**: 子は `ExtensionContext.modelRuntime` を持たず(上流 issue まま)、`agentDir` の `auth.json` / `models.json` と環境変数から自分で認証を解決する。拡張が `registerProvider()` で生やした provider はそこに見えないので、親がそのモデルを選んでいると子側で `No API key found for <provider>` になる。解決は親の側で行うが、認証の可否は親から判定できないため、このケースは受容してエラー文に認証解決の場所を残す
