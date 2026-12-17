@@ -67,6 +67,7 @@ import {
 	checkedSince,
 	chunkOfState,
 	findGroup,
+	readProjectContext,
 	readTaskLayout,
 	readTracked,
 	readTrackedTasks,
@@ -199,6 +200,8 @@ interface ChangeReading {
 	choice: ChunkSelection;
 	layout?: TaskLayout;
 	state?: TaskState;
+	/** The project context the same CLI answer carried. */
+	projectContext?: string;
 }
 
 /**
@@ -357,7 +360,7 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 		// reading and the record from another.
 		const state = readTracked(layout, own);
 		if (state === undefined) return { choice: { kind: "unmatched" }, layout };
-		return { choice: chunkOfState(layout, state), layout, state };
+		return { choice: chunkOfState(layout, state), layout, state, projectContext: readProjectContext(stdout) };
 	}
 
 	/** The chunk's log line: what got checked where, what the run edited, and what it said. */
@@ -401,6 +404,7 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 			return;
 		}
 		current.layout = next.layout;
+		current.projectContext = next.projectContext;
 		const line = buildLine(run, current, state);
 		// The record exists before the next chunk goes out: a restart reads the log and the boxes, not a
 		// memory of what this process was doing (spec 必要な記録が書けないときは通知し、その後の塊を送出しない).
@@ -558,6 +562,7 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 				taskLines: next.choice.tasks.map((task) => task.line),
 				summaries: logged.chunks.map(summaryEntry),
 				extraInstructions,
+				projectContext: next.projectContext,
 				layout: next.layout,
 				baseline: next.state,
 			};
@@ -672,7 +677,7 @@ function commandNameOf(text: string): string | undefined {
 	return name === "" ? undefined : name;
 }
 
-/** The stopped tasks of one chunk in the words a notice shows them in: `5.5 停止 依存 6.3`. */
+/** The stopped tasks of one chunk in the words a notice shows them in: `5.5 BLOCKED ON 6.3`. */
 function blockedWords(blocked: readonly BlockedTask[]): string[] {
 	return blocked.map((entry) =>
 		entry.ref === undefined ? `${entry.label} ${APPLY_BLOCKED_WORD}` : `${entry.label} ${APPLY_BLOCKED_WORD} ${APPLY_DEPENDENCY_WORD} ${entry.ref}`,
@@ -680,10 +685,10 @@ function blockedWords(blocked: readonly BlockedTask[]): string[] {
 }
 
 const SUMMARY_LABELS: readonly [keyof ChunkSummary, string][] = [
-	["decisions", "決めたこと"],
-	["deviations", "design から外れた点"],
-	["interfaces", "後の塊が使うインターフェース"],
-	["leftovers", "残った課題"],
+	["decisions", "Decisions"],
+	["deviations", "Deviations from design"],
+	["interfaces", "Interfaces for later chunks"],
+	["leftovers", "Remaining issues"],
 ];
 
 /** One chunk's summary as one block — its heading, then the labelled parts, empty ones dropped. */

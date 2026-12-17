@@ -45,7 +45,7 @@ function stateFor(changeRoot: string, extra: Partial<ApplyPromptState> = {}): Ap
 		groupNumber: "2",
 		groupHeading: "2. 塊の組み立て",
 		taskLines: ["- [ ] 2.1 グループを読む", "- [ ] 2.2 読み直しを書く"],
-		summaries: [{ groupNumber: "1", groupHeading: "1. 定数", text: "### 1. 定数\n#### 決めたこと\n- 定数は constants に置く" }],
+		summaries: [{ groupNumber: "1", groupHeading: "1. 定数", text: "### 1. 定数\n#### Decisions\n- 定数は constants に置く" }],
 		...extra,
 	};
 }
@@ -63,10 +63,10 @@ async function sectionWith(state: ApplyPromptState | undefined): Promise<string 
 }
 
 test("the fixed documents come before the variable part", async () => {
-	const section = await sectionWith(stateFor(await makeChange()));
+	const section = await sectionWith(stateFor(await makeChange(), { projectContext: "Tech stack: Bun" }));
 	expect(section).toBeDefined();
 	// The headings, not their names: the group's heading also sits in the section's own first sentence.
-	const order = ["### intent.md", "### proposal.md", "### design.md", "### specs/spirits-apply/spec.md", "## この塊の変数分", "- [ ] 2.1 グループを読む"];
+	const order = ["### Project context", "### intent.md", "### proposal.md", "### design.md", "### specs/spirits-apply/spec.md", "## This chunk", "- [ ] 2.1 グループを読む"];
 	let last = -1;
 	for (const marker of order) {
 		const at = (section ?? "").indexOf(marker);
@@ -79,7 +79,7 @@ test("the fixed documents come before the variable part", async () => {
 test("the variable part carries the group, the earlier summaries, and the instructions", async () => {
 	const section = await sectionWith(stateFor(await makeChange(), { extraInstructions: "テストは最後にまとめて走らせる" }));
 	expect(section).toContain("- [ ] 2.1 グループを読む");
-	expect(section).toContain("前の塊 1");
+	expect(section).toContain("Earlier chunk 1");
 	expect(section).toContain("定数は constants に置く");
 	expect(section).toContain("テストは最後にまとめて走らせる");
 });
@@ -88,8 +88,12 @@ test("the variable part carries the group, the earlier summaries, and the instru
 // is what lets a conversation finish a chunk and have the next one pick the instruction up.
 test("a waiting orchestration gets the same section", async () => {
 	const section = await sectionWith(stateFor(await makeChange(), { extraInstructions: "#1 を先に" }));
-	expect(section).toContain("追加の指示");
+	expect(section).toContain("### Extra instructions");
 	expect(section).toContain("#1 を先に");
+});
+
+test("a project that sets no context gets no heading for one", async () => {
+	expect(await sectionWith(stateFor(await makeChange()))).not.toContain("### Project context");
 });
 
 test("no state means no section, for every run that is not a chunk", async () => {

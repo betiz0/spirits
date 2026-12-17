@@ -158,7 +158,7 @@ test("only the change's own tasks.md is counted", () => {
 });
 
 test("everything checked is done, whatever an old report said", () => {
-	// The spec's own case: a `5.5 停止 依存 6.3` left in the previous message moves nothing (design Decision 5).
+	// The spec's own case: a `5.5 BLOCKED ON 6.3` left in the previous message moves nothing (design Decision 5).
 	expect(
 		selectChunk(
 			readTaskLayout(TASKS),

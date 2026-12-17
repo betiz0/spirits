@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ResourcesDiscoverResult } from "@earendil-works/pi-coding-agent";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { APPLY_SKILL_NAME, APPLY_SUMMARY_HEADINGS } from "../src/constants.ts";
+import { APPLY_BLOCKED_DEPENDENCY, APPLY_BLOCKED_REASON, APPLY_SKILL_NAME, APPLY_SUMMARY_HEADINGS } from "../src/constants.ts";
 import { createBundledSkills } from "../src/harness/bundled-skills/definition.ts";
 import { registerBundledSkills, resolveBundledSkillsVersion, type BundledSkill, validateBundledSkills, writeBundledSkills } from "../src/harness/bundled-skills/index.ts";
 import { bundledSkillsDir, bundledSkillsVersionDir, skillsDir } from "../src/harness/paths.ts";
@@ -823,11 +823,23 @@ test("SPIRITS_BUNDLED_SKILLS=0 leaves the chunk skill out of the written tree", 
 // arrives as a section, and a box is checked only for a task whose verification actually ran.
 test("sprt-opsx-apply body carries the handed-over body, the verification gate, and both report forms", () => {
 	const body = skillBody(APPLY_SKILL_NAME);
-	expect(body).toContain("システムプロンプトの節として渡し済み");
-	expect(body).toContain("コードは必要な所だけ読む");
-	expect(body).toContain("検証で確認できた項目だけ");
-	for (const heading of APPLY_SUMMARY_HEADINGS) expect(body).toContain(heading);
-	expect(body).toContain(`停止 依存`);
+	expect(body).toContain("are already in the system prompt");
+	expect(body).toContain("Read only the code you need");
+	expect(body).toContain("only when its verification passed");
+	for (const heading of APPLY_SUMMARY_HEADINGS) expect(body).toContain(`### ${heading}`);
 	// The group, not the whole file, is the unit: no other group's box may be touched.
-	expect(body).toContain("他のグループ");
+	expect(body).toContain("tasks of any other group");
+	// The forms the skill shows are the ones the loop reads, whichever side is reworded next.
+	expect(body.split("\n").some((line) => APPLY_BLOCKED_DEPENDENCY.test(line))).toBe(true);
+	expect(body.split("\n").some((line) => !APPLY_BLOCKED_DEPENDENCY.test(line) && APPLY_BLOCKED_REASON.test(line))).toBe(true);
+});
+
+// spec `spirits-apply` / 仕様と範囲を変える作業では止まる.
+test("sprt-opsx-apply body stops a task rather than widening the scope or narrowing the spec", () => {
+	const stops = section(skillBody(APPLY_SKILL_NAME), "## When to stop a task", "## Final message");
+	expect(stops).toContain("work beyond what the specs and tasks describe");
+	expect(stops).toContain("drop, narrow, defer, or make an exception");
+	expect(stops).toContain("the design does not work as written");
+	// What the documents leave open is the model's own call, so a stop is not the answer to every choice.
+	expect(stops).toContain("is yours to make");
 });

@@ -2092,8 +2092,8 @@ export const COMMAND_SPIRITS_APPLY = "spirits-apply";
 export const APPLY_SKILL_NAME = "sprt-opsx-apply";
 
 /**
- * System prompt section carrying the change's own documents, the earlier chunks' summaries, and the
- * extra instructions.
+ * System prompt section carrying the project context, the change's own documents, the earlier chunks'
+ * summaries, and the extra instructions.
  *
  * The name is the key of `systemPromptOptions.sections`, so it is what tells this section apart from the
  * intent section a propose run gets (`harness/intent/prompt.ts`).
@@ -2118,18 +2118,18 @@ export const APPLY_GROUP_HEADING = new RegExp(`^##[ \\t]+(\\d+)\\.`, "u");
 export const APPLY_TASK_LINE = new RegExp(`^[ \\t]*-[ \\t]+\\[([ xX])\\][ \\t]+(${APPLY_TASK_LABEL_SOURCE})(?=[ \\t]|$)`, "u");
 
 /** The word that marks an unfinished task in a chunk's final message. */
-export const APPLY_BLOCKED_WORD = "停止";
+export const APPLY_BLOCKED_WORD = "BLOCKED";
 
 /** The word between a stopped task and the task it waits for. */
-export const APPLY_DEPENDENCY_WORD = "依存";
+export const APPLY_DEPENDENCY_WORD = "ON";
 
-/** `<label> 停止 依存 <label>`: a task held up by a named later task. */
+/** `<label> BLOCKED ON <label>`: a task held up by a named later task. */
 export const APPLY_BLOCKED_DEPENDENCY = new RegExp(
 	`^(${APPLY_TASK_LABEL_SOURCE})[ \\t]+${APPLY_BLOCKED_WORD}[ \\t]+${APPLY_DEPENDENCY_WORD}[ \\t]+(${APPLY_TASK_LABEL_SOURCE})$`,
 	"u",
 );
 
-/** `<label> 停止 <理由>`: a task stopped for a reason of its own. */
+/** `<label> BLOCKED <reason>`: a task stopped for a reason of its own. */
 export const APPLY_BLOCKED_REASON = new RegExp(`^(${APPLY_TASK_LABEL_SOURCE})[ \\t]+${APPLY_BLOCKED_WORD}[ \\t]+(.+)$`, "u");
 
 /** Maximum length of one summary item, and of one blocked reason. Unit: characters. */
@@ -2140,7 +2140,7 @@ export const APPLY_LOG_KIND_CHUNK = "chunk";
 export const APPLY_LOG_KIND_INSTRUCTIONS = "instructions";
 
 /** The headings the skill is asked to end its final message with, in the order it writes them. */
-export const APPLY_SUMMARY_HEADINGS = ["決めたこと", "design から外れた点", "後の塊が使うインターフェース", "残った課題"] as const;
+export const APPLY_SUMMARY_HEADINGS = ["Decisions", "Deviations from design", "Interfaces for later chunks", "Remaining issues"] as const;
 
 /** The openspec subcommand the loop reads its completion state with, before `--change <name> --json`. */
 export const APPLY_INSTRUCTIONS_APPLY_ARGS = ["instructions", "apply"] as const;

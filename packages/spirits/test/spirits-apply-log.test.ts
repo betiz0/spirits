@@ -110,19 +110,19 @@ test("summaries are per item and cut at the limit", async () => {
 const FINAL_MESSAGE = [
 	"実装しました。",
 	"",
-	"### 決めたこと",
+	"### Decisions",
 	"- 節は 1 ファイルから出す",
 	"",
-	"### design から外れた点",
+	"### Deviations from design",
 	"なし",
 	"",
-	"### 後の塊が使うインターフェース",
+	"### Interfaces for later chunks",
 	"- `commands/apply-run.ts` の createApplyOrchestrator",
-	"5.5 停止 依存 6.3",
+	"5.5 BLOCKED ON 6.3",
 	"",
-	"### 残った課題",
+	"### Remaining issues",
 	"7.2 が未実行",
-	"7.2 停止 この節の読み直しを書いていない",
+	"7.2 BLOCKED この節の読み直しを書いていない",
 ].join("\n");
 
 test("the four headings become the four summary parts, and both report forms are read", () => {
@@ -131,7 +131,7 @@ test("the four headings become the four summary parts, and both report forms are
 	expect(report.summary.deviations).toBe("なし");
 	expect(report.summary.interfaces).toContain("createApplyOrchestrator");
 	// A report line under a heading belongs to that block as well as to the report list.
-	expect(report.summary.leftovers).toContain("7.2 停止");
+	expect(report.summary.leftovers).toContain("7.2 BLOCKED");
 	expect(report.blocked).toEqual([
 		{ label: "5.5", kind: "依存", ref: "6.3" },
 		{ label: "7.2", kind: "理由", text: "この節の読み直しを書いていない" },
@@ -139,7 +139,7 @@ test("the four headings become the four summary parts, and both report forms are
 });
 
 test("an unknown heading opens nothing, and text before the first heading is not a summary", () => {
-	const report = readChunkReport(["前文", "", "## 雑談", "- 節とは関係ない", "9.9 停止 依存 9.8"].join("\n"));
+	const report = readChunkReport(["前文", "", "## 雑談", "- 節とは関係ない", "9.9 BLOCKED ON 9.8"].join("\n"));
 	expect(report.summary).toEqual({ decisions: "", deviations: "", interfaces: "", leftovers: "" });
 	// The stop line is still a report: its label and words are what the loop reads, not its position.
 	expect(report.blocked).toEqual([{ label: "9.9", kind: "依存", ref: "9.8" }]);
@@ -147,15 +147,15 @@ test("an unknown heading opens nothing, and text before the first heading is not
 
 test("a reason behind the stop word is capped like any other item", () => {
 	const long = "う".repeat(APPLY_SUMMARY_ITEM_MAX_CHARS + 20);
-	const report = readChunkReport(`### 残った課題\n5.1 停止 ${long}`);
+	const report = readChunkReport(`### Remaining issues\n5.1 BLOCKED ${long}`);
 	expect(report.blocked[0]?.text).toHaveLength(APPLY_SUMMARY_ITEM_MAX_CHARS);
 });
 
 // The two forms and nothing else: a label with no stop word is prose, and a stop line with no label after
 // it is somebody quoting the rule (design Decision 6).
 test("a line that is not one of the two forms is not a report", () => {
-	for (const line of ["停止 何か", "5.5 何か", "5.5", "5.5 停止", "- 5.5 停止 依存 6.3"]) {
-		expect(readChunkReport(`### 残った課題\n${line}`).blocked).toEqual([]);
+	for (const line of ["BLOCKED something", "5.5 何か", "5.5", "5.5 BLOCKED", "- 5.5 BLOCKED ON 6.3"]) {
+		expect(readChunkReport(`### Remaining issues\n${line}`).blocked).toEqual([]);
 	}
 });
 

@@ -3,8 +3,8 @@
  *
  * A chunk is one group of `tasks.md`, and the skill it runs on is told nothing but its change name and
  * that group. Everything else it needs has to arrive some other way, and the way chosen here is this
- * section: the change's own documents (the intent, the proposal, the design, the specs), the summaries of
- * the chunks already run, and the extra instructions the person typed with the command
+ * section: the project context, the change's own documents (the intent, the proposal, the design, the specs),
+ * the summaries of the chunks already run, and the extra instructions the person typed with the command
  * (`add-spirits-apply` design Decision 3). The skill text says the same thing back — *the body is handed
  * to you, read only the code you need* — so that a chunk does not spend its budget rediscovering files it
  * was already given.
@@ -46,6 +46,8 @@ export interface ApplyPromptState {
 	summaries: readonly ChunkSummaryEntry[];
 	/** The instructions the person typed with the command. */
 	extraInstructions?: string;
+	/** `context` of the project's `openspec/config.yaml`, as the openspec CLI answered it. */
+	projectContext?: string;
 }
 
 /** One earlier chunk's summary, as the log holds it. */
@@ -71,15 +73,15 @@ export function registerApplyPrompt(pi: ExtensionAPI, options: ApplyPromptOption
 		const state = options.state();
 		if (state === undefined) return;
 		const lines = [
-			"## /spirits-apply: 対象 change の本文",
+			"## /spirits-apply: the change",
 			"",
-			`この run は \`${state.changeName}\` の ${state.groupHeading} の塊。以下はこの change の自分のファイルから取った分で、読み直しは要らない。`,
-			"コードは必要な所だけ読む。",
+			`This run is the chunk "${state.groupHeading}" of \`${state.changeName}\`. The text below comes from the project's OpenSpec config and from the change's own files, so there is no need to read them again.`,
+			"Read only the code you need.",
 		];
 		for (const block of await fixedPart(state)) lines.push("", block);
 		const variable = variablePart(state);
 		if (variable.length > 0) {
-			lines.push("", "## この塊の変数分", "");
+			lines.push("", "## This chunk", "");
 			for (const block of variable) lines.push(block, "");
 		}
 		event.systemPromptOptions.sections[APPLY_PROMPT_SECTION] = lines.join("\n");
@@ -87,16 +89,18 @@ export function registerApplyPrompt(pi: ExtensionAPI, options: ApplyPromptOption
 }
 
 /**
- * The change's own documents: intent, proposal, design, then the specs. A file that cannot be read drops out.
+ * The project context, then the change's own documents: intent, proposal, design, and the specs. A file that
+ * cannot be read drops out, and so does a context the project never set.
  *
- * Every one of them is reached through {@link routeInsideChange}, so a directory on the way that is a link
+ * Every document is reached through {@link routeInsideChange}, so a directory on the way that is a link
  * somewhere else takes its files out of the brief rather than putting somebody else's into it (d-verify4
  * C-11, spec change の外へ出る経路は節に入れない).
  */
 async function fixedPart(state: ApplyPromptState): Promise<string[]> {
-	const root = await changeDirectory(state.changeRoot);
-	if (root === undefined) return [];
 	const blocks: string[] = [];
+	if (state.projectContext !== undefined) blocks.push("### Project context", "", state.projectContext);
+	const root = await changeDirectory(state.changeRoot);
+	if (root === undefined) return blocks;
 	for (const name of [INTENT_FILE_NAME, ...FIXED_DOCUMENTS]) {
 		const body = await readDocument(root, [], name);
 		if (body !== undefined) blocks.push(`### ${name}`, "", body);
@@ -190,10 +194,10 @@ function variablePart(state: ApplyPromptState): string[] {
 	blocks.push(`### ${state.groupHeading}`, "", state.taskLines.join("\n"));
 	for (const entry of state.summaries) {
 		if (entry.text === undefined || entry.text.trim() === "") continue;
-		blocks.push(`### 前の塊 ${entry.groupNumber}${entry.groupHeading === undefined ? "" : ` ${entry.groupHeading}`}`, "", entry.text);
+		blocks.push(`### Earlier chunk ${entry.groupNumber}${entry.groupHeading === undefined ? "" : ` ${entry.groupHeading}`}`, "", entry.text);
 	}
 	if (state.extraInstructions !== undefined && state.extraInstructions.trim() !== "") {
-		blocks.push("### 追加の指示", "", state.extraInstructions);
+		blocks.push("### Extra instructions", "", state.extraInstructions);
 	}
 	return blocks;
 }

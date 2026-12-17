@@ -236,7 +236,7 @@ OpenSpec ワークフローのうち変更レビューと深い検証の 2 ス�
 - **塊の単位**: `## 番号.` の見出し 1 個。マージも分割もせず、次は `openspec instructions apply --json` の追跡タスクが示す未完了を含む最初のグループ。全完了なら終了通知で終わり、CLI が読めない・未完了タスクを見出せないときは「完了と判定しない」断りで止まる
 - **塊の起動**: `pi.sendUserMessage("/skill:sprt-opsx-apply <change> …", { expandPromptTemplates: true })`。人がその行を打つのと同じ経路なので、`opsx-apply` step が開き、その step の role と thinking をそのまま使う (新規の routing 分岐は作らない)。同梱版の出处は起動前に確かめる: `source === "skill"` かつ読み込みパスが `<agentDir>/bundled-skills/` 配下。同名の利用者版だけでは起動しない
 - **run 対応付け**: 送出は pending に置いてから `before_agent_start` の user プロンプトの内容 (change 名と当該塊のタスク行の含有) で確認する。起動しなかった送出は次の settle 境界で解き、別 run の終端をその塊の完了として拾わない。応答は `agent_end` ごとに集め (1 塊で end は複数ありうる)、終端と成否は settle 境界 (`agent_before_settle.outcome` と `agent_settled.aborted`。中断・エラーでは全チェックでも次へ進まない)
-- **節**: `before_agent_start` で orchestrator の状態を読み、固定分 (intent.md・proposal・design・specs) → 可変分 (当該グループ・前の塊の要約・追加の指示) を `event.systemPromptOptions.sections` へ入れる。読めない文書はその分だけ欠ける。orchestrator が無い run (通常の `/opsx-apply` やほかの step) には節を入れない
+- **節**: `before_agent_start` で orchestrator の状態を読み、固定分 (プロジェクトの前提 = 塊を選んだ CLI 応答の `context`・intent.md・proposal・design・specs) → 可変分 (当該グループ・前の塊の要約・追加の指示) を `event.systemPromptOptions.sections` へ入れる。読めない文書はその分だけ欠ける。orchestrator が無い run (通常の `/opsx-apply` やほかの step) には節を入れない
 - **進行ログ**: `<changeRoot>/spirits-apply-log.jsonl` への 1 行追記 (`shared/regular-file.ts` の `O_APPEND` + `O_NOFOLLOW`。末尾が改行で無ければ行区切りを補う)。リンクなった置き場は書きせず通知して次の送出を止める。読み直しは全行を走るので壊れた行は 1 件分だけ損なわれ、追加の指示と要約は最終行の種類と独立に復元する
 - **解除**: 別 entry が自分を含まない step を開いたとき、`/spirits-clear`、セッションの切り替え・分岐移動・終了。待機 (未完了申告・中断) は解除ではないが、その後の対話が同じグループを片付ければ 1 行追記して次へ進む
 - **やらないこと**: verify・archive・git を自動では呼ばない (CLI の往復は塊の選択の 1 回だけ)。検証もアーカイブも人が決める

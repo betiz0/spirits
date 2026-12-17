@@ -32,9 +32,9 @@ export interface BlockedTask {
 	label: string;
 	/** Which of the two forms reported it. */
 	kind: "依存" | "理由";
-	/** The task `5.5 停止 依存 6.3` waits for. */
+	/** The task `5.5 BLOCKED ON 6.3` waits for. */
 	ref?: string;
-	/** The text of `5.5 停止 <理由>`, cut at the item limit. */
+	/** The text of `5.5 BLOCKED <reason>`, cut at the item limit. */
 	text?: string;
 }
 
@@ -135,7 +135,7 @@ export function instructionsLine(change: string, extraInstructions: string, ts: 
 /**
  * The whole text of one summary block, cut at the item limit.
  *
- * The limit is per item, so a runaway `決めたこと` cannot push the other three out of the log line — and
+ * The limit is per item, so a runaway `Decisions` cannot push the other three out of the log line — and
  * out of the next chunk's prompt, which is what it is read for (spec 塊の終わりの要約 / 上限を超えた分は捨てる).
  */
 export function capItem(text: string): string {
@@ -179,10 +179,10 @@ function emptySummary(): ChunkSummary {
 function toSummary(blocks: Map<string, string[]>): ChunkSummary {
 	const text = (key: (typeof APPLY_SUMMARY_HEADINGS)[number]): string => capItem((blocks.get(key) ?? []).join("\n").trim());
 	return {
-		decisions: text("決めたこと"),
-		deviations: text("design から外れた点"),
-		interfaces: text("後の塊が使うインターフェース"),
-		leftovers: text("残った課題"),
+		decisions: text("Decisions"),
+		deviations: text("Deviations from design"),
+		interfaces: text("Interfaces for later chunks"),
+		leftovers: text("Remaining issues"),
 	};
 }
 

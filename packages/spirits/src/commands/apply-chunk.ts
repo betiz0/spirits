@@ -135,6 +135,25 @@ export function readTrackedTasks(stdout: string): TrackedTask[] | undefined {
 }
 
 /**
+ * The project context an `openspec instructions apply --json` answer carries: `context` of the project's
+ * `openspec/config.yaml`, which the OpenSpec apply workflow requires an implementer to apply.
+ *
+ * A project that sets none has no such field, and an answer that cannot be read has none to give. Neither
+ * stops a chunk: completion is {@link readTrackedTasks}'s question, and this is only part of the brief.
+ */
+export function readProjectContext(stdout: string): string | undefined {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stdout);
+	} catch {
+		return undefined;
+	}
+	if (typeof parsed !== "object" || parsed === null) return undefined;
+	const context = (parsed as { context?: unknown }).context;
+	return typeof context === "string" && context.trim() !== "" ? context : undefined;
+}
+
+/**
  * The tracked tasks of one file, which is the change's own `tasks.md` and nothing else.
  *
  * An answer that mixes in a task from another source — another change, a file the CLI invented — would

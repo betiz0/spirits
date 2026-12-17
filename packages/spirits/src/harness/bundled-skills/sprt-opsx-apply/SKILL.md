@@ -1,57 +1,75 @@
 ---
 name: sprt-opsx-apply
-description: /spirits-apply が塊ごとに起動する apply。対象は依頼で示された change の 1 グループだけ。change の本文・前の塊の要約・追加の指示はシステムプロンプトの節で渡し済みなので、コードは必要な所だけ読んで実装し、検証で確認できた項目だけにチェックを付け、最後のメッセージで見出し塊と申告行を書く。
+description: The apply that /spirits-apply starts once per chunk. Implements exactly one task group of the named OpenSpec change. The change's documents, the project context, the earlier chunks' summaries, and the extra instructions are already in the system prompt, so read only the code you need, check only the tasks whose verification passed, and end with the summary headings and the report lines.
 license: MIT
-compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. 起動は `/spirits-apply` の orchestration と、その節 (`spirits_apply`) が出せる spirits の before_agent_start 経由を前提にする。節が無い場所では手動で change のファイルを読むこと。
+compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Expects to be started by `/spirits-apply`, whose `spirits_apply` section spirits adds to the system prompt at before_agent_start. Where that section is missing, read the change's files yourself.
 metadata:
-  version: "1.0"
+  version: "1.1"
   targets: "spirits"
 disable-model-invocation: true
 ---
 
 # OpenSpec Chunked Apply
 
-## 範囲
+Implement one task group of an OpenSpec change.
 
-`/spirits-apply` が 1 回起動するたびに、あなたは **一つの塊** だけを受ける。塊は `tasks.md` の `## 番号.` グループ 1 つで、起動行のうしろにそのタスク行が並んでいる。
+## Scope
 
-- 対象は起動行に書かれた change と、そこに載ったグループだけ。他のグループのタスクには手を出さない。チェックも外しもしない。
-- change の本文 (`intent.md`・`proposal.md`・`design.md`・`specs/`)、前の塊の要約、追加の指示は、このスキルとともにシステムプロンプトの節として渡し済みである。同じものをもう一度読み直してはいけない理由にはならないが、先に節を読むこと。
-- コードは必要な所だけ読む。リポジトリ全体をさらうのは、塊の数を消費するだけの働き方である。
-- `intent.md` が範囲の基準である。節に載っていればそれを、載っていなければ proposal の対象とする。
+Each time `/spirits-apply` starts you, you get **one chunk**: a single `## N.` group of `tasks.md`. Its task lines follow the launch line.
 
-## 手順
+- Work only on the change named in the launch line and on the group listed there. Do not implement, check, or uncheck tasks of any other group.
+- The project context, the change's documents (`intent.md`, `proposal.md`, `design.md`, `specs/`), the summaries of earlier chunks, and the extra instructions are already in the system prompt. Read that section first. You may reopen a file when you need to.
+- Read only the code you need. Surveying the whole repository uses up the chunk's budget.
+- `intent.md` is the baseline for scope. If the section has no `intent.md`, use the scope stated in the proposal.
+- Apply the facts, conventions, and constraints in the project context while implementing. If it conflicts with an explicit user instruction, follow the instruction and report the conflict under `### Remaining issues`. Do not copy the project context into code or documents.
 
-1. 節の中の該当グループのタスク行を読む。ラベル (`5.5` のような番号) がそのタスクの名前である。
-2. タスクを 1 件ずつ実装する。既存のコードの書き方に従う。
-3. タスクに検証が書かれているときは、それを実行して確かめる。テストコマンド・型検査・実際に動かす確認など、そのタスクが「できた」と言える根拠を作る。
-4. **検証で確認できた項目だけ** `tasks.md` のチェックを `- [x]` にする。動作したつもりになった段階、検証していない項目、他のグループの項目は `- [ ]` のまま残す。
-5. 依存するタスクがまだ終わっていなくて進めないときは、無理に実装せず、そのタスクを申告する (下の申告行を参照)。
-6. 依存パッケージの追加、リポジトリ設定の変更、リリース作業は、タスクが明示していない限りやらない。
+## Steps
 
-## 最後のメッセージ
+1. Read the task lines of this group. The label (a number such as `5.5`) is the task's name.
+2. Implement the tasks one at a time. Keep changes minimal and focused on the task, and follow the style of the existing code.
+3. When a task states how to verify it, run that verification: test commands, type checks, or actually running the behavior. Produce evidence that the task is done.
+4. Change a task to `- [x]` in `tasks.md` **only when its verification passed** and its specified behavior is fully implemented. Leave it `- [ ]` when you only believe it works, when it is partly done or deferred, or when it belongs to another group.
+5. Do not add dependencies, change repository settings, or do release work unless a task says so.
 
-この run の最後のメッセージに、次の見出しをこの順で書く。中身が無い見出しも残し、その下には「なし」と書く。
+## When to stop a task
+
+Do not guess, and do not absorb the problem silently. Stop the task when:
+
+- The task is unclear, or the change's documents contradict each other or the project context about it.
+- Implementation shows that the design does not work as written.
+- The task needs work beyond what the specs and tasks describe.
+- You are tempted to drop, narrow, defer, or make an exception to specified behavior to make it fit.
+- It depends on a task that is not finished yet, or an error or blocker keeps you from continuing.
+
+To stop a task, leave its box as `- [ ]` and write a report line for it (see Report lines). Say what you need from the user, such as the added scope to approve or the document to update. Continue with the tasks of this group that do not depend on it, then end the run. The user answers in the conversation.
+
+A choice that the documents leave open and that changes neither the specified behavior nor the scope is yours to make. Make it and record it under `### Decisions`.
+
+## Final message
+
+End the run with a message that has these headings in this order. Keep a heading that has nothing under it and write "None" there.
 
 ```
-### 決めたこと
-### design から外れた点
-### 後の塊が使うインターフェース
-### 残った課題
+### Decisions
+### Deviations from design
+### Interfaces for later chunks
+### Remaining issues
 ```
 
-- 各項目は短文にし、1 項目はおおむね 320 文字まで。長い説明はファイルかコミットメッセージに置き、ここには書くべき結論だけ残す。
-- 「後の塊が使うインターフェース」には、新しくできた関数・型・ファイルのパスを名前で書く。
+- Keep the headings exactly as shown. Write the text under them in the language of the change's documents.
+- Keep the text under each heading short, within about 320 characters; anything longer is cut off. Put long explanations in a file and leave only the conclusion here.
+- Under "Deviations from design", list only deviations that keep the specified behavior and the scope. Anything else is a reason to stop the task.
+- Under "Interfaces for later chunks", name the new functions, types, and file paths.
 
-## 申告行
+## Report lines
 
-終わらなかったタスクがあるときは、見出しの下に **この 2 形のどちらか** で 1 行ずつ書く。他の書き方は読まれない。
+For each unfinished task, write one line under the headings in **one of these two forms**. No other form is read.
 
 ```
-5.5 停止 依存 6.3
-5.5 停止 <理由を 1 文>
+5.5 BLOCKED ON 6.3
+5.5 BLOCKED <reason in one sentence>
 ```
 
-- 先頭はタスクのラベル、次は `停止`。うしろに別のタスク番号が来れば「それが終わるまで進めない」、それ以外を書けば「その理由で止まる」。
-- すべて終わったなら申告行は書かない。終わったタスクを申告に残さない。
-- チェックを付ける根拠はこの 2 形では作れない。完了の判定は `tasks.md` のチェック状態のみが行う。
+- Start the line with the task label, with no list marker, followed by `BLOCKED` in capitals. `ON` and another task label mean "cannot continue until that task is finished". Anything else is the reason the task stopped.
+- Write no report line when every task is finished, and none for a finished task.
+- A report line never counts as completion. Only the boxes in `tasks.md` decide that.

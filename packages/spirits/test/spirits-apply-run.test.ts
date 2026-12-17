@@ -322,7 +322,7 @@ test("a send the host refuses leaves nothing waiting behind it", async () => {
 		kind: "refused",
 		reason: "spirits-apply: the chunk could not be sent, so it stopped here.",
 	});
-	await runChunk(loop, { answer: "### 決めたこと\n- x" });
+	await runChunk(loop, { answer: "### Decisions\n- x" });
 	// The unconfirmed launch was dropped by the settle: no record, and no second chunk either.
 	expect(loop.notices).toContain("spirits-apply: the chunk could not be sent, so it stopped here.");
 	// Nothing was sent, nothing is on record, and the session holds no orchestration to wait on.
@@ -347,7 +347,7 @@ test("a send the host never began holds nothing, so the line can be given again"
 	expect(loop.sent()).toHaveLength(2);
 	expect(loop.pi.entries.filter((entry) => entry.customType === CLEAR_ENTRY_TYPE)).toHaveLength(2);
 	// The dead launch left no record behind: the settle of a run it does not own drops it.
-	await runChunk(loop, { answer: "### 決めたこと\n- x", prompt: "別の用事" });
+	await runChunk(loop, { answer: "### Decisions\n- x", prompt: "別の用事" });
 	expect(await loggedLines(loop)).toEqual([]);
 });
 
@@ -388,7 +388,7 @@ test("the only round the loop runs is the one that picks the next group", async 
 	const loop = await makeLoop({ onAsk: (args) => asked.push([...args]) });
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 決めたこと\n- x" });
+	await runChunk(loop, { answer: "### Decisions\n- x" });
 	for (const args of asked) {
 		expect(args[0]).toBe("instructions");
 		expect(args[1]).toBe("apply");
@@ -406,7 +406,7 @@ test("two groups go out as two chunks between two boundaries", async () => {
 
 	// The skill finishes group 1, and the settle that follows moves straight on to group 2.
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 決めたこと\n- 定数は constants に置く", edits: ["/work/a.ts", "/work/b.ts", "/work/a.ts"] });
+	await runChunk(loop, { answer: "### Decisions\n- 定数は constants に置く", edits: ["/work/a.ts", "/work/b.ts", "/work/a.ts"] });
 
 	expect(loop.sent()).toHaveLength(2);
 	expect(loop.sent()[1]).toContain("2. 塊の組み立て");
@@ -415,7 +415,7 @@ test("two groups go out as two chunks between two boundaries", async () => {
 
 	// The last chunk finishes and the loop closes with its own notice.
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 残った課題\nなし" });
+	await runChunk(loop, { answer: "### Remaining issues\nなし" });
 	expect(loop.sent()).toHaveLength(2);
 	expect(loop.notices).toContain(APPLY_COMPLETED_NOTICE);
 	expect(loop.orchestrator.state()).toBeUndefined();
@@ -473,7 +473,7 @@ test("both chunks of a run open the step that decides their role", async () => {
 	expect(resolveRequestThinkingLevel(settings, MODEL_ROLE_STRONG, "medium", phase.step())).toBe("high");
 
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 決めたこと\n- x" });
+	await runChunk(loop, { answer: "### Decisions\n- x" });
 	const second = loop.pi.sent.at(1)?.text ?? "";
 	expect(second).toContain("2. 塊の組み立て");
 	phase.handleInput(second);
@@ -487,7 +487,7 @@ test("a hand-ticked group is skipped by the round that follows", async () => {
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	// The person ticks 1.2 while the chunk runs; the CLI sees the file as it now stands.
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 決めたこと\n- x" });
+	await runChunk(loop, { answer: "### Decisions\n- x" });
 	expect(loop.sent()).toHaveLength(1);
 	expect(loop.notices).toContain(APPLY_COMPLETED_NOTICE);
 	const [line] = await loggedLines(loop);
@@ -512,7 +512,7 @@ test("a launch that never started is dropped rather than waited for", async () =
 
 	// The next run is a plain conversation: nothing adopts it and the loop sends nothing further.
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 決めたこと\n- boundaries" });
+	await runChunk(loop, { answer: "### Decisions\n- boundaries" });
 	expect(await loggedLines(loop)).toEqual([]);
 	expect(loop.sent()).toHaveLength(1);
 });
@@ -521,7 +521,7 @@ test("a run the user stopped stops the loop even with every box checked", async 
 	const loop = await makeLoop();
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く"));
-	await runChunk(loop, { answer: "### 決めたこと\n- done", aborted: true });
+	await runChunk(loop, { answer: "### Decisions\n- done", aborted: true });
 	expect(loop.notices).toContain(APPLY_STOPPED_NOTICE);
 	// The stopped round's own work is on record; what it did not earn is the next chunk.
 	expect((await loggedLines(loop)).map((line) => line.group)).toEqual(["1"]);
@@ -530,7 +530,7 @@ test("a run the user stopped stops the loop even with every box checked", async 
 	// The group stays the one in flight, so a later conversation answers for it and not the next one — and
 	// its line counts only what that round checked, not the box the stopped round already reported.
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 決めたこと\n- done properly" });
+	await runChunk(loop, { answer: "### Decisions\n- done properly" });
 	const lines = await loggedLines(loop);
 	expect(lines.map((line) => line.group)).toEqual(["1", "1"]);
 	expect(lines[0]?.doneInChunk).toEqual(["1.1"]);
@@ -559,7 +559,7 @@ test("an old report is kept on the line and moves nothing", async () => {
 	const loop = await makeLoop();
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 残った課題\nなし\n\n1.1 停止 依存 2.1" });
+	await runChunk(loop, { answer: "### Remaining issues\nなし\n\n1.1 BLOCKED ON 2.1" });
 	const [line] = await loggedLines(loop);
 	expect(line?.blocked).toEqual([{ label: "1.1", kind: "依存", ref: "2.1" }]);
 	expect(line?.open ?? []).toEqual([]);
@@ -614,7 +614,7 @@ test("a chunk that reports a stopped task leaves its group open and waits", asyn
 	const loop = await makeLoop();
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く"));
-	await runChunk(loop, { answer: "### 残った課題\n1.2 停止 依存 2.1" });
+	await runChunk(loop, { answer: "### Remaining issues\n1.2 BLOCKED ON 2.1" });
 	expect(loop.sent()).toHaveLength(1);
 	const [line] = await loggedLines(loop);
 	expect(line?.open).toEqual(["1.2"]);
@@ -630,12 +630,12 @@ test("a waiting loop resumes on the run that finishes the group", async () => {
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	// The chunk stops mid-group with a dependency behind it, and the loop waits on that group.
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く"));
-	await runChunk(loop, { answer: "### 残った課題\n1.2 停止 依存 2.1" });
+	await runChunk(loop, { answer: "### Remaining issues\n1.2 BLOCKED ON 2.1" });
 	expect(loop.orchestrator.state()).toMatchObject({ phase: "waiting", groupNumber: "1" });
 
 	// The conversation is asked to finish `1.2` and does, which closes the group and sends `## 2.`.
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 決めたこと\n- 依存していた側を先に置く" });
+	await runChunk(loop, { answer: "### Decisions\n- 依存していた側を先に置く" });
 	expect(loop.sent()).toHaveLength(2);
 	expect(loop.sent()[1]).toContain("2. 塊の組み立て");
 	// Two chunk lines for the one group: the stopped run's record, then the resumed run's.
@@ -649,15 +649,15 @@ test("an answer spread over two ends is one record", async () => {
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	// Stage 2 confirms the launch, then the work lands in pieces.
 	await loop.pi.fire("before_agent_start", fakeBeforeAgentStartEvent({ prompt: loop.sent()[0], messageType: "user", systemPromptOptions: {} }), loop.ctx);
-	await loop.pi.fire("agent_end", { type: "agent_end", messages: [assistantMessage("### 決めたこと\n- 境界は 1 箇所")] }, loop.ctx);
+	await loop.pi.fire("agent_end", { type: "agent_end", messages: [assistantMessage("### Decisions\n- 境界は 1 箇所")] }, loop.ctx);
 	await loop.pi.fire("tool_result", { type: "tool_result", toolCallId: "call-0", toolName: "write", input: { path: "/work/new.ts" }, content: [], isError: false }, loop.ctx);
-	await loop.pi.fire("agent_end", { type: "agent_end", messages: [assistantMessage("### 残った課題\n2.1 停止 依存 9.1")] }, loop.ctx);
+	await loop.pi.fire("agent_end", { type: "agent_end", messages: [assistantMessage("### Remaining issues\n2.1 BLOCKED ON 9.1")] }, loop.ctx);
 	await loop.pi.fire("agent_before_settle", { type: "agent_before_settle", outcome: "completed" }, loop.ctx);
 	await loop.pi.fire("agent_settled", { type: "agent_settled", aborted: false }, loop.ctx);
 
 	const [line] = await loggedLines(loop);
 	// Both halves of the report reached the one line, and so did the file the second half wrote.
-	expect(line?.summary).toEqual({ decisions: "- 境界は 1 箇所", deviations: "", interfaces: "", leftovers: "2.1 停止 依存 9.1" });
+	expect(line?.summary).toEqual({ decisions: "- 境界は 1 箇所", deviations: "", interfaces: "", leftovers: "2.1 BLOCKED ON 9.1" });
 	expect(line?.files).toEqual(["/work/new.ts"]);
 });
 
@@ -666,7 +666,7 @@ test("a finished chunk hands its summary to the next one", async () => {
 	const loop = await makeLoop();
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 決めたこと\n- 定数は constants に置く" });
+	await runChunk(loop, { answer: "### Decisions\n- 定数は constants に置く" });
 	expect(loop.orchestrator.state()).toMatchObject({
 		phase: "running",
 		groupNumber: "2",
@@ -681,7 +681,7 @@ test("a log path that is not a regular file stops the loop without a send", asyn
 	await symlink(outside, path.join(loop.changeRoot, APPLY_LOG_FILE_NAME));
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 決めたこと\n- x" });
+	await runChunk(loop, { answer: "### Decisions\n- x" });
 	expect(loop.notices).toContain(APPLY_LOG_UNWRITABLE_NOTICE);
 	expect(loop.sent()).toHaveLength(1);
 	// The file behind the link was not written through.
@@ -694,13 +694,13 @@ test("a session with no screen reads the loop's lines on stderr", async () => {
 	const loop = await makeLoop({ mode: "print" });
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	// A chunk that ends with its group still open parks the loop on a wait, and that line is written.
-	await runChunk(loop, { answer: "### 決めたこと\n- 定数は constants に置く" });
+	await runChunk(loop, { answer: "### Decisions\n- 定数は constants に置く" });
 	expect(loop.notices).toEqual([]);
 	expect(loop.stderr()).toHaveLength(1);
 
 	// The round that finishes the change says so on the same stream.
 	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
-	await runChunk(loop, { answer: "### 決めたこと\n- done" });
+	await runChunk(loop, { answer: "### Decisions\n- done" });
 	expect(loop.stderr().at(-1)).toBe(APPLY_COMPLETED_NOTICE);
 	expect(loop.notices).toEqual([]);
 });
@@ -735,7 +735,7 @@ test("a chunk's boundary cuts the round before it out of the next chunk's reques
 	sm.appendMessage(userMessage(launchLine(loop)));
 	sm.appendMessage(assistantMessage("1.1 と 1.2 を置いた"));
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 決めたこと\n- 定数は constants に置く" });
+	await runChunk(loop, { answer: "### Decisions\n- 定数は constants に置く" });
 
 	// `## 2.` went out behind a second boundary, and the round above sits before it.
 	const branch = sm.getBranch();
@@ -760,8 +760,33 @@ test("a chunk's boundary cuts the round before it out of the next chunk's reques
 
 	// And the chunk in flight is still briefed for its own next request, summary of the round before it included.
 	const section = await briefOf(loop, launchLine(loop));
-	expect(section).toContain("### 前の塊 1");
+	expect(section).toContain("### Earlier chunk 1");
 	expect(section).toContain("- [ ] 2.1 グループを読む");
+});
+
+// spec /spirits-apply の節 / プロジェクトの前提が節に入る: the context rides on the answer the boxes are read
+// from, so it costs no round of its own, and every chunk is briefed on the one its own round answered.
+test("a chunk is briefed on the project context of the round that picked it", async () => {
+	let context = "Hard rule: no deep import";
+	let rounds = 0;
+	const loop = await makeLoop({
+		section: true,
+		onAsk: () => (rounds += 1),
+		trackedOf: ({ markdown, tasksPath }) => JSON.stringify({ ...(JSON.parse(trackedAnswer(tasksPath, markdown)) as object), context }),
+	});
+	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
+	expect(rounds).toBe(1);
+	const first = await briefOf(loop, launchLine(loop));
+	expect(first).toContain("### Project context");
+	expect(first).toContain("Hard rule: no deep import");
+
+	context = "Hard rule: exact pins only";
+	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
+	await runChunk(loop, { answer: "### Decisions\n- x" });
+	expect(rounds).toBe(2);
+	const second = await briefOf(loop, launchLine(loop));
+	expect(second).toContain("Hard rule: exact pins only");
+	expect(second).not.toContain("no deep import");
 });
 
 // d-verify4 C-2: the line this layer sent comes back through the host's input pass as an extension line.
@@ -787,7 +812,7 @@ test("another start ends the orchestration, and the record it left stays", async
 	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
 	// One chunk finishes on record, so there is something to keep across the release.
 	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す"));
-	await runChunk(loop, { answer: "### 決めたこと\n- boundaries" });
+	await runChunk(loop, { answer: "### Decisions\n- boundaries" });
 
 	for (const text of ["/opsx-apply add-example", "/skill:openspec-apply-change", "/opsx-verify add-example"]) {
 		await loop.pi.fire("input", { type: "input", text, source: "interactive" }, loop.ctx);
@@ -796,7 +821,7 @@ test("another start ends the orchestration, and the record it left stays", async
 	expect(loop.orchestrator.occupied()).toBe(false);
 	// The settle of the run that follows finishes nothing: the hold is gone, and the file still holds
 	// the chunk written before the release.
-	await runChunk(loop, { answer: "### 決めたこと\n- x" });
+	await runChunk(loop, { answer: "### Decisions\n- x" });
 	expect((await loggedLines(loop)).map((line) => line.kind)).toEqual(["chunk"]);
 });
 
