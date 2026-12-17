@@ -37,8 +37,9 @@
  * hands, and no path through it ends with nothing saved and nothing said.
  *
  * A run whose own save succeeded also ends with that report back on the screen: `transcript.ts` reads the
- * window's **save slot** (`pendingDisplay`), reads that file, and appends it as a session entry only a
- * terminal draws. The slot is the run's scope: the save tool fills it, the boundary that ends the run
+ * window's **save slot** (`pendingDisplay`, a path plus its report series — the deep series swaps its
+ * run-end block for an extracted digest while folded), reads that file, and appends it as a session entry
+ * only a terminal draws. The slot is the run's scope: the save tool fills it, the boundary that ends the run
  * spends it, and `agent_settled` clears it, so a save reaches exactly the screen of the run that made it
  * — the deep verification's step being closed included. It takes the save tool's success alone, which is
  * why the auto-save, an interrupted run, and a failed save get no block: those three already put their
@@ -115,7 +116,7 @@ import { createVerifyPin } from "./pin.ts";
 import { registerVerifyTargetPrompt } from "./prompt.ts";
 import { createReportFile } from "./report-name.ts";
 import { createReportSaver, type ReportSaver } from "./save.ts";
-import { registerVerifyReportTranscript } from "./transcript.ts";
+import { registerVerifyReportTranscript, type SavedReportSlot } from "./transcript.ts";
 import { createVerifyReportSaveTool } from "./tool.ts";
 
 /** A save the nudge is waiting for, and how far the one-time nudge got. */
@@ -214,8 +215,11 @@ interface SaveWindow {
 	/** Whether the auto-save has already run for this verification (design Decision 6: at most once). */
 	autoSaved: boolean;
 	/**
-	 * Where the model's own save last landed in the run now going on, or undefined when that run saved
-	 * nothing through the save tool — the run-end display's whole input.
+	 * Where the model's own save last landed in the run now going on, with the series that wrote it, or
+	 * undefined when that run saved nothing through the save tool — the run-end display's whole input.
+	 *
+	 * The series travels with the path because the display decides per series: only the deep verification's
+	 * block swaps between its extracted digest and the whole file (design Decision 3).
 	 *
 	 * The field is the run's scope, not a key into one: written by a save, spent by the boundary that ends
 	 * the run, and cleared by `agent_settled` so a run the user stopped cannot leave its save for the next
@@ -227,7 +231,7 @@ interface SaveWindow {
 	 * it twice (design Decision 3, spec `verification-report-saving` /
 	 * 保存に失敗した run は別ブロックを出さない).
 	 */
-	pendingDisplay: string | undefined;
+	pendingDisplay: SavedReportSlot | undefined;
 	/**
 	 * Whether the model's own save succeeded in this verification.
 	 *
@@ -1057,7 +1061,9 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	 */
 	const saveThroughTool: ReportSaver = async (body, changeName, prefix, storeId) => {
 		const result = await save(body, changeName, prefix, storeId);
-		if (result.kind === "ok" && saveWindow !== undefined) saveWindow.pendingDisplay = result.path;
+		if (result.kind === "ok" && saveWindow !== undefined) {
+			saveWindow.pendingDisplay = { path: result.path, deep: prefix === VERIFY_REPORT_AUTO_SAVE_PREFIX };
+		}
 		return result;
 	};
 
@@ -1120,10 +1126,10 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			// Reading the slot spends it: the boundary that asks is the end of the run that filled it, so the
 			// next run cannot display this one's report — and a report whose file has gone by the boundary is
 			// spent too, rather than surfacing one run late.
-			takeSavedPath: () => {
-				const path = saveWindow?.pendingDisplay;
+			takeSavedSlot: () => {
+				const slot = saveWindow?.pendingDisplay;
 				if (saveWindow !== undefined) saveWindow.pendingDisplay = undefined;
-				return path;
+				return slot;
 			},
 		});
 	} catch {

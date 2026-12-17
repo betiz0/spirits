@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — show-report-digest-at-run-end</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — show-report-digest-at-run-end</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent
+
+## Anchor
+
+1. run の終わりに画面へ出す「人間が読む部分」を 2500 文字以下にする。全文は今までどおり残す。対象は深い検証と実装前レビューの 2 つ。
+2. 要点は spirits が報告の全文から機械的に抜き出す。モデルに要約を書かせない。報告の全文と書式は変えない。
+3. 深い検証: 保存に成功した run の終端の全文ブロックを要点に替える。展開操作(Ctrl+O)で保存済みファイルの全文を表示する。要点の中身はこの順: 判定 / 「利用者の判断が要る」SPEC の問いと選択肢(省略しない) / CRITICAL・SPEC・WARNING・未検証を 1 件 1 行(ID と要約) / SUGGESTION と判定に数えない指摘は件数だけ / 次の手順 / 修正指示の文の全文(貼り付け用なので 2500 文字に数えない)。
+4. 実装前レビュー: TUI で正常に終わった run の最終回答の後ろに要点ブロックを 1 回出す。最終回答の全文はそのまま残す。change 名が決まらず review.html を書かない run でも出す。要点の中身はこの順: 総評 / 利用者の判断事項 Q(省略しない) / 指摘を 1 件 1 行(ID・重大度・「問題」の 1 文)。
+5. 2500 文字を超えるまとめ方: 深い検証の WARNING、レビューの Major と Minor を件数と ID の 1 行にまとめる。判定・判断事項・Blocker・CRITICAL・SPEC・未検証は省かない。それでも超える場合は切らずに出す。
+6. 劣化時の規則: 要約を取れない指摘は ID だけを出し、黙って落とさない。判定または指摘の節を見つけられないとき、深い検証は今の全文表示にし、レビューは要点ブロックを出さない。
+7. これは show-verify-report-at-run-end の「全文をそのまま画面に出す」「折り畳みは追加しない」を深い検証についてだけ改める変更で、verification-report-saving の関係する要件を MODIFIED で改める。
+
+## やること・やらないこと
+
+やること:
+
+- 深い検証 run 終端ブロック(d-verify 系列): 折り畳み時は要点、展開操作(Ctrl+O)時は保存済みファイルの全文。既定の verify(verify&lt;N&gt;.md)の終端ブロックは今までどおり全文。
+- レビュー: TUI で正常終了した run の最終回答の後ろに要点ブロックを 1 回。change 名が決まらず review.html を書かない run でも出す。
+- 要点の機械的な抜き出し: 両報告の節構造(ID・要約・重大度・Q の選択肢)から作り、2500 文字超の統合と、節が見つからないときの劣化挙動も規則どおりにする。
+
+やらないこと:
+
+- 既定の verify(verify&lt;N&gt;.md)の表示は変えない。今の全文表示のまま。
+- 2 つのスキルの出力項目・書式・判定規則は変えない。sprt-opsx-verify-deep の「レポートの保存」にある画面表示の説明文だけを実態に合わせる。
+- 保存・連番・督促・自動保存の規則、中断や保存失敗の run の表示、RPC / JSON / print の出力、review.html、intent.md の表示は変えない。
+- 設定項目・コマンド・新しい層・新しい外部依存は足さない。
+- 通常の使い方で起きない構成のための仕組みとテストは足さない。
+- モデルに要約を書かせない。報告の全文と保存先ファイルは変えない。
+
+## 完了条件
+
+- `openspec/changes/archive/2026-12-14-add-openspec-bootstrap/d-verify1.md`(CRITICAL 10・SPEC 8・WARNING 5)から作った要点は、修正指示を除いて 2500 文字以下で、23 件の ID がすべて出る。展開するとファイルの全文が出る。
+- 同じディレクトリの review.html に載っているレビュー結果(指摘 18 件・Q 1 件)から作った要点は、2500 文字以下で、すべての ID と Q の選択肢が出る。
+- 2500 文字を超える入力では、決めたこと 4(Anchor 5)のとおりにまとまる。
+- verify&lt;N&gt;.md は全文のまま表示される。
+- 画面表示を説明している文書(docs/spirits-design.md、README 各言語版)が実態と一致する。
+- TUI での見え方を scripts/tmux-verify.sh で 1 回確認する。
+- `bash scripts/test-clean-env.sh check test` と `openspec validate show-report-digest-at-run-end --strict` が通る。
+
+## 未決事項
+
+- 「人間が読む部分」の 2500 文字の数え方(改行・見出し・保存先パス行を含めるか)は原文に決まりが無い。
+- 深い検証の「修正指示の文の全文」の範囲(節の見出しとフェンスも含めるか、貼り付け本文だけか)は原文に決まりが無い。
+- レビューの要点ブロックに展開操作を持たせるかは書かれていない(最終回答が画面にあるので不要と仮定)。
+
+## 依頼の原文
+
+```
+## 依頼
+レビュー報告が長すぎるので、run の終わりに画面へ出す「人間が読む部分」を 2500 文字以下にする。全文は今までどおり残す。対象は深い検証(sprt-opsx-verify-deep)と実装前レビュー(sprt-opsx-review-change)の 2 つ。
+
+## 決めたこと
+1. 要点は、spirits が報告の全文から機械的に抜き出す。モデルに要約を書かせない。報告の全文と書式は変えない。
+2. 深い検証: 保存に成功した run の終端に出している全文ブロックを、要点に替える。展開操作(Ctrl+O)で保存済みファイルの全文を表示する。要点の中身は次の順とする。
+   - 判定
+   - 「利用者の判断が要る」SPEC の問いと選択肢(省略しない)
+   - CRITICAL・SPEC・WARNING・未検証を 1 件 1 行(ID と要約)
+   - SUGGESTION と判定に数えない指摘は件数だけ
+   - 次の手順
+   - 修正指示の文の全文(貼り付け用なので 2500 文字に数えない)
+3. 実装前レビュー: TUI で正常に終わった run の最終回答の後ろに、要点ブロックを 1 回出す。最終回答の全文はそのまま残す。change 名が決まらず review.html を書かない run でも出す。要点の中身は次の順とする。
+   - 総評
+   - 利用者の判断事項 Q(省略しない)
+   - 指摘を 1 件 1 行(ID・重大度・「問題」の 1 文)
+4. 2500 文字を超えるときは、深い検証の WARNING、レビューの Major と Minor を、件数と ID の 1 行にまとめる。判定・判断事項・Blocker・CRITICAL・SPEC・未検証は省かない。それでも超える場合は切らずに出す。
+5. 要約を取れない指摘は ID だけを出し、黙って落とさない。判定または指摘の節を見つけられないとき、深い検証は今の全文表示にし、レビューは要点ブロックを出さない。
+
+これは、show-verify-report-at-run-end で決めた「全文をそのまま画面に出す」「折り畳みは追加しない」を、深い検証についてだけ改める変更である。verification-report-saving の関係する要件は MODIFIED で改める。
+
+## やらないこと
+- 既定の verify(verify&lt;N&gt;.md)の表示は変えない。今の全文表示のままにする
+- 2 つのスキルの出力項目・書式・判定規則は変えない。sprt-opsx-verify-deep の「レポートの保存」にある画面表示の説明文だけを実態に合わせる
+- 保存・連番・督促・自動保存の規則、中断や保存失敗の run の表示、RPC / JSON / print の出力、review.html、intent.md の表示は変えない
+- 設定項目・コマンド・新しい層・外部依存は足さない
+- 通常の使い方で起きない構成のための仕組みとテストは足さない
+
+## 既にあるもの
+- run 終端のブロック: packages/spirits/src/verify/transcript.ts(renderer の expanded は今は無視している)
+- レビュー結果の Q と R の読み取り: packages/spirits/src/harness/review/html.ts
+
+## 完了条件
+- openspec/changes/archive/2026-12-14-add-openspec-bootstrap/d-verify1.md(CRITICAL 10・SPEC 8・WARNING 5)から作った要点は、修正指示を除いて 2500 文字以下で、23 件の ID がすべて出る。展開するとファイルの全文が出る
+- 同じディレクトリの review.html に載っているレビュー結果(指摘 18 件・Q 1 件)から作った要点は、2500 文字以下で、すべての ID と Q の選択肢が出る
+- 2500 文字を超える入力では、決めたこと 4 のとおりにまとまる
+- verify&lt;N&gt;.md は全文のまま表示される
+- 画面表示を説明している文書(docs/spirits-design.md、README 各言語版)が実態と一致する
+- TUI での見え方を scripts/tmux-verify.sh で 1 回確認する
+- bash scripts/test-clean-env.sh check test と openspec validate show-report-digest-at-run-end --strict が通る
+
+## タスクの書き方
+git 操作、archive、sync、レビューや深い検証の実行をタスクに入れない。
+```
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`C/design.md` Decisions 1・5、`C/tasks.md` 1.1・2.1</div><div class="fix">フェンスを無視するのは節境界の検出だけとし、修正指示は元の本文から切り出す。2.1 で実例の貼り付け本文との一致を確認する（規則 1）。</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`C/design.md` Decision 5、`C/tasks.md` 1.1・2.1</div><div class="fix">深い検証では既存書式の SPEC から問いと選択肢の原文を保持し、レビュー専用の形式を必須にしない。2.1 の判断事項ケースでその形を通す（規則 1）。</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`C/design.md` Decisions 5・7、`C/tasks.md` 3.1–3.2</div><div class="fix">既存の Q・R の読み取りは `html.ts` に残し、読み取った値を `digest.ts` に渡す一方向の呼び出しにする（規則 2）。</div></li>
+      <li><code>R-4</code> — Blocker<div class="where">`C/design.md` Decision 8、`C/tasks.md` 2.3・3.3</div><div class="fix">保存ファイルや entry の原文は変えず、両ブロックの本文と外部由来の見出し値を既存の処理で描画直前に無害化し、renderer の確認に含める（規則 3）。</div></li>
+      <li><code>R-5</code> — Blocker<div class="where">`C/specs/verification-report-saving/spec.md`「レポートを先に保存し保存済み本文をモード分担で表示する」</div><div class="fix">非 TUI の規範文は現行から保持し、深い検証の TUI 表示だけを置き換える（規則 1）。</div></li>
+      <li><code>R-6</code> — Blocker<div class="where">`C/specs/opsx-review-digest/spec.md`「正常終了で要点が出る」「review.html を書かない run でも出る」「節が見つからなければブロックを出さない」</div><div class="fix">肯定側は両節のある報告に限定し、HTML の対象が決まらなくてもその報告なら出す、と規定する（規則 1）。</div></li>
+      <li><code>R-7</code> — Blocker<div class="where">両差分 spec の TUI 描画・会話再開 Scenario、`C/design.md` Context・Decision 8</div><div class="fix">描画の保証を既存ホストの状態に合わせ、折り畳み時と、再開時にホストの描画対象に残る entry を Scenario の条件に明記する（規則 2）。</div></li>
+      <li><code>R-8</code> — Blocker<div class="where">`C/design.md` Decision 6、両差分の 2500 文字規則、`C/tasks.md` 2.1–2.3・3.1–3.3</div><div class="fix">修正指示を除いた見出し込みの合成文を唯一の判定対象とし、2500 以下・超過・統合後も超過の結果を揃える。レビューの Major/Minor は原文どおり 1 行にまとめる（規則 1・2）。</div></li>
+      <li><code>R-9</code> — Major<div class="where">`C/specs/opsx-review-digest/spec.md`「問題の文が取れない指摘は ID だけ」、`C/design.md` Decision 5、`C/tasks.md` 3.1</div><div class="fix">レビューの劣化時の表示を ID のみに揃える（規則 1）。</div></li>
+      <li><code>R-10</code> — Major<div class="where">`C/design.md` Decisions 1–5・7–8</div><div class="fix">残す継ぎ目ごとに、分けない案、どの既存コードや Scenario のために境界が要るか、撤回条件を対応する Decision に記録する（規則 4）。</div></li>
+      <li><code>R-11</code> — Major<div class="where">`C/proposal.md` Impact、`C/design.md` Decision 7・Migration Plan、`C/tasks.md` 3.2</div><div class="fix">登録と run の追跡は既存 HTML と共用したまま、表示専用の登録・追加だけを失敗時に飛ばせる形へ提案とタスクを揃える（規則 1・4）。</div></li>
+      <li><code>R-12</code> — Major<div class="where">`C/tasks.md` 2.1–2.3・3.1–3.3・6.3</div><div class="fix">対応タスクの検証を、要点を作れる固定応答と本番の登録経路に通し、指定・異常系の entry 有無、次回リクエスト、再描画、超過後の保持をそれぞれ観測する形にする（規則 4）。</div></li>
+      <li><code>R-13</code> — Major<div class="where">`C/tasks.md` 3.2–3.3</div><div class="fix">renderer の実装を先に置き、登録と登録後の描画確認をその後へ移して §3 の番号を振り直す（規則 4）。</div></li>
+      <li><code>R-14</code> — Major<div class="where">`C/proposal.md` Impact「層」、`C/tasks.md` 5.1</div><div class="fix">所属表と基数を変更せず、既存の規約検査で新ファイルの所属・依存・重複ゼロを確認するタスクにする（規則 2）。</div></li>
+      <li><code>R-15</code> — Major<div class="where">`C/tasks.md` 6.2–6.4</div><div class="fix">6.2–6.4 の完了条件を、実際の終了コード・成功出力・隔離した tmux ペインへのキー送信と画面観測に合わせる（規則 2）。</div></li>
+      <li><code>R-16</code> — Minor<div class="where">`C/proposal.md` What Changes・Modified Capabilities</div><div class="fix">提案を実際の差分に合わせ、2 要件を列挙し、深い検証だけ全文を見るのに展開が必要になることを `BREAKING` と明記する（規則 1）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">**実装開始: NO。** `openspec validate --strict` は通過しましたが、計画のままでは修正指示や判断に必要な選択肢を落とす経路があり、レビュー要点の配線も循環依存になります。修正方向はすべて機械的に決められます。
+
+## 収集ログ
+
+- 対象: [`show-report-digest-at-run-end`](openspec/changes/show-report-digest-at-run-end)。以下 `C/` はこの change、`P/` は `packages/spirits/` を指します。
+- `openspec --version`: **2.4.1**。`status --json`: `spec-driven`、計画ルート `/home/betiz/projects/spirits`。4 成果物は `done`、依存順は proposal → specs/design → tasks。`list --json`: 対象のみ、実装タスクは 0/17。`instructions` は標準スキーマのため不要。
+- `C/` の全ファイル（`.openspec.yaml`、`intent.{md,html}`、`proposal.md`、`design.md`、`tasks.md`、差分 spec 2 本）を確認。`skip_specs`・`retire_capabilities` は未指定。`openspec/config.yaml` に rules あり。規約正本は [`docs/architecture/convention-registry.md`](docs/architecture/convention-registry.md)。
+- 現行の `verification-report-saving`、関連する `opsx-review-html`・`sprt-opsx-verify-deep` を確認。現行 `openspec/specs/opsx-review-digest/spec.md` は不在。実例 `2026-12-14-add-openspec-bootstrap/{d-verify1.md,review.html}` には、それぞれ指摘 23 件、指摘 18 件と Q 1 件がある。
+- `rg` で `contentLines`、`blocks`、`optionTexts`、`takeSavedPath`、`pendingDisplay`、`registerReviewHtml`、`registerEntryRenderer`、`escapeTerminalControlChars` を `P/{src,test}` と `scripts/managed-pi-compat/` から探索。該当実装・テスト、同梱スキル、README 各版と設計書の表示記述、固定 Pi 1.10.0 の公開パッケージの描画・セッション処理を照合。
+- `git log` に成果物の履歴なし。`ls -l` の更新順は `.openspec.yaml` → `intent.md` → review 差分 → proposal → design → tasks → verification 差分 → `intent.html`。
+
+## validate結果
+
+報告なし。`openspec validate show-report-digest-at-run-end --strict` は終了コード 0。手動照合でも MODIFIED 2 件の要件名は完全一致し、現行の Scenario 見出し 19 件を保持。ADDED の同名衝突、他の active change との衝突はなし。ただし、要件本文から落ちる保証がある（R-5）。
+
+## 意図からの照合
+
+- **原文 → intent**: Anchor・やること・完了条件は、両要点の表示、全文の保持、超過・劣化時の規則、実例と TUI での確認まで原文から辿れる。
+- **intent → proposal**: 深い検証とレビューの変更、スキルの表示説明と文書の更新は辿れる。保存・非 TUI 出力・レビュー全文を変えないという境界も一致する。下流の差分ではレビューの ID のみの劣化規則がずれている（R-9）。
+- 行数: **28 / 60 行**。範囲を変える必要のある項目・次の候補はなし。
+
+## 継ぎ目一覧
+
+| # | 継ぎ目 | 種別 | 出典 | 対応する Decision | 関係する規約 ID | 指摘 |
+|---|---|---|---|---|---|---|
+| N-1 | `shared/markdown-sections.ts` の節・項目走査を両側から呼ぶ | 境界 | tasks 1.1 | 1 | ARCH-SPIRITS-LAYER、ARCH-DUP | R-1、R-2、R-10 |
+| N-2 | `verify/digest.ts` への要点生成の分離 | 境界 | tasks 2.1–2.2 | 4・5 | ARCH-LAYER-UNKNOWN | R-8、R-10 |
+| N-3 | `harness/review/digest.ts` への要点生成の分離 | 境界 | tasks 3.1–3.2 | 5・7 | ARCH-CYCLE、ARCH-DUP | R-3、R-10 |
+| N-4 | 保存側から表示側へ渡す受け渡しを `path` から `{path, deep}` に変更 | 境界 | tasks 2.2 | 3 | ARCH-SPIRITS-LAYER | R-10 |
+| N-5 | 既存の検証 entry に `digest` を保存し、ホストの展開状態で描き分ける | 境界 | tasks 2.2–2.3 | 2・8 | ARCH-PI-BOUNDARY | R-4、R-7、R-10 |
+| N-6 | レビューの新しい session entry 型と renderer。run の追跡は既存 HTML と共用 | 境界／拡張点 | tasks 3.2–3.3 | 7・8 | ARCH-PI-BOUNDARY | R-4、R-10〜R-13 |
+| N-7 | `index.ts` でのレビュー要点の `optional` 登録（提案にのみ記載） | 境界 | proposal Impact | なし。7 は既存登録の共用 | ARCH-SPIRITS-LAYER | R-11 |
+
+新しいイベント購読、外部依存、ホスト改変は計画されていない。
+
+## 指摘
+
+### [R-1] Blocker | C5・D3
+- 対象: `C/design.md` Decisions 1・5、`C/tasks.md` 1.1・2.1
+- 問題: 指定の節走査で本文まで取り出すと、貼り付け用の修正指示が丸ごと消える。
+- 根拠: N-1。`P/src/harness/review/html.ts:138` の `contentLines` はフェンスごと内容を除く。必須実例の `d-verify1.md:147` 以降では修正指示の全文が `~~~text` の中にある。元の本文を切り出す手順は不在（探索範囲: Decisions 1・5、tasks 1.1・2.1）。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: フェンスを無視するのは節境界の検出だけとし、修正指示は元の本文から切り出す。2.1 で実例の貼り付け本文との一致を確認する（規則 1）。
+
+### [R-2] Blocker | B5・C5・D3
+- 対象: `C/design.md` Decision 5、`C/tasks.md` 1.1・2.1
+- 問題: 深い検証の SPEC にレビュー専用の選択肢形式を要求すると、既存の書式で出た選択肢を落とす。
+- 根拠: N-1。`optionTexts` は `- 選択肢:` の下にある番号行しか読まない。深い検証の `SKILL.md:370–372,418–420` は問いと選択肢を要求するが、その形式は指定せず、修正指示の例には同一行の選択肢がある。必須の `d-verify1.md` には判断が要る SPEC がない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 深い検証では既存書式の SPEC から問いと選択肢の原文を保持し、レビュー専用の形式を必須にしない。2.1 の判断事項ケースでその形を通す（規則 1）。
+
+### [R-3] Blocker | F4・F5
+- 対象: `C/design.md` Decisions 5・7、`C/tasks.md` 3.1–3.2
+- 問題: 指定された関数を各ファイルから直接呼ぶと、`review/html.ts` と `review/digest.ts` が互いを import する。
+- 根拠: N-3。`digest.ts` が使う `parseReviewQuestions` は `P/src/harness/review/html.ts:231` の export。逆向きに、同じ `html.ts` の `registerReviewHtml` が要点生成を呼ぶ。`blocks` も `html.ts` の非公開関数で、写すと R の読み取りが二重になる。
+- 照合先: 規約正本 `ARCH-CYCLE` はファイル単位の値 import 循環を禁止する。
+- 確度: 確認済（計画どおりの直接参照に対する判定）
+- 判断: 機械的
+- 修正の方向性: 既存の Q・R の読み取りは `html.ts` に残し、読み取った値を `digest.ts` に渡す一方向の呼び出しにする（規則 2）。
+
+### [R-4] Blocker | C3・D3
+- 対象: `C/design.md` Decision 8、`C/tasks.md` 2.3・3.3
+- 問題: 新しい表示経路で、外部由来の本文や見出しの制御文字が端末へ届き得る。
+- 根拠: N-5・N-6。現行 `P/src/verify/transcript.ts` は全文を描く前に `escapeTerminalControlChars` を通す。計画にレビュー要点の本文と新しい見出し値の無害化は不在（探索範囲: Decision 8、tasks 2.3・3.3）。Pi の `Text` は ANSI を保持し、レビューの見出しに使う名前は解決前の入力から来る。
+- 確度: 確認済（描画経路の保護不足）
+- 判断: 機械的
+- 修正の方向性: 保存ファイルや entry の原文は変えず、両ブロックの本文と外部由来の見出し値を既存の処理で描画直前に無害化し、renderer の確認に含める（規則 3）。
+
+### [R-5] Blocker | B6・E3
+- 対象: `C/specs/verification-report-saving/spec.md`「レポートを先に保存し保存済み本文をモード分担で表示する」
+- 問題: MODIFIED の置換で、非 TUI の表示契約が要件本文から落ちる。
+- 根拠: 現行 spec:379 の「TUI 以外のモードでは別ブロックと、それに対応する session entry の追加・発生を行ってはならない」および RPC・JSON・print の規範文が差分本文にない。残る Scenario は保存成功時の例で、無条件の禁止を置き換えない。
+- 照合先: `C/intent.md`「やらないこと」は RPC / JSON / print を不変としている。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 非 TUI の規範文は現行から保持し、深い検証の TUI 表示だけを置き換える（規則 1）。
+
+### [R-6] Blocker | B4・B5・E3
+- 対象: `C/specs/opsx-review-digest/spec.md`「正常終了で要点が出る」「review.html を書かない run でも出る」「節が見つからなければブロックを出さない」
+- 問題: 対象を聞き返して正常終了した run が、「要点を出す」と「出さない」の両方に該当する。
+- 根拠: 引数なしで候補が複数ならレビュー SKILL は質問して終わる。回答には `## 総評` と `## 指摘` がないが、肯定側の Scenario は正常終了と HTML 不作成だけを条件にする。
+- 照合先: `C/intent.md` Anchor 4・6、レビュー SKILL「対象changeの決定」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 肯定側は両節のある報告に限定し、HTML の対象が決まらなくてもその報告なら出す、と規定する（規則 1）。
+
+### [R-7] Blocker | B4・C5・E3
+- 対象: 両差分 spec の TUI 描画・会話再開 Scenario、`C/design.md` Context・Decision 8
+- 問題: Scenario の条件が、固定 Pi が実際にブロックを描く条件より広い。
+- 根拠: N-5。Pi 1.10.0 の `addCustomEntryToChat` は追加時点の展開状態を渡すので、既に展開中なら新しい深い検証も最初から全文になる。また `resume` / `/reload` は圧縮後の `buildContextEntries()` から描画し、圧縮で表示対象から外れた entry はディスクに残っていても再描画しない。
+- 照合先: 固定ホスト `dist/modes/interactive/interactive-mode.js:3332,3626,3662`、`dist/core/session-manager.js:195` 以降。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 描画の保証を既存ホストの状態に合わせ、折り畳み時と、再開時にホストの描画対象に残る entry を Scenario の条件に明記する（規則 2）。
+
+### [R-8] Blocker | B4・C4・D3・E3
+- 対象: `C/design.md` Decision 6、両差分の 2500 文字規則、`C/tasks.md` 2.1–2.3・3.1–3.3
+- 問題: どの文字列が 2500 文字を超えたら統合するのか、計画の中で一致していない。
+- 根拠: N-2・N-3。Decision 6 は保存先などの見出し行も数える一方、tasks は本文だけで超過を判定し、見出しは renderer で足す。本文 2490 文字＋見出し 20 文字なら結果が異なる。またレビュー統合は Decision 6 が「1 行ずつ（または 1 行）」とし、深い検証の「判断が要る SPEC」Scenario は超過時でも他の指摘を 1 件 1 行と読める。
+- 照合先: `C/intent.md` Anchor 5、`C/proposal.md` What Changes。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 修正指示を除いた見出し込みの合成文を唯一の判定対象とし、2500 以下・超過・統合後も超過の結果を揃える。レビューの Major/Minor は原文どおり 1 行にまとめる（規則 1・2）。
+
+### [R-9] Major | A6・B4・E3
+- 対象: `C/specs/opsx-review-digest/spec.md`「問題の文が取れない指摘は ID だけ」、`C/design.md` Decision 5、`C/tasks.md` 3.1
+- 問題: 「問題」が取れない場合、差分の見出しと意図は ID のみ、差分本文・設計・タスクは ID と重大度を要求している。
+- 根拠: `C/intent.md` Anchor 6 と原文の決めたこと 5 は「ID だけ」。差分の THEN は「ID と重大度だけ」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: レビューの劣化時の表示を ID のみに揃える（規則 1）。
+
+### [R-10] Major | C1・F2
+- 対象: `C/design.md` Decisions 1–5・7–8
+- 問題: 継ぎ目の配置は記録されているが、一部で分けない案との比較がなく、撤回条件がない。
+- 根拠: N-1〜N-6。N-2・N-3 では既存ファイル内で直接組み立てる案、N-5 では既存 entry の全文から描画時に要点を求める案との比較が不在。N-6 は購読を二重化しない理由はあるが、新型を持つ理由との区別がない。撤回条件は不在（探索範囲: 該当 Decisions と Migration Plan）。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 残す継ぎ目ごとに、分けない案、どの既存コードや Scenario のために境界が要るか、撤回条件を対応する Decision に記録する（規則 4）。
+
+### [R-11] Major | A5・C3・D4
+- 対象: `C/proposal.md` Impact、`C/design.md` Decision 7・Migration Plan、`C/tasks.md` 3.2
+- 問題: 要点の登録方針が揃っておらず、要点だけの登録・追加失敗を既存 HTML から隔離できる計画になっていない。
+- 根拠: N-6・N-7。提案は `index.ts` の `optional` 登録、タスクは `registerReviewHtml` 冒頭の renderer 登録を指定。現行 `P/src/index.ts:314` の `optional` は HTML 全体を囲む。タスクは生成失敗だけを扱い、表示専用の登録や `appendEntry` の失敗を既存 HTML 経路から分けていない。
+- 確度: 確認済（計画上の不足）
+- 判断: 機械的
+- 修正の方向性: 登録と run の追跡は既存 HTML と共用したまま、表示専用の登録・追加だけを失敗時に飛ばせる形へ提案とタスクを揃える（規則 1・4）。
+
+### [R-12] Major | D3
+- 対象: `C/tasks.md` 2.1–2.3・3.1–3.3・6.3
+- 問題: 現在の検証計画では、要点を出すべき実行経路や、保存した entry を後から使う経路を区別して確認できない。
+- 根拠: `P/test/review-fixtures.ts` の既存 `REVIEW_FIXTURE` に `## 総評` がなく、そのままなら中断・エラー・非 TUI のテストは分岐を壊しても「要点なし」になり得る。既存の検証の reload テストは追加件数を見るだけで再描画しない。レビューの次回モデル入力・再描画、実際の `--store` 付きレビュー、深い検証の `U-n` が統合後にも残る確認は不在（探索範囲: 上記タスクと既存表示テスト）。
+- 照合先: 両差分 spec の表示・非表示・モデル文脈・再開・超過 Scenario。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 対応タスクの検証を、要点を作れる固定応答と本番の登録経路に通し、指定・異常系の entry 有無、次回リクエスト、再描画、超過後の保持をそれぞれ観測する形にする（規則 4）。
+
+### [R-13] Major | D6
+- 対象: `C/tasks.md` 3.2–3.3
+- 問題: renderer を登録する 3.2 が renderer の実装を 3.3 に、3.3 の描画確認が登録を 3.2 に依存している。
+- 根拠: 3.2 は `registerEntryRenderer`、3.3 は「3.2 のテストのレンダラーケース」を指定する。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: renderer の実装を先に置き、登録と登録後の描画確認をその後へ移して §3 の番号を振り直す（規則 4）。
+
+### [R-14] Major | A5・C5・D5・F5
+- 対象: `C/proposal.md` Impact「層」、`C/tasks.md` 5.1
+- 問題: 計画が、既に所属するパスの登記と、存在しないファイル数の baseline の再採番を要求している。
+- 根拠: `verify/`・`shared/`・`harness/review/` は正本の `registry:layer-members` に登録済み。`P/test/architecture-conventions.test.ts:29` が正本から照合するのは循環と重複で、src/test のファイル数ではない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 所属表と基数を変更せず、既存の規約検査で新ファイルの所属・依存・重複ゼロを確認するタスクにする（規則 2）。
+
+### [R-15] Major | D2
+- 対象: `C/tasks.md` 6.2–6.4
+- 問題: 完了条件が実際のコマンドの操作・出力と合っていない。
+- 根拠: `test-clean-env.sh` の成功末尾は `ok - all suites passed …`。`tmux-verify.sh` にキー送信の操作はなく、対話テスト手順は `tmux send-keys` を使う。今回の strict 成功出力も空ではなく `Change 'show-report-digest-at-run-end' is valid`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 6.2–6.4 の完了条件を、実際の終了コード・成功出力・隔離した tmux ペインへのキー送信と画面観測に合わせる（規則 2）。
+
+### [R-16] Minor | A3・A5
+- 対象: `C/proposal.md` What Changes・Modified Capabilities
+- 問題: 深い検証の全文を見る操作が変わるのに `BREAKING` の表示がなく、MODIFIED 2 件のうち 1 件しか挙げていない。
+- 根拠: 現行は展開を待たず全文表示。差分は「レポートを先に保存し保存済み本文をモード分担で表示する」に加えて「レポート本文は保存の先にチャットへ出さない」も MODIFIED する。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 提案を実際の差分に合わせ、2 要件を列挙し、深い検証だけ全文を見るのに展開が必要になることを `BREAKING` と明記する（規則 1）。
+
+## 判定に数えない指摘
+
+なし。
+
+## 利用者の判断事項
+
+なし。深い検証の表示変更は原文で明示的に受け入れられている。
+
+## 観点チェック
+
+問題なし: A1・A2・A4、B1・B2・B3・B9・B10・B11・B12、C2、D1・D7、F3・F6。B7・B8・B13 は削除・改名なし。MODIFIED の要件名と Scenario 見出しの保持は確認済み。R-5 は要件本文の欠落。
+
+## 総評
+
+- **Blocker: R-1〜R-8**。Major: R-9〜R-15。Minor: R-16。
+- 判定に数えない指摘: 0 件。要判断: なし。
+- 継ぎ目: 6 件＋提案にのみ記載された登録口 1 件。利用者判断の対象はなし。
+- **実装開始: NO。** 抽出規則、表示条件、依存方向、保持する現行仕様を計画に反映してから再レビューする。
+- 未確認事項: 審査基準の OpenSpec 1.11.0 と実行 CLI 2.4.1 は異なる。読み取り専用レビューのため、archive・テスト・tmux は実行せず、成果物とコードは編集していない。</pre>
+    <script type="application/json" id="review-data">{"changeName":"show-report-digest-at-run-end","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`C/design.md` Decisions 1・5、`C/tasks.md` 1.1・2.1","direction":"フェンスを無視するのは節境界の検出だけとし、修正指示は元の本文から切り出す。2.1 で実例の貼り付け本文との一致を確認する（規則 1）。"},{"id":"R-2","severity":"Blocker","target":"`C/design.md` Decision 5、`C/tasks.md` 1.1・2.1","direction":"深い検証では既存書式の SPEC から問いと選択肢の原文を保持し、レビュー専用の形式を必須にしない。2.1 の判断事項ケースでその形を通す（規則 1）。"},{"id":"R-3","severity":"Blocker","target":"`C/design.md` Decisions 5・7、`C/tasks.md` 3.1–3.2","direction":"既存の Q・R の読み取りは `html.ts` に残し、読み取った値を `digest.ts` に渡す一方向の呼び出しにする（規則 2）。"},{"id":"R-4","severity":"Blocker","target":"`C/design.md` Decision 8、`C/tasks.md` 2.3・3.3","direction":"保存ファイルや entry の原文は変えず、両ブロックの本文と外部由来の見出し値を既存の処理で描画直前に無害化し、renderer の確認に含める（規則 3）。"},{"id":"R-5","severity":"Blocker","target":"`C/specs/verification-report-saving/spec.md`「レポートを先に保存し保存済み本文をモード分担で表示する」","direction":"非 TUI の規範文は現行から保持し、深い検証の TUI 表示だけを置き換える（規則 1）。"},{"id":"R-6","severity":"Blocker","target":"`C/specs/opsx-review-digest/spec.md`「正常終了で要点が出る」「review.html を書かない run でも出る」「節が見つからなければブロックを出さない」","direction":"肯定側は両節のある報告に限定し、HTML の対象が決まらなくてもその報告なら出す、と規定する（規則 1）。"},{"id":"R-7","severity":"Blocker","target":"両差分 spec の TUI 描画・会話再開 Scenario、`C/design.md` Context・Decision 8","direction":"描画の保証を既存ホストの状態に合わせ、折り畳み時と、再開時にホストの描画対象に残る entry を Scenario の条件に明記する（規則 2）。"},{"id":"R-8","severity":"Blocker","target":"`C/design.md` Decision 6、両差分の 2500 文字規則、`C/tasks.md` 2.1–2.3・3.1–3.3","direction":"修正指示を除いた見出し込みの合成文を唯一の判定対象とし、2500 以下・超過・統合後も超過の結果を揃える。レビューの Major/Minor は原文どおり 1 行にまとめる（規則 1・2）。"},{"id":"R-9","severity":"Major","target":"`C/specs/opsx-review-digest/spec.md`「問題の文が取れない指摘は ID だけ」、`C/design.md` Decision 5、`C/tasks.md` 3.1","direction":"レビューの劣化時の表示を ID のみに揃える（規則 1）。"},{"id":"R-10","severity":"Major","target":"`C/design.md` Decisions 1–5・7–8","direction":"残す継ぎ目ごとに、分けない案、どの既存コードや Scenario のために境界が要るか、撤回条件を対応する Decision に記録する（規則 4）。"},{"id":"R-11","severity":"Major","target":"`C/proposal.md` Impact、`C/design.md` Decision 7・Migration Plan、`C/tasks.md` 3.2","direction":"登録と run の追跡は既存 HTML と共用したまま、表示専用の登録・追加だけを失敗時に飛ばせる形へ提案とタスクを揃える（規則 1・4）。"},{"id":"R-12","severity":"Major","target":"`C/tasks.md` 2.1–2.3・3.1–3.3・6.3","direction":"対応タスクの検証を、要点を作れる固定応答と本番の登録経路に通し、指定・異常系の entry 有無、次回リクエスト、再描画、超過後の保持をそれぞれ観測する形にする（規則 4）。"},{"id":"R-13","severity":"Major","target":"`C/tasks.md` 3.2–3.3","direction":"renderer の実装を先に置き、登録と登録後の描画確認をその後へ移して §3 の番号を振り直す（規則 4）。"},{"id":"R-14","severity":"Major","target":"`C/proposal.md` Impact「層」、`C/tasks.md` 5.1","direction":"所属表と基数を変更せず、既存の規約検査で新ファイルの所属・依存・重複ゼロを確認するタスクにする（規則 2）。"},{"id":"R-15","severity":"Major","target":"`C/tasks.md` 6.2–6.4","direction":"6.2–6.4 の完了条件を、実際の終了コード・成功出力・隔離した tmux ペインへのキー送信と画面観測に合わせる（規則 2）。"},{"id":"R-16","severity":"Minor","target":"`C/proposal.md` What Changes・Modified Capabilities","direction":"提案を実際の差分に合わせ、2 要件を列挙し、深い検証だけ全文を見るのに展開が必要になることを `BREAKING` と明記する（規則 1）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- 問い: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- 選んだ選択肢: ${trimmed(option.name)}` : `- 選んだ選択肢: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - 対象: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - 修正の方向性: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

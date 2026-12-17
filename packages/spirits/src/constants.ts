@@ -1741,6 +1741,123 @@ export const REVIEW_TEMPLATE_MECHANICAL_HEADING = "機械的な指摘";
 export const REVIEW_TEMPLATE_NOTHING = "反映するものはありません。";
 
 // ---------------------------------------------------------------------------
+// Run-end report digests (deep verification and review)
+// ---------------------------------------------------------------------------
+
+/**
+ * The custom session entry the review run's digest block is made of.
+ *
+ * Like the verification report's block it stays out of the LLM context and is appended only in a terminal;
+ * unlike that one it stands behind the run's own final answer, which it never replaces (spec
+ * `opsx-review-digest` / 正常終了したレビュー run の終端に要点ブロックを出す).
+ */
+export const REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE = "spirits_review_digest_transcript";
+
+/** The block's first line, written before the change name the review was about (empty for a nameless run). */
+export const REVIEW_DIGEST_HEADING = "レビュー要点";
+
+/**
+ * Appended to the verification report's heading while a deep series' block is folded, naming the operation
+ * that shows the whole file. The default series keeps the plain heading and its full text in every expansion
+ * state, because only the deep verification swaps between a digest and the file.
+ */
+export const VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX = "（展開操作で全文）";
+
+/**
+ * The character budget of a digest body, measured with `String.length` on the composed summary alone.
+ *
+ * Neither the block's heading line nor its saved-path text is counted — an absolute path and a change name
+ * would make the budget depend on where a file sits — and the deep verification also excludes the body of
+ * `### 修正指示`, which goes past the budget whole because it is a paste target (design Decision 6).
+ */
+export const DIGEST_CHAR_BUDGET = 2500;
+
+/**
+ * The one line a whole severity group collapses to when a digest is over budget: `- <group>: <count> 件 (<ids>)`.
+ *
+ * Merging is the single collapsing stage, and it keeps every ID of the group so no item goes silently
+ * missing (spec 深い検証の run 終端ブロックは要点を描く / 超過の統合, opsx-review-digest /
+ * Major と Minor が統合される).
+ */
+export function digestMergedLine(group: string, count: number, ids: readonly string[]): string {
+	return `- ${group}: ${count} 件 (${ids.join(", ")})`;
+}
+
+/**
+ * The section headings of the deep verification report the digest reads, as the verification skill's
+ * 出力形式 writes them.
+ *
+ * They are the parser's whole vocabulary for a verification report: a section the report does not write
+ * costs its digest part, and only {@link VERIFY_REPORT_HEADING_VERDICT} and
+ * {@link VERIFY_REPORT_HEADING_FINDINGS} missing at all is severe enough to keep the block at the full text
+ * (spec 深い検証の run 終端ブロックは要点を描く / 節が見つからなければ全文).
+ */
+export const VERIFY_REPORT_HEADING_VERDICT = "### 判定";
+
+/** The section the severity groups live in. */
+export const VERIFY_REPORT_HEADING_FINDINGS = "### 指摘";
+
+/** The section of the items the verdict does not count; its name is also the digest's count label. */
+export const VERIFY_REPORT_NOT_COUNTED_NAME = "判定に数えない指摘";
+
+/** {@link VERIFY_REPORT_NOT_COUNTED_NAME} as the report writes it. */
+export const VERIFY_REPORT_HEADING_NOT_COUNTED = `### ${VERIFY_REPORT_NOT_COUNTED_NAME}`;
+
+/** The section of verifications the environment refused; its items are listed with the findings. */
+export const VERIFY_REPORT_HEADING_UNVERIFIED = "### 未検証の項目";
+
+/** The section quoted into the digest as it stands, next-to-last. */
+export const VERIFY_REPORT_HEADING_NEXT_STEPS = "### 次の手順";
+
+/** The section whose whole body — the `~~~text` fence included — ends the digest, outside the budget. */
+export const VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS = "### 修正指示";
+
+/**
+ * The severity groups under {@link VERIFY_REPORT_HEADING_FINDINGS}, named as the report writes them.
+ *
+ * CRITICAL, SPEC and WARNING are listed one item per line in the digest; SUGGESTION only ever contributes
+ * its count. The merged over-budget line names {@link VERIFY_REPORT_SEVERITY_WARNING}.
+ */
+export const VERIFY_REPORT_SEVERITY_CRITICAL = "CRITICAL";
+
+/** {@link VERIFY_REPORT_SEVERITY_CRITICAL}: the group the over-budget merge collapses. */
+export const VERIFY_REPORT_SEVERITY_WARNING = "WARNING";
+
+/** {@link VERIFY_REPORT_SEVERITY_CRITICAL}: a finding about the artifacts rather than the implementation. */
+export const VERIFY_REPORT_SEVERITY_SPEC = "SPEC";
+
+/** {@link VERIFY_REPORT_SEVERITY_CRITICAL}: counted, never listed. */
+export const VERIFY_REPORT_SEVERITY_SUGGESTION = "SUGGESTION";
+
+/**
+ * The SPEC verdict that asks for a human decision, matched whole after `判断:`.
+ *
+ * A SPEC entry carrying it is quoted into the deep verification's digest with its question and option lines
+ * as written (spec 判断が要る SPEC は省略しない); the review report spells the same idea in other words and
+ * its questions are read by section heading, not by this one.
+ */
+export const SPEC_VERDICT_USER_DECISION = "利用者の判断が要る";
+
+/**
+ * The severities the review digest collapses when it is over budget.
+ *
+ * A review heading names the severity before the `|` of its title (the same cut
+ * `parseMechanicalFindings` makes); Blocker lines and anything else keep their individual line in every
+ * shape of the summary, and these two merge into {@link REVIEW_DIGEST_MERGED_GROUP}'s single line
+ * (spec `opsx-review-digest` / Major と Minor が統合される).
+ */
+export const REVIEW_SEVERITY_MAJOR = "Major";
+
+/** The second merged severity — see {@link REVIEW_SEVERITY_MAJOR}. */
+export const REVIEW_SEVERITY_MINOR = "Minor";
+
+/** The group name of the review digest's merged line, which names both collapsed severities at once. */
+export const REVIEW_DIGEST_MERGED_GROUP = "Major・Minor";
+
+/** The finding field the review digest quotes as the item's summary; without it the line is the ID alone. */
+export const REVIEW_FINDING_PROBLEM_FIELD = "問題";
+
+// ---------------------------------------------------------------------------
 // Change name completion (`%` in the input field)
 // ---------------------------------------------------------------------------
 

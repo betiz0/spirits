@@ -529,7 +529,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.15"');
+	expect(content).toContain('version: "1.17"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");

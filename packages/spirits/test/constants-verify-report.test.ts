@@ -1,14 +1,26 @@
 /**
- * The report-saving constants: the step table, the name collision, and the temporary name.
+ * The report-saving constants: the step table, the name collision, the temporary name, and the run-end
+ * digests.
  *
- * These three hold the parts a drift would silently break: a step added to the table without a
- * step definition would number reports for a step that never opens, a temporary name matching a
- * series would make the numbering count half-written files, and a tool-name collision would let one
- * registration shadow the other.
+ * These hold the parts a drift would silently break: a step added to the table without a step definition
+ * would number reports for a step that never opens, a temporary name matching a series would make the
+ * numbering count half-written files, a tool-name collision would let one registration shadow the other,
+ * and a digest entry type shared with another block would put one layer's data through the other's
+ * renderer.
  */
 
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
+	DIGEST_CHAR_BUDGET,
+	REVIEW_DIGEST_HEADING,
+	REVIEW_DIGEST_MERGED_GROUP,
+	REVIEW_FINDING_PROBLEM_FIELD,
+	REVIEW_SEVERITY_MAJOR,
+	REVIEW_SEVERITY_MINOR,
+	REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE,
+	SPEC_VERDICT_USER_DECISION,
 	STEP_DEFINITIONS,
 	STEP_NAME_OPSX_VERIFY,
 	STEP_NAME_VERIFY_DEEP,
@@ -20,6 +32,18 @@ import {
 	VERIFY_REPORT_NOT_VERIFYING_REASON,
 	VERIFY_REPORT_PREFIXES,
 	VERIFY_REPORT_TEMP_PREFIX,
+	VERIFY_REPORT_HEADING_FINDINGS,
+	VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS,
+	VERIFY_REPORT_HEADING_NEXT_STEPS,
+	VERIFY_REPORT_HEADING_NOT_COUNTED,
+	VERIFY_REPORT_HEADING_UNVERIFIED,
+	VERIFY_REPORT_HEADING_VERDICT,
+	VERIFY_REPORT_NOT_COUNTED_NAME,
+	VERIFY_REPORT_SEVERITY_CRITICAL,
+	VERIFY_REPORT_SEVERITY_SPEC,
+	VERIFY_REPORT_SEVERITY_SUGGESTION,
+	VERIFY_REPORT_SEVERITY_WARNING,
+	VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX,
 	VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
 	VERIFY_REPORT_TRANSCRIPT_HEADING,
 	VERIFY_REPORT_UNPINNED_NOTICE,
@@ -28,11 +52,13 @@ import {
 	STEP_ENTRY_TYPE,
 	VERIFY_CONTINUATION_ENTRY_TYPE,
 	TOOL_NAME_VERIFY_REPORT_SAVE,
+	digestMergedLine,
 	verifyReportAutoSaveFailedNotice,
 	verifyReportAutoSaveFailedStderrNotice,
 	verifyReportAutoSavedNotice,
 	verifyReportAutoSavedStderrNotice,
 } from "../src/constants.ts";
+import { FINDING_SECTION, REVIEW_OVERVIEW_SECTION } from "../src/shared/markdown-sections.ts";
 import { reportSeriesPattern } from "../src/verify/report-name.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
 
@@ -122,4 +148,72 @@ test("the temporary prefix matches neither report series", () => {
 	for (const prefix of Object.values(VERIFY_REPORT_PREFIXES)) {
 		expect(reportSeriesPattern(prefix).test(`${VERIFY_REPORT_TEMP_PREFIX}x.tmp`)).toBe(false);
 	}
+});
+
+// The review's digest is its own entry beside the report block: a shared type would draw one layer's data
+// with the other renderer, and both blocks measure their summaries against one budget so a change moves
+// them together (spec opsx-review-digest / verification-report-saving).
+test("the digest blocks are their own entries under one character budget", () => {
+	expect(REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE).toBe("spirits_review_digest_transcript");
+	for (const other of [INTENT_TRANSCRIPT_ENTRY_TYPE, STEP_ENTRY_TYPE, VERIFY_CONTINUATION_ENTRY_TYPE, VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE]) {
+		expect(REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE).not.toBe(other);
+	}
+	expect(DIGEST_CHAR_BUDGET).toBe(2500);
+	expect(REVIEW_DIGEST_HEADING).toBe("レビュー要点");
+	expect(REVIEW_DIGEST_HEADING).not.toContain("\n");
+	// The folded deep-verification heading names the operation on top of the plain heading it extends.
+	expect(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX).toContain("展開");
+	expect(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX).toContain("全文");
+	expect(VERIFY_REPORT_TRANSCRIPT_HEADING + " <path>" + VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX).toContain(VERIFY_REPORT_TRANSCRIPT_HEADING);
+});
+
+// The digest parses exactly the sections the verification skill's 出力形式 writes: a heading constant that
+// drifted from the skill would silently drop a whole part of every summary, and the asking-verdict word
+// has to stay the one appearing in the SPEC format line (`判断: 決定 / 利用者の判断が要る`).
+test("the digest reads the skill's own report sections", () => {
+	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-verify-deep/SKILL.md"), "utf8");
+	for (const heading of [
+		VERIFY_REPORT_HEADING_VERDICT,
+		VERIFY_REPORT_HEADING_FINDINGS,
+		VERIFY_REPORT_HEADING_NOT_COUNTED,
+		VERIFY_REPORT_HEADING_UNVERIFIED,
+		VERIFY_REPORT_HEADING_NEXT_STEPS,
+		VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS,
+	]) {
+		expect(skill, `skill lost the section ${heading}`).toContain(heading);
+	}
+	for (const name of [
+		VERIFY_REPORT_SEVERITY_CRITICAL,
+		VERIFY_REPORT_SEVERITY_WARNING,
+		VERIFY_REPORT_SEVERITY_SPEC,
+		VERIFY_REPORT_SEVERITY_SUGGESTION,
+	]) {
+		expect(skill, `skill lost the group ${name}`).toContain(`#### ${name}`);
+	}
+	expect(VERIFY_REPORT_HEADING_NOT_COUNTED).toBe(`### ${VERIFY_REPORT_NOT_COUNTED_NAME}`);
+});
+
+// Merging is the single collapsing stage and it keeps every ID of what it folds, so nothing goes silently
+// missing; the decision-asking verdict has to be the word the deep verification's own format writes after
+// `判断:`, or the digest quietly drops the SPECs a person has to answer (Anchor 6).
+test("the merged digest line keeps ids and the user-decision verdict is the skill's own word", () => {
+	expect(digestMergedLine("WARNING", 3, ["W-1", "W-2", "W-3"])).toBe("- WARNING: 3 件 (W-1, W-2, W-3)");
+	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-verify-deep/SKILL.md"), "utf8");
+	expect(skill).toContain(`判断: 決定 / ${SPEC_VERDICT_USER_DECISION}`);
+});
+
+// The review digest reads its two anchor sections, the problem field, and the two merged severities by
+// these names: a word that drifted from the review skill's 出力形式 would silently drop a whole part of
+// every summary (spec opsx-review-digest / レビュー要点の内容と順序).
+test("the review digest reads the review skill's own sections, field, and severities", () => {
+	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-review-change/SKILL.md"), "utf8");
+	expect(skill).toContain(FINDING_SECTION);
+	expect(skill).toContain(REVIEW_OVERVIEW_SECTION);
+	expect(skill).toContain(`- ${REVIEW_FINDING_PROBLEM_FIELD}:`);
+	expect(skill).toContain(REVIEW_SEVERITY_MAJOR);
+	expect(skill).toContain(REVIEW_SEVERITY_MINOR);
+	// The merged group names both collapsed severities and rides the shared line form.
+	expect(REVIEW_DIGEST_MERGED_GROUP).toContain(REVIEW_SEVERITY_MAJOR);
+	expect(REVIEW_DIGEST_MERGED_GROUP).toContain(REVIEW_SEVERITY_MINOR);
+	expect(digestMergedLine(REVIEW_DIGEST_MERGED_GROUP, 2, ["R-2", "R-3"])).toBe(`- ${REVIEW_DIGEST_MERGED_GROUP}: 2 件 (R-2, R-3)`);
 });

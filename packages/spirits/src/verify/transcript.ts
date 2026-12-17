@@ -30,19 +30,36 @@ import {
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Markdown, Text } from "@earendil-works/pi-tui";
+import { buildVerifyDigest } from "./digest.ts";
 import {
 	escapeTerminalControlChars,
 	EXTENSION_MODE_TUI,
 	RUN_OUTCOME_ABORTED,
+	VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX,
 	VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
 	VERIFY_REPORT_TRANSCRIPT_HEADING,
 } from "../constants.ts";
 import type { Component } from "../types/host.ts";
 
-/** One displayed report: the file it came from and its whole text as it stood at display time. */
+/**
+ * One displayed report: the file it came from and its whole text as it stood at display time.
+ *
+ * The deep series adds {@link VerifyReportTranscriptData.digest}: the extracted summary drawn while the
+ * block is folded, with the whole `content` behind the expand operation (spec
+ * 深い検証の run 終端ブロックは要点を描く). The default series never carries one, and entries stored before
+ * digests existed have none either — both draw the full text in every expansion state.
+ */
 export interface VerifyReportTranscriptData {
 	path: string;
 	content: string;
+	digest?: string;
+}
+
+/** Where the run's own save landed, and which report series wrote it. */
+export interface SavedReportSlot {
+	readonly path: string;
+	/** Whether the save came from the deep verification's series — only that series gets a digest. */
+	readonly deep: boolean;
 }
 
 export interface VerifyReportTranscriptOptions {
@@ -57,8 +74,12 @@ export interface VerifyReportTranscriptOptions {
 	 *
 	 * An auto-save, a run's fallback for a body the save refused, and a run that never called the tool all
 	 * leave the slot empty (design Decision 3).
+	 *
+	 * The slot carries its series because the display decides per series: only the deep verification swaps
+	 * between digest and full text, while the default `verify<N>.md` block stays whole in every expansion
+	 * state (design Decision 2).
 	 */
-	takeSavedPath(): string | undefined;
+	takeSavedSlot(): SavedReportSlot | undefined;
 }
 
 /**
@@ -77,18 +98,26 @@ export function registerVerifyReportTranscript(pi: ExtensionAPI, options: Verify
 		if (ctx.mode !== EXTENSION_MODE_TUI) return undefined;
 		// The slot is taken before anything else is decided: this boundary ends the run that filled it, so
 		// from here on that report belongs to the past — a run whose file cannot be read back included.
-		const path = options.takeSavedPath();
+		const slot = options.takeSavedSlot();
 		// A run the host calls stopped has its answer on the screen already, whatever it saved on the way.
-		if (path === undefined || boundaryWasAborted(event)) return undefined;
+		if (slot === undefined || boundaryWasAborted(event)) return undefined;
 		let content: string;
 		try {
-			content = await readFile(path, "utf8");
+			content = await readFile(slot.path, "utf8");
 		} catch {
 			// A report that cannot be read back is no report: a display never takes a run down (design
 			// Decision 2), and the save's own notice has already named the destination.
 			return undefined;
 		}
-		pi.appendEntry<VerifyReportTranscriptData>(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE, { path, content });
+		// The digest is built here, at display, from the body just read back — not at the save, which does
+		// not know what will be displayed (design Decision 4). A report whose sections cannot be read gets
+		// no digest key at all, so its block stays the plain full text it always was.
+		const digest = slot.deep ? buildVerifyDigest(content) : undefined;
+		pi.appendEntry<VerifyReportTranscriptData>(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE, {
+			path: slot.path,
+			content,
+			...(digest === undefined ? {} : { digest }),
+		});
 		return undefined;
 	});
 }
@@ -105,27 +134,47 @@ function boundaryWasAborted(event: unknown): boolean {
 }
 
 /**
- * Draw one report entry: the destination over the whole body, always in full.
+ * Draw one report entry: the destination over its body.
  *
- * `expanded` is ignored — what was asked for is the whole file — and nothing here throws. The host draws
- * an error box for a renderer that does, and a report that cannot be drawn is no reason to take the
- * conversation down with it.
+ * A deep-series entry that carries a digest draws it while folded, and its whole file under the expand
+ * operation; the heading names that operation only in the folded state. Everything else — the default
+ * series, an entry whose report held no readable sections, and a record stored before digests existed —
+ * keeps the plain heading and draws the whole file in every expansion state (spec
+ * 既定の検証も同じ表示規則を使う). Because the host hands a freshly added component its current expansion
+ * state, a block created while already expanded shows the full text from the first draw.
  *
- * The body was escaped at the display rather than in the file: a control character in a report (a stray
- * escape from CLI output the model copied) would otherwise reach the terminal, while the file on disk
- * keeps exactly what was saved (design Decision 2's screen/disk split).
+ * Nothing here throws. The host draws an error box for a renderer that does, and a report that cannot be
+ * drawn is no reason to take the conversation down with it.
+ *
+ * Both bodies are escaped at the display rather than in the file: a control character in a report (a
+ * stray escape from CLI output the model copied) would otherwise reach the terminal, while the file on
+ * disk keeps exactly what was saved (design Decision 2's screen/disk split, and Decision 8 for the
+ * digest).
  */
 function renderVerifyReportTranscript(
 	entry: CustomEntry<VerifyReportTranscriptData>,
-	_options: EntryRenderOptions,
+	options: EntryRenderOptions,
 	theme: Theme,
 ): Component | undefined {
 	try {
 		const data = entry.data;
 		const path = typeof data?.path === "string" ? data.path : "";
 		const content = typeof data?.content === "string" ? data.content : "";
+		const digest = typeof data?.digest === "string" ? data.digest : "";
 		const box = new Box(1, 0);
-		box.addChild(new Text(theme.fg("accent", `${VERIFY_REPORT_TRANSCRIPT_HEADING} ${path}`), 0, 0));
+		// The destination is the openspec CLI's answer for a change directory, so it goes through the same
+		// neutralizing as every other external value here — once, shared by the folded and expanded headings
+		// (d-verify1 C-3, design Decision 8). Only the heading text is escaped; the entry keeps the path.
+		const title = `${VERIFY_REPORT_TRANSCRIPT_HEADING} ${escapeTerminalControlChars(path)}`;
+		if (digest !== "" && !options.expanded) {
+			box.addChild(new Text(theme.fg("accent", `${title}${VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX}`), 0, 0));
+			// A report written with CRLF line endings keeps its sections in the digest; escaping them as-is
+			// would print a visible `\x0d` at the end of every line, including inside the paste material of
+			// `### 修正指示` (d-verify1 C-4). The file and the entry keep what they hold.
+			box.addChild(new Markdown(escapeTerminalControlChars(digest.replace(/\r\n/gu, "\n"), { keepNewlines: true }), 0, 0, getMarkdownTheme()));
+			return box;
+		}
+		box.addChild(new Text(theme.fg("accent", title), 0, 0));
 		box.addChild(new Markdown(escapeTerminalControlChars(content, { keepNewlines: true }), 0, 0, getMarkdownTheme()));
 		return box;
 	} catch {

@@ -1,0 +1,61 @@
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  custom-provider.ts, digest-fixture.ts
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+
+
+ RD-PROMPT-VERIFY 深い検証 run 相当
+
+
+ 検証を終えました。保存に成功しました。 RD-DEEP-ANSWER-LAST
+
+ 検証レポート /tmp/rd-fixture/d-verify1.md（展開操作で全文）
+ ### 判定
+
+ - 判定: 不通過。 RD-DIGEST-VERDICT
+
+ - 理由: CRITICAL 1・SPEC 2・WARNING 2・未検証 1。
+
+ - [S-1] 配置の分岐:shared に置く判断が残る。判断: 利用者の判断が要る
+     - 問い: 節の走査は shared と verify のどちらに置くか。 RD-S1-ASK
+     - 選択肢(原文): 1. shared へ移す 2. verify に書き直す
+
+ - C-1 保存前に全文をチャットへ出している
+
+ - S-2 見出しの照合語が 2 箇所にある
+
+ - W-1 次手順の参照が古い
+
+ - W-2 fixture の説明が実装とずれている
+
+ - U-1 再開時の描画
+
+ - SUGGESTION: 2 件
+
+ - 判定に数えない指摘: 1 件
+
+ ### 次の手順
+
+ 1. C-1 を直す。
+ 2. S-1 の利用者の判断を待つ。
+ 3. W-1 と W-2 をレビューする。
+
+ ### 修正指示
+
+ ```text
+   alpha の検証手順 2 を「保存を先に呼ぶ」へ組み替える。 RD-FIX-FENCE-BODY
+ ```
+
+ 以上。 RD-DEEP-REPORT-LAST
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/tmp/rd-project
+↑2 ↓2 0.0%/128k (auto)                                                                                                                                                               fake-model • medium
+

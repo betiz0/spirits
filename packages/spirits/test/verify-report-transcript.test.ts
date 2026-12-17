@@ -20,6 +20,7 @@ import type { EntryRenderOptions, ExtensionContext, SessionEntry, Theme } from "
 import {
 	TOOL_NAME_VERIFY_REPORT_SAVE,
 	STEP_ENTRY_TYPE,
+	VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX,
 	VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
 	VERIFY_REPORT_TRANSCRIPT_HEADING,
 } from "../src/constants.ts";
@@ -36,6 +37,7 @@ import {
 } from "./host/fake-pi.ts";
 import type { AgentMessage } from "../src/types/host.ts";
 import { AUTO_SELECTION, FakePi, fakeCatalog, makeInputEvent, makeSettledEvent } from "./routing/fake-pi.ts";
+import { sessionEntryToContextMessages, SessionManager } from "./pi-runtime/session-manager.ts";
 
 interface Setup {
 	pi: FakePi;
@@ -57,10 +59,12 @@ async function setup(
 		reportFallbackRoot?: () => string;
 		/** The entries `ctx.sessionManager.getBranch()` reports, for a runtime that came back into a session. */
 		branch?: readonly SessionEntry[];
+		/** A host of the case's own, for a runtime whose appends land somewhere else too. */
+		host?: FakePi;
 	} = {},
 ): Promise<Setup> {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-verify-transcript-"));
-	const pi = new FakePi();
+	const pi = overrides.host ?? new FakePi();
 	const routing = registerDualModelRouting(asExtensionApi(pi));
 	registerVerifyReportSaving(asExtensionApi(pi), {
 		phase: routing.phase,
@@ -497,22 +501,108 @@ function bareLayer(pi: FakePi = new FakePi()): FakePi {
 	return pi;
 }
 
-// `expanded` is ignored on purpose: what was asked for is the whole file, so the last line of the report
-// is drawn with the entry closed too, which is the state a transcript is read in.
-test("the renderer draws the destination over the whole body, closed", () => {
+// The deep series' folded state: the extracted digest over a heading naming the operation that reveals
+// the file (spec 深い検証の run 終端ブロックは要点を描く). These entries stand for what a run appended;
+// building the digest from a report is `verify-report-digest.test.ts`, and deciding which run appends one
+// is the flow above.
+const DIGESTED_FULL_TAIL = "末尾の行です（全文専用）。";
+const DIGESTED_FULL_BODY = `# Report\n\n## 判定\n\n- PASS\n\n${DIGESTED_FULL_TAIL}\n`;
+const DIGESTED_SUMMARY_TAIL = "要点の行のみ（digest 専用）。";
+const DIGESTED_SUMMARY = `### 判定\n\n- FAIL — synthetic.\n\n- C-1 something broken here.\n\n${DIGESTED_SUMMARY_TAIL}`;
+const expandedRenderOptions: EntryRenderOptions = { ...renderOptions, expanded: true };
+
+/** A saved report a digest can be built from: the two required sections and one listed item. */
+const REPORT_WITH_SECTIONS = [
+	"### 判定",
+	"**FAIL — synthetic.** the report a digest can be built from.",
+	"",
+	"### 指摘",
+	"",
+	"#### CRITICAL",
+	"- **[C-1] sample finding。**",
+].join("\n");
+
+test("a folded deep-series entry draws its digest under a heading naming the expand operation", () => {
 	// `getMarkdownTheme()` is a proxy over the theme a running session initializes, so a test that draws
 	// one has to initialize it the way the host does before it can be rendered.
 	initTheme(undefined, false);
 	const renderer = rendererOf(bareLayer());
-	const body = "# Report\n\n## 判定\n\n- PASS\n\n末尾の行です。\n";
-	const entry = customEntry(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE, { path: "/work/changes/a/d-verify1.md", content: body }, nextEntryId());
+	const entry = customEntry(
+		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+		{ path: "/work/changes/a/d-verify1.md", content: DIGESTED_FULL_BODY, digest: DIGESTED_SUMMARY },
+		nextEntryId(),
+	);
 
-	const drawn = renderer?.(entry, renderOptions, stubTheme);
-	const lines = drawn?.render(120).join("\n") ?? "";
+	const lines = renderer?.(entry, renderOptions, stubTheme)?.render(120).join("\n") ?? "";
 
 	expect(lines).toContain(VERIFY_REPORT_TRANSCRIPT_HEADING);
 	expect(lines).toContain("/work/changes/a/d-verify1.md");
-	expect(lines).toContain("末尾の行です。");
+	expect(lines).toContain(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX);
+	expect(lines).toContain(DIGESTED_SUMMARY_TAIL);
+	expect(lines).not.toContain(DIGESTED_FULL_TAIL);
+});
+
+// spec シナリオ「TUI は全文を表示する」: the same entry under the expand operation.
+test("the expand operation switches that entry to the whole file", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const entry = customEntry(
+		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+		{ path: "/work/changes/a/d-verify1.md", content: DIGESTED_FULL_BODY, digest: DIGESTED_SUMMARY },
+		nextEntryId(),
+	);
+
+	const lines = renderer?.(entry, expandedRenderOptions, stubTheme)?.render(120).join("\n") ?? "";
+
+	expect(lines).toContain(DIGESTED_FULL_TAIL);
+	expect(lines).not.toContain(DIGESTED_SUMMARY_TAIL);
+	// The suffix named an operation that has already been taken; the expanded heading is the plain one.
+	expect(lines).not.toContain(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX);
+});
+
+// spec シナリオ「描かれる時点で展開されていれば全文を表示する」: `addCustomEntryToChat` hands a freshly
+// created component the current expansion state, so a deep block added while Ctrl+O is already on never
+// draws its digest at all — there is no first paint of the summary to switch away from.
+test("an entry created while already expanded shows the whole file", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const entry = customEntry(
+		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+		{ path: "/work/changes/a/d-verify2.md", content: DIGESTED_FULL_BODY, digest: DIGESTED_SUMMARY },
+		nextEntryId(),
+	);
+
+	const lines = renderer?.(entry, expandedRenderOptions, stubTheme)?.render(120).join("\n") ?? "";
+
+	expect(lines).toContain(DIGESTED_FULL_TAIL);
+	expect(lines).not.toContain(DIGESTED_SUMMARY_TAIL);
+});
+
+// spec シナリオ「既定の検証も同じ表示規則を使う」: the default series never carries a digest, so both
+// expansion states draw the whole file — the rule this change keeps for `verify<N>.md`.
+test("the default verification is under the same rule whatever the expansion state", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const entry = customEntry(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE, { path: "/work/changes/a/verify1.md", content: DIGESTED_FULL_BODY }, nextEntryId());
+
+	for (const options of [renderOptions, expandedRenderOptions]) {
+		const lines = renderer?.(entry, options, stubTheme)?.render(120).join("\n") ?? "";
+		expect(lines).toContain(DIGESTED_FULL_TAIL);
+		expect(lines).not.toContain(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX);
+	}
+});
+
+// A deep-series entry without a digest: the report had no readable 判定 or 指摘 section, or the record was
+// stored by a version before digests existed. Both keep the whole text, as they did before this change.
+test("digest-less records keep the whole body, closed included", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const entry = customEntry(VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE, { path: "/work/changes/a/d-verify9.md", content: DIGESTED_FULL_BODY }, nextEntryId());
+
+	const lines = renderer?.(entry, renderOptions, stubTheme)?.render(120).join("\n") ?? "";
+
+	expect(lines).toContain(DIGESTED_FULL_TAIL);
+	expect(lines).not.toContain(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX);
 });
 
 // The file keeps what was saved; only the screen sees the escape. A report that quotes CLI output can
@@ -535,6 +625,74 @@ test("the renderer neutralizes control characters and keeps the body's lines", (
 	expect(rows.filter((row) => row.includes("末尾の行です。")).length).toBe(1);
 });
 
+// The digest is display-made Markdown like the file, and while folded it is all the screen gets — so
+// the escaping has to run on it too, not only on the full body (design Decision 8).
+test("the renderer neutralizes control characters in a digest body too", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const entry = customEntry(
+		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+		{
+			path: "/work/a/d-verify3.md",
+			content: `# Report\n\nplain file。\n\n${DIGESTED_FULL_TAIL}\n`,
+			digest: "### 判定\n\n- C-1 \u001b[31mred\u001b[0m。\n",
+		},
+		nextEntryId(),
+	);
+
+	const lines = renderer?.(entry, renderOptions, stubTheme)?.render(120).join("\n") ?? "";
+
+	// The host's own markdown theme paints with escape sequences; what must not survive is the digest's.
+	expect(lines).not.toContain("\u001b[31m");
+	expect(lines).toContain("\\x1b[31mred\\x1b[0m");
+	// While folded, the file itself stays off the screen: the escaped rows belong to the digest.
+	expect(lines).not.toContain(DIGESTED_FULL_TAIL);
+	const rows = lines.split("\n");
+	expect(rows.filter((row) => row.includes("\\x1b[31mred")).length).toBe(1);
+});
+
+// The destination is the CLI's answer for a change directory, and a folded heading is the only place the
+// user learns which file this block is: both states escape it once, over the shared title (d-verify1 C-3).
+test("the heading neutralizes a control character in the saved path, folded and expanded", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const dirty = "/work/a\u001b[31md-verify4.md";
+	const entry = customEntry(
+		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+		{ path: dirty, content: DIGESTED_FULL_BODY, digest: DIGESTED_SUMMARY },
+		nextEntryId(),
+	);
+
+	for (const options of [renderOptions, expandedRenderOptions]) {
+		const lines = renderer?.(entry, options, stubTheme)?.render(120).join("\n") ?? "";
+		expect(lines).not.toContain(dirty);
+		expect(lines).toContain("/work/a\\x1b[31md-verify4.md");
+	}
+});
+
+// A CRLF report keeps its sections, and the paste material under `### 修正指示` has to stay pasterable: the
+// folded body normalizes CRLF before the neutralizing, so no visible `\x0d` rides any of its lines while the
+// entry and the file keep what they hold (d-verify1 C-4).
+test("a folded digest of a CRLF report shows no carriage-return escapes", () => {
+	initTheme(undefined, false);
+	const renderer = rendererOf(bareLayer());
+	const crlfDigest = "### 判定\r\n\r\n- FAIL — synthetic.\r\n\r\n### 修正指示\r\n~~~text\r\n  paste line\r\n~~~";
+	const entry = customEntry(
+		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
+		{ path: "/work/a/d-verify5.md", content: `# Report\r\n\r\n${DIGESTED_FULL_TAIL}\r\n`, digest: crlfDigest },
+		nextEntryId(),
+	);
+
+	const lines = renderer?.(entry, renderOptions, stubTheme)?.render(120).join("\n") ?? "";
+
+	expect(lines).not.toContain("\\x0d");
+	expect(lines).toContain("paste line");
+	// Folded, only the digest is drawn: the file's own last line stays off this screen.
+	expect(lines).not.toContain(DIGESTED_FULL_TAIL);
+	// The expanded state keeps its own pre-existing rendering of the file body.
+	expect(renderer?.(entry, expandedRenderOptions, stubTheme)?.render(120).join("\n") ?? "").not.toContain("paste line");
+});
+
 test("a renderer that cannot read its data returns undefined", () => {
 	initTheme(undefined, false);
 	const renderer = rendererOf(bareLayer());
@@ -551,6 +709,108 @@ test("a renderer that cannot read its data returns undefined", () => {
 	);
 
 	expect(renderer?.(hostile, renderOptions, stubTheme)).toBeUndefined();
+});
+
+// ---------------------------------------------------------------------------
+// 3.4 the block is stored display data: no context message, and a restored record redraws it
+// ---------------------------------------------------------------------------
+
+// The same parts `harness-intent-transcript.test.ts` puts together for the intent display: pi's own
+// in-memory session under the fake host, so "no context message" is said by the session's projector
+// rather than repeated back by a double.
+class SessionRecordingHost extends FakePi {
+	readonly session = SessionManager.inMemory("/work");
+
+	override appendEntry(customType: string, data?: unknown): void {
+		super.appendEntry(customType, data);
+		this.session.appendCustomEntry(customType, data);
+	}
+}
+
+/** The branch entries of the report type a real session now carries. */
+function storedOn(session: SessionManager): Array<Extract<SessionEntry, { type: "custom" }>> {
+	return session
+		.getBranch()
+		.filter((entry): entry is Extract<SessionEntry, { type: "custom" }> => entry.type === "custom" && entry.customType === VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE);
+}
+
+// spec シナリオ「別ブロックはモデルのコンテキストに入らない」: the deep run's block lands on the session,
+// and the session's own projection gives the model nothing from it.
+test("a stored report block projects to no context message", async () => {
+	const host = new SessionRecordingHost();
+	const s = await setup("tui", { host });
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		expect((await saveThrough(s, REPORT_WITH_SECTIONS)).isError).toBeUndefined();
+		await runEnded(s, [answer("保存しました。")]);
+		await settleBoundary(s);
+
+		const stored = storedOn(host.session);
+		expect(stored).toHaveLength(1);
+		expect(sessionEntryToContextMessages(stored[0])).toEqual([]);
+		// And the deep record carries its digest beside the body, which is what a redraw reads.
+		expect((stored[0]?.data as { digest?: string }).digest).toContain("- C-1 sample finding。");
+		expect(s.pi.errors).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// spec シナリオ「会話を再開すると記録から描画される」: the entry a resumed session still draws is the one
+// its record carries, and folded it shows the summary — not the file's section structure.
+test("a restored deep record redraws its folded digest", async () => {
+	initTheme(undefined, false);
+	const host = new SessionRecordingHost();
+	const s = await setup("tui", { host });
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		expect((await saveThrough(s, REPORT_WITH_SECTIONS)).isError).toBeUndefined();
+		await runEnded(s, [answer("保存しました。")]);
+		await settleBoundary(s);
+
+		const restored = storedOn(host.session)[0];
+		if (restored === undefined) throw new Error("the session kept no report entry");
+		const lines = rendererOf(bareLayer())?.(restored, renderOptions, stubTheme)?.render(120).join("\n") ?? "";
+		expect(lines).toContain(VERIFY_REPORT_TRANSCRIPT_HEADING);
+		expect(lines).toContain(VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX);
+		// (The markdown theme paints between the list marker and the ID, so the item line is matched
+		// without its dash.)
+		expect(lines).toContain("C-1 sample finding。");
+		// The severity group heading exists only in the file, which the folded state does not draw.
+		expect(lines).not.toContain("CRITICAL");
+	} finally {
+		await s.dispose();
+	}
+});
+
+// Only the deep series gains the summary: the default verification's block keeps the plain whole-file
+// display (spec 既定の検証も同じ表示規則を使う), so the same body run through both windows yields a digested
+// entry for `d-verify1.md` and a digest-less one for `verify1.md`.
+test("only the deep series puts a digest on its block", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep alpha"), s.ctx);
+		expect((await saveThrough(s, REPORT_WITH_SECTIONS)).isError).toBeUndefined();
+		await runEnded(s, [answer("保存しました。")]);
+		await settleBoundary(s);
+
+		const deepEntry = displayed(s.pi)[0];
+		expect(deepEntry?.data).toMatchObject({ path: join(s.dir, "d-verify1.md"), content: REPORT_WITH_SECTIONS });
+		expect((deepEntry?.data as { digest?: string }).digest).toContain("- C-1 sample finding。");
+
+		// The default verification opens its own window and saves the same body.
+		await s.pi.fire("input", makeInputEvent("/opsx-verify alpha"), s.ctx);
+		expect((await saveThrough(s, REPORT_WITH_SECTIONS)).isError).toBeUndefined();
+		await runEnded(s, [answer("保存しました。")]);
+		await settleBoundary(s);
+
+		const blocks = displayed(s.pi);
+		expect(blocks).toHaveLength(2);
+		expect(blocks[1]?.data).toEqual({ path: join(s.dir, "verify1.md"), content: REPORT_WITH_SECTIONS });
+		expect(s.pi.errors).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
 });
 
 // The block is the one part of the verify layer a host can refuse without costing a report: the tool, the

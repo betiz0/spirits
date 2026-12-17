@@ -226,7 +226,7 @@ OpenSpec ワークフローのうち変更レビューと深い検証の 2 ス�
 
 `/opsx-verify` と `/skill:sprt-opsx-verify-deep` の最終レポートを、検証対象として固定された変更のディレクトリ直下へ連番の新規ファイルとして保存し、保存されるまで検証を完了として扱わない。保存手段の公開は検証ステップの開いたあいだだけで、強制はホストの拡張 API だけで行う(OpenSpec 生成のプロンプトに依存しない)。
 
-- **run 終端の画面表示**: 保存手段が成功した run は、その終端(`agent_before_settle`)で保存先ファイルを disk から読み戻し、LLM のコンテキストに入らない session entry として全文を描く(`verify/transcript.ts`。`intent.md` の表示と同じ仕組みで、本文は画面境界で制御文字を無害化し、ファイルは変えない)。TUI 限定で、RPC / print / json では entry を増やさない(RPC と JSON の全文保証はツール結果イベントが運ぶまま、print は保存のみ)。頻度は 1 run に高々 1 本で、同じ run で複数回保存したら最後に保存したファイルを出す。run の区別は識別子では数えない: 窓の**保存受受**(この run が保存した最後の保存先)を保存ツールが書き、`agent_before_settle` が読んで即消費し、`agent_settled` が成果を問わず消す。だから深い検証のようにステップが閉じたあとの run が保存しても、その run の終端に出る。本文がすでに画面へ出ている run では描画しない: spirits の自動保存、中断された run、保存に失敗して理由と本文を表示した run(その run 境界で spirits が同じ本文をフォールバック保存した場合も含む)。保存・連番採番・衝突防止・督促・自動保存・告知の規則は表示の導入で変わらず、表示が失敗しても保存結果と告知は変わらない
+- **run 終端の画面表示**: 保存手段が成功した run は、その終端(`agent_before_settle`)で保存先ファイルを disk から読み戻し、LLM のコンテキストに入らない session entry として本文を描く(`verify/transcript.ts`。`intent.md` の表示と同じ仕組みで、本文は画面境界で制御文字を無害化し、ファイルは変えない)。描く本文は系列で分かれる: 深い検証 (`d-verify<N>.md`) は折り畳み時 (host 既定) に読み戻し本文から機械的に抜き出した要点を描き、展開操作 (Ctrl+O) で保存済みファイルの全文を描く。見出しは折り畳み時のみ「(展開操作で全文)」を添える (`VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX`)。見出しの保存先パスも外部由来として `escapeTerminalControlChars` を一度だけ通し、折り畳みと展開で同じ値を使う。生成時点で既に展開されている entry は最初から全文を描く。既定の検証 (`verify<N>.md`) と要点を持たない旧セッション記録は展開状態にかかわらず全文のまま。要点の構成は 判定 → 「判断: 利用者の判断が要る」SPEC の entry (問いと選択肢の行をそのまま) → CRITICAL・SPEC・WARNING・未検証の 1 件 1 行 (ID と要約。取れなければ ID のみ) → SUGGESTION と判定に数えない指摘の件数 → 次の手順 → `### 修正指示` をフェンスごと原文。判定または指摘の節が無ければ要点を作らず全文を表示する (`verify/digest.ts`)。予算 2500 文字で測るのは要点の合成文だけ (ブロック見出し・保存先パス・修正指示を除く) で、超過は WARNING を件数+ID の 1 行へ統合し、それでも超えれば切らずに出す。正常に終わったレビュー run はさらに、最終回答の後ろに別の要点 entry を 1 本出す (`harness/review/digest.ts`。総評 → 利用者の判断事項 Q (問いと全選択肢) → 指摘の 1 件 1 行 (ID・重大度・「問題」。無ければ ID のみ)。超過は Major・Minor を同一形式の 1 行へ統合。総評または指摘の節が無ければ出さない。review.html を書かない run でも出す。renderer は `expanded` を無視し、見出しの change 名と本文も制御文字を無害化する)。節の読み取りはレビュー HTML と共通 (`shared/markdown-sections.ts`。見出しはフェンスの外側だけで検出し、本文は元の文字列から切る)。TUI 限定で、RPC / print / json では entry を増やさない(RPC と JSON の全文保証はツール結果イベントが運ぶまま、print は保存のみ)。頻度は 1 run に高々 1 本で、同じ run で複数回保存したら最後に保存したファイルを出す。run の区別は識別子では数えない: 窓の**保存受受**(この run が保存した最後の保存先)を保存ツールが書き、`agent_before_settle` が読んで即消費し、`agent_settled` が成果を問わず消す。だから深い検証のようにステップが閉じたあとの run が保存しても、その run の終端に出る。本文がすでに画面へ出ている run では描画しない: spirits の自動保存、中断された run、保存に失敗して理由と本文を表示した run(その run 境界で spirits が同じ本文をフォールバック保存した場合も含む)。保存・連番採番・衝突防止・督促・自動保存・告知の規則は表示の導入で変わらず、表示が失敗しても保存結果と告知は変わらない
 - **層**: `packages/spirits/src/verify/` は `spirits:verify` 層として [`docs/architecture/convention-registry.md`](architecture/convention-registry.md) に登記し、依存先の許可向きは正本の層表が正である(`spirits:routing` への依存は実行中ステップを読むみの参照)。run 終端のブロックは `Box` / `Text` / `Markdown` を描くため、`verify` は `host:pi-coding-agent` に加えて `host:pi-tui` も許可される(`pi-coding-agent` はこれらを再 export しない)
 
 ### 4.9 塊に分けた apply(`commands/apply-*.ts`)
@@ -298,7 +298,8 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  ├─ index.ts           拡張エントリ(registerTool 等)
 │     │  ├─ shared/            兄弟層が 1 つの定義を読む共有部 (`spirits:shared`)
 │     │  │  ├─ intent-document.ts intent.md の節の切り出し・フェンス規則・改版標識のダイジェスト
-│     │  │  └─ change-root-answer.ts openspec の change ディレクトリ応答の型
+│     │  │  ├─ change-root-answer.ts openspec の change ディレクトリ応答の型
+│     │  │  └─ markdown-sections.ts フェンス対応の節走査とレビュー報告の Q・R 読み取り
 │     │  ├─ commands/       入力面の登録 (role・clear・completion・intent-apply・apply)
 │     │  │  ├─ apply-run.ts    `/spirits-apply` の塊ループ (§4.9)
 │     │  │  ├─ apply-chunk.ts  tasks.md の `## 番号.` グループと塊の選択
@@ -319,6 +320,8 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  │  ├─ messages.ts     ブロック理由の行き先
 │     │  │  ├─ metrics.ts      verdict / category 集計
 │     │  │  └─ register.ts     tool_call フック(記録・誘導・再分類)
+│     │  ├─ verify/            検証レポートの保存と run 終端ブロック (`spirits:verify`)
+│     │  │  └─ digest.ts       深い検証の読み戻し本文から要点を機械的に抜き出す
 │     │  ├─ harness/
 │     │  │  ├─ install.ts      配線(registerTool / before_agent_start)
 │     │  │  ├─ intent/prompt.ts propose の run に足す意図の節
@@ -326,6 +329,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  │  ├─ intent/target.ts  表示と意図編集 HTML が同じ intent.md を読む追跡器
 │     │  │  ├─ intent/html.ts    intent.md から意図編集 HTML を組み立て propose の後に書く
 │     │  │  ├─ intent/paste.js   貼り付け用の文を組み立てるブラウザ側の実体
+│     │  │  ├─ review/digest.ts  レビュー報告から run 終端の要点 entry と renderer を作る
 │     │  │  ├─ review/html.ts    レビュー結果から review.html を組み立て review の run の後に書く
 │     │  │  ├─ review/paste.js   修正用の文を組み立てるブラウザ側の実体
 │     │  │  ├─ memory.ts       note / メモリ要約

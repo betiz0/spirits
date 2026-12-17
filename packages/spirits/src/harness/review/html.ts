@@ -40,12 +40,20 @@ import {
 	REVIEW_TEMPLATE_NOTHING,
 	REVIEW_STEP_NAME,
 	REVIEW_SUPPLEMENT_LABEL,
+	REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE,
 	REVIEW_TARGET_UNRESOLVED_NOTICE,
 	REVIEW_TEMPLATE_CONSTRAINTS,
 	REVIEW_TEMPLATE_MECHANICAL_HEADING,
 	REVIEW_UPDATE_COMMAND,
 } from "../../constants.ts";
 import { intentHtmlNoticeWithUrls } from "../../shared/intent-html-serving.ts";
+import {
+	parseMechanicalFindings,
+	parseReviewQuestions,
+	type ReviewFinding,
+	type ReviewQuestion,
+} from "../../shared/markdown-sections.ts";
+import { buildReviewDigest, renderReviewDigestTranscript, type ReviewDigestTranscriptData } from "./digest.ts";
 import { readRegularTextFile, writeRegularFile } from "../../shared/regular-file.ts";
 import { lastAssistantText } from "../../shared/run-answer.ts";
 import type { ChangeRootAnswer } from "../../shared/change-root-answer.ts";
@@ -54,219 +62,6 @@ import pasteSource from "./paste.js" with { type: "text" };
 
 /** The boundary outcome that says a run finished on its own terms rather than being stopped or failing. */
 const AGENT_OUTCOME_COMPLETED = "completed";
-
-/** The section the questions live in, as the review skill writes it. */
-const QUESTION_SECTION = "## 利用者の判断事項";
-
-/** The section the findings live in, as the review skill writes it. */
-const FINDING_SECTION = "## 指摘";
-
-/** A question or finding heading: `### [Q-3] …` / `### [R-1] …`, and nothing shallower or deeper. */
-const ITEM_HEADING = /^### \[([QR]-\d+)\]\s*(.*)$/u;
-
-/** One option line of a question, as SKILL.md 1.3 fixes the form: `1. <name>: <description>`. */
-const OPTION_LINE = /^[ \t]*\d+[.)]\s+(.*)$/u;
-
-/** The `- 選択肢:` heading, which is the only field whose lines are read as options. */
-const OPTION_FIELD_HEAD = /^[ \t]*-\s*選択肢\s*[:：]/u;
-
-/** The verdict that puts a finding in the mechanical list, matched whole so that 「要判断（機械的に決められない）」 stays a decision. */
-const MECHANICAL_VERDICT = "機械的";
-
-/** Opens a fenced block: up to three spaces, then three or more backticks or tildes (an info string may follow). */
-const FENCE_START = /^[ \t]{0,3}(`{3,}|~{3,})/u;
-
-/** Closes a fenced block: the same character, at least as long, with nothing but spaces on the line. */
-const FENCE_END = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/u;
-
-/**
- * What a question holds, as the page shows it and as `paste.js` reads it back.
- *
- * Deliberately not exported: nothing outside this file names these two shapes (design Decision 1), so the
- * page's structure stays one module's business instead of a surface a second reader could branch on.
- */
-interface ReviewQuestion {
-	/** The heading's own number, e.g. `Q-1`. */
-	readonly id: string;
-	/** The rest of its heading line, which names the finding it was raised for. */
-	readonly title: string;
-	/** The question itself, from `- 問い:`. */
-	readonly ask: string;
-	/** The facts to weigh, from `- 判断材料:`. May be empty. */
-	readonly rationale: string;
-	/** The reviewer's recommendation, from `- 推奨:`. Display only, never a pre-selected choice. */
-	readonly recommendation: string;
-	/** The numbered options, empty for a question whose options do not hold the fixed form. */
-	readonly options: readonly { name: string; description: string }[];
-}
-
-/** One mechanical finding, listed so the update text can carry it without opening the review again. */
-interface ReviewFinding {
-	/** The heading's own number, e.g. `R-2`. */
-	readonly id: string;
-	/** The severity from its heading line, before the viewpoint code. */
-	readonly severity: string;
-	/** The `- 対象:` line. */
-	readonly target: string;
-	/** The `- 修正の方向性:` line. */
-	readonly direction: string;
-}
-
-/** Where one line of a block's field goes: the key is the text before the first colon. */
-const FIELD_HEAD = /^\s*-\s*([^:：]+)[:：]\s*(.*)$/u;
-
-/** Whether `line` ends the fence `opened` opened: the same character, at least as long, nothing else on it. */
-function closesFence(line: string, opened: string): boolean {
-	const marker = FENCE_END.exec(line)?.[1];
-	if (marker === undefined) return false;
-	return (marker[0] ?? "") === (opened[0] ?? "") && marker.length >= opened.length;
-}
-
-/**
- * The lines of a document that are outside a fenced block, each with its heading rank.
- *
- * A `### [Q-9]` quoted inside a fenced example is content, not a question (spec 判断事項の質問形式), and so
- * is a `## 指摘` written in a quoted report. Both fence markers count — backticks and tildes — because the
- * reports quote Markdown that uses either, and an unrecognized opener would read its contents as headings.
- * A line of the same character, at least as long, with up to three leading spaces and trailing ones ends the
- * run of content, so the headings after a quoted block are read again.
- *
- * Lines are cut at LF and CRLF alike. A `\r` left behind by an LF-only split keeps every end-anchored pattern —
- * the closing fence above all — from matching, and an unclosed fence then swallows the real items that follow
- * a quote, which is how a CRLF report loses the Q and R blocks after its quoted examples.
- */
-function contentLines(markdown: string): { line: string; rank: number }[] {
-	const out: { line: string; rank: number }[] = [];
-	let fence: string | undefined;
-	for (const line of markdown.split(/\r?\n/u)) {
-		if (fence !== undefined) {
-			if (closesFence(line, fence)) fence = undefined;
-			continue;
-		}
-		const opened = FENCE_START.exec(line)?.[1];
-		if (opened !== undefined) {
-			fence = opened;
-			continue;
-		}
-		const rank = /^#{1,6}/u.exec(line)?.[0].length ?? 0;
-		out.push({ line, rank });
-	}
-	return out;
-}
-
-/** The lines of one `##` section of a review report, its heading excluded. */
-function sectionLines(markdown: string, heading: string): string[] {
-	const out: string[] = [];
-	let inside = false;
-	for (const { line, rank } of contentLines(markdown)) {
-		if (rank === 2) {
-			inside = line.trim() === heading;
-			continue;
-		}
-		if (inside) out.push(line);
-	}
-	return out;
-}
-
-/** The `- <key>: value` fields of one block, in the order they appear. */
-function fields(lines: readonly string[]): Map<string, string> {
-	const found = new Map<string, string>();
-	for (const line of lines) {
-		const head = FIELD_HEAD.exec(line);
-		if (head?.[1] !== undefined && !found.has(head[1])) found.set(head[1], (head[2] ?? "").trim());
-	}
-	return found;
-}
-
-/** The blocks of a section, keyed by their `### [X-n]` heading. */
-function blocks(markdown: string, heading: string): { id: string; title: string; lines: string[] }[] {
-	const found: { id: string; title: string; lines: string[] }[] = [];
-	let current: { id: string; title: string; lines: string[] } | undefined;
-	for (const line of sectionLines(markdown, heading)) {
-		const named = ITEM_HEADING.exec(line);
-		if (named?.[1] !== undefined) {
-			current = { id: named[1], title: (named[2] ?? "").trim(), lines: [] };
-			found.push(current);
-			continue;
-		}
-		current?.lines.push(line);
-	}
-	return found;
-}
-
-/** The numbered lines inside one question's `- 選択肢:` field, which is the only place options are read from. */
-function optionTexts(lines: readonly string[]): string[] {
-	const start = lines.findIndex((line) => OPTION_FIELD_HEAD.test(line));
-	if (start < 0) return [];
-	const found: string[] = [];
-	for (const line of lines.slice(start + 1)) {
-		// The next field or the next question closes the list: a numbered line under `- 判断材料:` is a piece
-		// of evidence, not an option to choose (design Decision 5).
-		if (ITEM_HEADING.test(line) || FIELD_HEAD.test(line)) break;
-		const text = OPTION_LINE.exec(line)?.[1];
-		if (text !== undefined) found.push(text);
-	}
-	return found;
-}
-
-/** One option as the review wrote it: `1. <name>: <description>`, with both halves on the line. */
-function parseOption(text: string): { name: string; description: string } | undefined {
-	const split = text.indexOf(":");
-	const colon = split < 0 ? text.indexOf("：") : split;
-	if (colon <= 0) return undefined;
-	const name = text.slice(0, colon).trim();
-	const description = text.slice(colon + 1).trim();
-	if (name === "" || description === "") return undefined;
-	return { name, description };
-}
-
-/**
- * The questions of a review report, in the order it wrote them.
- *
- * A heading is the only thing that opens a block; everything else in the section belongs to the block above
- * it. A question whose `- 選択肢:` field carries no numbered line gets no options, and the page then shows
- * only its free input — an option list in some other shape is a missing list, not a broken page (spec
- * 選択肢が無い Q は自分の案だけ).
- */
-export function parseReviewQuestions(markdown: string): ReviewQuestion[] {
-	return blocks(markdown, QUESTION_SECTION).map((block) => {
-		const held = fields(block.lines);
-		const options: { name: string; description: string }[] = [];
-		for (const text of optionTexts(block.lines)) {
-			const option = parseOption(text);
-			if (option !== undefined) options.push(option);
-		}
-		return {
-			id: block.id,
-			title: block.title,
-			ask: held.get("問い") ?? "",
-			rationale: held.get("判断材料") ?? "",
-			recommendation: held.get("推奨") ?? "",
-			options,
-		};
-	});
-}
-
-/**
- * The findings whose fix needs no decision.
- *
- * `- 判断:` is the gate and it is matched whole: `機械的` is listed, anything else is not — including a
- * hedged verdict such as `要判断（機械的に決められない）`, which says a human has to choose (spec 判断事項の
- * 質問形式 / 機械的な R-n の一覧).
- */
-export function parseMechanicalFindings(markdown: string): ReviewFinding[] {
-	return blocks(markdown, FINDING_SECTION)
-		.filter((block) => (fields(block.lines).get("判断") ?? "") === MECHANICAL_VERDICT)
-		.map((block) => {
-			const held = fields(block.lines);
-			return {
-				id: block.id,
-				severity: (block.title.split("|")[0] ?? "").trim(),
-				target: held.get("対象") ?? "",
-				direction: held.get("修正の方向性") ?? "",
-			};
-		});
-}
 
 /** The one escape a text node needs. */
 function escapeHtml(text: string): string {
@@ -560,7 +355,7 @@ interface ReviewSlot {
 }
 
 /**
- * Write `review.html` when a review run has finished on its terms.
+ * Write `review.html` when a review run has finished on its terms, and put its digest block on the screen.
  *
  * Four boundaries make the write and none of them alone is enough (design Decision 3): `input` names the
  * change the run was asked about, `agent_end` is the only boundary that carries the answer,
@@ -568,8 +363,20 @@ interface ReviewSlot {
  * first point after which nothing more of this run follows. The record is spent by every settle — the ones
  * that write nothing included — so one run buys at most one page, no run spends another's, and an aborted
  * review does not leave its answer behind until the session ends.
+ *
+ * The digest block shares these slots for the same reason (design Decision 7): "this run ended clean with
+ * an answer, in a terminal" is exactly the condition the page waits for, and a second set of listeners
+ * counting runs would break the one-block-per-run rule by doubling the count. The block goes up before the
+ * change name is resolved — a review that never located its target still shows its summary — and it lives
+ * in its own try, so a refused append costs the page nothing and a failed page write costs the block
+ * nothing either.
  */
 export function registerReviewHtml(pi: ExtensionAPI, options: ReviewHtmlOptions): void {
+	// The renderer goes first, as in the verification report's layer: an entry this runtime cannot draw is
+	// never appended. A renderer registration that throws takes the whole optional with it (design
+	// Decision 7), which is how every other layer here behaves.
+	pi.registerEntryRenderer<ReviewDigestTranscriptData>(REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE, renderReviewDigestTranscript);
+
 	/** The runs this layer is watching, keyed by the identifier the routing gave them. */
 	const slots = new Map<string, ReviewSlot>();
 
@@ -626,6 +433,21 @@ export function registerReviewHtml(pi: ExtensionAPI, options: ReviewHtmlOptions)
 		if (slot?.answer === undefined || event.aborted) return undefined;
 		// A page on disk is only worth having to someone sitting at a terminal, and only they can open it.
 		if (ctx.mode !== EXTENSION_MODE_TUI) return undefined;
+		// The summary block first, before any change-name resolving: what the person at the terminal reads
+		// at the run's end does not wait for the page, and a run whose target never resolved still gets it
+		// (spec `opsx-review-digest` / review.html を書かない run でも出る). Its own try: a digest the
+		// runtime refuses to store must not cancel the page below.
+		try {
+			const digest = buildReviewDigest(slot.answer);
+			if (digest !== undefined) {
+				pi.appendEntry<ReviewDigestTranscriptData>(REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE, {
+					changeName: slot.changeName ?? "",
+					digest,
+				});
+			}
+		} catch {
+			// No block, and the page route continues untouched.
+		}
 		try {
 			await writeReviewPage(slot, options, (message) => ctx.ui.notify(message, "info"));
 		} catch {

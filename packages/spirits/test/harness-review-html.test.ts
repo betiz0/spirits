@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExecResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+	REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE,
 	REVIEW_OWN_IDEA_LABEL,
 	REVIEW_SUPPLEMENT_LABEL,
 	REVIEW_STEP_NAME,
@@ -25,7 +26,8 @@ import {
 	REVIEW_TEMPLATE_NOTHING,
 	REVIEW_UPDATE_COMMAND,
 } from "../src/constants.ts";
-import { parseMechanicalFindings, parseReviewQuestions, registerReviewHtml, renderReviewHtml } from "../src/harness/review/html.ts";
+import { registerReviewHtml, renderReviewHtml } from "../src/harness/review/html.ts";
+import { parseMechanicalFindings, parseReviewQuestions } from "../src/shared/markdown-sections.ts";
 import type { IntentStepPhase } from "../src/harness/intent/target.ts";
 import { createIntentHtmlServer } from "../src/harness/intent/serve.ts";
 import { parseChangeRoot } from "../src/verify/change-root.ts";
@@ -34,6 +36,7 @@ import { FakePi, makeInputEvent } from "./routing/fake-pi.ts";
 import {
 	FIXTURE_MECHANICAL,
 	FIXTURE_OPTIONED,
+	FIXTURE_OVERVIEW_LINES,
 	INTENT_FIXTURE,
 	NESTED_FENCE_FIXTURE,
 	REVIEW_FIXTURE,
@@ -499,10 +502,12 @@ async function reviewHarness(
 		mode?: ExtensionContext["mode"];
 		step?: string | undefined;
 		urls?: readonly string[];
+		/** A host of the case's own, for a runtime that behaves differently on one call. */
+		pi?: FakePi;
 	} = {},
 ) {
 	const root = options.cwd ?? (await mkdtemp(path.join(tmpdir(), "spirits-review-html-")));
-	const pi = new FakePi();
+	const pi = options.pi ?? new FakePi();
 	const phase = phaseOf(options.step ?? REVIEW_STEP_NAME);
 	registerReviewHtml(asExtensionApi(pi), {
 		phase,
@@ -776,4 +781,107 @@ test("the page is overwritten on the next review of the same change", async () =
 	// One file, no numbered twin.
 	const names = await readdir(changeRoot);
 	expect(names.sort()).toEqual(["intent.md", "review.html"]);
+});
+
+// ---------------------------------------------------------------------------
+// 3.3 the review digest block, at the same boundaries as the page
+// ---------------------------------------------------------------------------
+
+/** The digest blocks this runtime appended, whatever else it wrote to the session. */
+function digests(pi: FakePi): Array<{ customType: string; data: unknown }> {
+	return pi.entries.filter((entry) => entry.customType === REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE);
+}
+
+// spec opsx-review-digest / 正常終了したレビュー run の終端に要点ブロックを出す. The fixture's answer now
+// carries a `## 総評` section, so every clean named run below lands one summary block keyed to its change.
+test("a clean review leaves one digest block named for its change", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness);
+
+	const blocks = digests(harness.pi);
+	expect(blocks).toHaveLength(1);
+	expect(blocks[0]?.data).toMatchObject({ changeName: "add-one" });
+	const digest = (blocks[0]?.data as { digest?: string }).digest ?? "";
+	// The composed summary, in the builder's own shape: overview, question with its options, findings lines.
+	for (const line of FIXTURE_OVERVIEW_LINES.slice(2)) expect(digest, line).toContain(line);
+	expect(digest).toContain("### [Q-1] R-2");
+	expect(digest).toContain("  1. 既存の待ち受けを共用する: 新しいポートを増やさない");
+	expect(digest).toContain("- R-1 (Blocker)");
+	expect(digest).toContain("- R-3 (Minor)");
+	expect(harness.pi.errors).toEqual([]);
+});
+
+// spec opsx-review-digest / review.html を書かない run でも出る: both name-less spellings of the input —
+// no first argument at all, and a name followed by a store — end with only the "no target" notice, yet
+// each leaves its digest block behind. Two runs, two blocks, zero pages.
+test("the nameless input and the store-spelled input leave their blocks without a page", async () => {
+	const inputs = [`/skill:${REVIEW_STEP_NAME}`, `/skill:${REVIEW_STEP_NAME} add-one --store other-repo`];
+	let blocks = 0;
+	for (const input of inputs) {
+		const { changeRoot } = await makeChange(INTENT_FIXTURE);
+		const harness = await reviewHarness({ cwd: changeRoot });
+		await reviewRun(harness, { input });
+		expect(await Bun.file(reviewPage(changeRoot)).exists(), input).toBe(false);
+		expect(harness.notices, input).toEqual([{ message: REVIEW_TARGET_UNRESOLVED_NOTICE, type: "info" }]);
+		const own = digests(harness.pi);
+		expect(own, input).toHaveLength(1);
+		// No name was held, so the record has none to carry either.
+		expect((own[0]?.data as { changeName?: string }).changeName, input).toBe("");
+		blocks += 1;
+	}
+	expect(blocks).toBe(2);
+});
+
+// One block per run, not per boundary: the settle that spent the slot leaves nothing for a second one.
+test("the settle of the same run appends a second block not at all", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness);
+	await harness.pi.fire("agent_settled", { type: "agent_settled", aborted: false }, harness.ctx);
+
+	expect(digests(harness.pi)).toHaveLength(1);
+});
+
+// The block is a screen event beside the page: every non-terminal mode keeps its output exactly as it was,
+// and an interrupted, errored, or not-yet-settled run lands nothing.
+test("no mode that has no screen gains a block, and neither does any run that did not end clean", async () => {
+	for (const mode of ["rpc", "print", "json"] as const) {
+		const { changeRoot } = await makeChange(INTENT_FIXTURE);
+		const harness = await reviewHarness({ cwd: changeRoot, mode });
+		harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+		await reviewRun(harness);
+		expect(digests(harness.pi), mode).toEqual([]);
+	}
+	for (const options of [{ outcome: "aborted" as const }, { outcome: "error" as const }, { settled: false }]) {
+		const { changeRoot } = await makeChange(INTENT_FIXTURE);
+		const harness = await reviewHarness({ cwd: changeRoot });
+		harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+		await reviewRun(harness, options);
+		expect(digests(harness.pi), JSON.stringify(options)).toEqual([]);
+	}
+});
+
+// The block's own try: a runtime that refuses appends loses the summary and nothing else. The page is
+// still written, its notice still goes out, and the run does not see an error (design Decision 7).
+test("a host that refuses the append still writes the page and says so once", async () => {
+	class AppendRefusingHost extends FakePi {
+		override appendEntry(): void {
+			throw new Error("the runtime refused the block");
+		}
+	}
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	const harness = await reviewHarness({ cwd: changeRoot, pi: new AppendRefusingHost() });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness);
+
+	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(true);
+	expect(harness.notices).toHaveLength(1);
+	expect(digests(harness.pi)).toEqual([]);
+	expect(harness.pi.errors).toEqual([]);
 });
