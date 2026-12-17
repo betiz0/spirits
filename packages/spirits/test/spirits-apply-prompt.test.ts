@@ -12,10 +12,12 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { APPLY_PROMPT_SECTION } from "../src/constants.ts";
+import type { BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
+import { APPLY_PROMPT_SECTION, FAIL_PATTERN_PROMPT_SECTION, FAIL_PATTERN_STEP_HEADING } from "../src/constants.ts";
 import { registerApplyPrompt } from "../src/commands/apply-prompt.ts";
 import type { ApplyPromptState } from "../src/commands/apply-prompt.ts";
-import { asExtensionApi, fakeBeforeAgentStartEvent } from "./host/fake-pi.ts";
+import { registerFailurePatternPrompt } from "../src/harness/openspec/failure-patterns.ts";
+import { asExtensionApi, fakeBeforeAgentStartEvent, fakeSystemPromptOptions } from "./host/fake-pi.ts";
 import { FakePi } from "./routing/fake-pi.ts";
 import { makeToolContext } from "./support.ts";
 
@@ -50,9 +52,9 @@ function stateFor(changeRoot: string, extra: Partial<ApplyPromptState> = {}): Ap
 	};
 }
 
-async function sectionWith(state: ApplyPromptState | undefined): Promise<string | undefined> {
+async function sectionWith(state: ApplyPromptState | undefined, projectRoot?: () => Promise<string | undefined>): Promise<string | undefined> {
 	const pi = new FakePi();
-	registerApplyPrompt(asExtensionApi(pi), { state: () => state });
+	registerApplyPrompt(asExtensionApi(pi), { state: () => state, ...(projectRoot ? { projectRoot } : {}) });
 	const event = fakeBeforeAgentStartEvent({
 		prompt: "/skill:sprt-opsx-apply add-example",
 		messageType: "user",
@@ -61,6 +63,103 @@ async function sectionWith(state: ApplyPromptState | undefined): Promise<string 
 	await pi.fire("before_agent_start", event, makeToolContext());
 	return event.systemPromptOptions.sections[APPLY_PROMPT_SECTION];
 }
+
+/**
+ * A project root whose `openspec/failure-patterns.md` holds three rows — two bite apply, one only propose.
+ *
+ * The store is the five-field form a re-verification record writes (shared/failure-patterns.ts), and nothing
+ * in the chunk's brief is asked to be inside its own change directory: the project root is a separate place,
+ * resolved by the OpenSpec CLI rather than walked up from `changeRoot`.
+ */
+async function makeProjectWithStore(): Promise<string> {
+	const root = await mkdtemp(path.join(tmpdir(), "spirits-apply-prompt-store-"));
+	dirs.push(root);
+	await mkdir(path.join(root, "openspec"), { recursive: true });
+	await writeFile(
+		path.join(root, "openspec", "failure-patterns.md"),
+		[
+			"# 失敗の型",
+			"",
+			"CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF と CRLF で同じ結果にする | add-intent-edit-html, add-review-html | 2026-12-17",
+			"画面に出す外部由来の文字列 | apply | CLI の出力・パス・名前は、画面や通知に出すすべての経路で escapeTerminalControlChars を通す | verify-save-before-display | 2026-12-16",
+			"spec に書けない実装の意図 | propose | 実装の理由をコードのコメントに置いてから proposal に書く | add-x | 2026-12-15",
+		].join("\n"),
+		"utf8",
+	);
+	return root;
+}
+
+// spec / 失敗の型が固定分に入る — the block is project material, so it sits with the config's context, and a
+// chunk that gets it here is an `opsx-apply` run: the step section stays away (supply once per entry).
+test("the failure patterns of the project come after the context and before intent.md", async () => {
+	const store = await makeProjectWithStore();
+	const section = await sectionWith(stateFor(await makeChange(), { projectContext: "Tech stack: Bun" }), async () => store);
+	expect(section).toBeDefined();
+	const order = [
+		"### Project context",
+		"### Failure patterns",
+		"Check only the patterns that apply to what this change touches.",
+		"- CRLF の改行: 本文を行で扱う処理は、LF と CRLF で同じ結果にする",
+		"- 画面に出す外部由来の文字列: CLI の出力・パス・名前は、画面や通知に出すすべての経路で escapeTerminalControlChars を通す",
+		"### intent.md",
+		"### proposal.md",
+		"## This chunk",
+	];
+	let last = -1;
+	for (const marker of order) {
+		const at = (section ?? "").indexOf(marker);
+		expect(at).toBeGreaterThanOrEqual(0);
+		expect(at).toBeGreaterThan(last);
+		last = at;
+	}
+	// Only the two rows that bite apply, and none of the rest of a row.
+	expect(section).not.toContain("spec に書けない実装の意図");
+	expect(section).not.toContain("2026-12-17");
+	expect(section).not.toContain("add-intent-edit-html");
+});
+
+// spec / 型が無ければブロックを出すない — a project without a store, and one whose rows bite no other stage
+// than apply's selection of nothing, leave the brief exactly as it was.
+test("a project with no store is briefed exactly as before", async () => {
+	const change = await makeChange();
+	const withoutProvider = await sectionWith(stateFor(change, { projectContext: "Tech stack: Bun" }));
+	const empty = await mkdtemp(path.join(tmpdir(), "spirits-apply-prompt-nostore-"));
+	dirs.push(empty);
+	expect(await sectionWith(stateFor(change, { projectContext: "Tech stack: Bun" }), async () => empty)).toBe(withoutProvider);
+	// A store that cannot be read for the location it sits at is the same answer.
+	await mkdir(path.join(empty, "openspec"), { recursive: true });
+	await mkdir(path.join(empty, "openspec", "failure-patterns.md"), { recursive: true });
+	expect(await sectionWith(stateFor(change, { projectContext: "Tech stack: Bun" }), async () => empty)).toBe(withoutProvider);
+});
+
+// spec / 同じ run に別の独立節を入れない, seen from the briefed side: with a chunk brief and the apply step
+// gate both open, only the fixed part carries the patterns.
+test("a chunk with both gates open is supplied once, in its fixed part", async () => {
+	const store = await makeProjectWithStore();
+	const change = await makeChange();
+	const root = async () => store;
+	const pi = new FakePi();
+	const state = stateFor(change, { projectContext: "Tech stack: Bun" });
+	registerApplyPrompt(asExtensionApi(pi), { state: () => state, projectRoot: root });
+	// The step section's own gate: a briefing exists, so the apply step gets nothing of its own.
+	const phase = { step: () => ({ name: "opsx-apply" }) };
+	registerFailurePatternPrompt(asExtensionApi(pi), { phase, projectRoot: root, apply: { briefing: () => state } });
+
+	const event: BeforeAgentStartEvent = fakeBeforeAgentStartEvent({
+		prompt: "/skill:sprt-opsx-apply add-example",
+		messageType: "user",
+		systemPromptOptions: fakeSystemPromptOptions({ sections: {}, cwd: "/work" }),
+	});
+	await pi.fire("before_agent_start", event, makeToolContext());
+	expect(pi.errors).toEqual([]);
+	const brief = event.systemPromptOptions.sections[APPLY_PROMPT_SECTION];
+	expect(brief).toContain("### Failure patterns");
+	// The block is the brief's own English heading, not the step section's Japanese one.
+	expect(brief).not.toContain(FAIL_PATTERN_STEP_HEADING);
+	expect(brief).toContain("- CRLF の改行: ");
+	expect(event.systemPromptOptions.sections[FAIL_PATTERN_PROMPT_SECTION]).toBeUndefined();
+	expect(Object.keys(event.systemPromptOptions.sections)).toEqual([APPLY_PROMPT_SECTION]);
+});
 
 test("the fixed documents come before the variable part", async () => {
 	const section = await sectionWith(stateFor(await makeChange(), { projectContext: "Tech stack: Bun" }));

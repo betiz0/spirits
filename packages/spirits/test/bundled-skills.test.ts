@@ -529,7 +529,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.17"');
+	expect(content).toContain('version: "1.18"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -688,6 +688,45 @@ test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix
 	expect(fixes).toContain("回答の無い項目は直さずに残す");
 	expect(fixes).toContain("git 操作・openspec archive・openspec sync はしない");
 	expect(fixes).not.toContain("利用者が判断済みの SPEC");
+});
+
+// spec `sprt-opsx-verify-deep` / 再検証モードの失敗の型の節 (add-failure-patterns): a re-verification report
+// always carries `### 失敗の型`, one ` | `-separated four-field line per confirmed CRITICAL of the previous
+// report, and the names list handed to a run is only for picking pattern names.
+test("sprt-opsx-verify-deep carries the failure-pattern section in re-verification reports", () => {
+	const body = skillBody("sprt-opsx-verify-deep");
+	// The template holds the section between the verify1 comparison and the next steps (deleting it or
+	// moving it outside that pair fails the scoped lookups).
+	const template = section(body, "## 出力形式", "\n## レポートの保存");
+	expect(section(template, "### verify1 との突き合わせ", "### 次の手順")).toContain("\n### 失敗の型\n");
+	const reported = section(template, "### 失敗の型", "### 次の手順");
+	// Only confirmed CRITICALs: a wrong earlier finding and a change-specific one stay out, and「なし」
+	// is written when nothing applies.
+	expect(reported).toContain("前回の CRITICAL");
+	expect(reported).toContain("誤りだったもの");
+	expect(reported).toContain("起こり得ないもの");
+	expect(reported).toContain("なし");
+	// The four-field ` | ` line ending with the previous report ID; the store's change-name list and date
+	// are filled in by the recording, so the report line never writes them.
+	expect(reported).toContain("` | `");
+	expect(reported).toContain("前回レポートの ID");
+	expect(reported).toContain("change 名一覧と日付は書かない");
+	// Normal-mode reports never carry the section, in both places that say it.
+	expect(reported).toContain("通常モードのレポートにはこの節を入れない");
+	// The re-verification paragraph states the same rules, and the handed names list bounds only the
+	// naming: an existing name is reused as-is, a new one only when nothing matches, and the list is
+	// never evidence for a finding or a verdict (task 4.2).
+	const reverify = section(body, "## 再検証モード", "\n## 重大度");
+	expect(reverify).toContain("「### 失敗の型」の節を常備する");
+	expect(reverify).toContain("解消・未解消・悪化");
+	expect(reverify).toContain("` | `");
+	expect(reverify).toContain("前回レポートの ID");
+	expect(reverify).toContain("change 名一覧と日付は書かず");
+	expect(reverify).toContain("その名前をそのまま使い");
+	expect(reverify).toContain("新しい名前を付ける");
+	expect(reverify).toContain("この節の名前選びにだけ使い、指摘や判定の根拠にはしない");
+	expect(reverify).toContain("「なし」");
+	expect(reverify).toContain("通常モードのレポートにはこの節を入れない");
 });
 
 test("sprt-opsx-verify-deep is hidden from the model-facing skill list", async () => {

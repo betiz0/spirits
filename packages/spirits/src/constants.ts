@@ -1867,6 +1867,75 @@ export const REVIEW_DIGEST_MERGED_GROUP = "Major・Minor";
 export const REVIEW_FINDING_PROBLEM_FIELD = "問題";
 
 // ---------------------------------------------------------------------------
+// Failure patterns (`add-failure-patterns`)
+// ---------------------------------------------------------------------------
+
+/**
+ * File name of the project's failure-pattern store, kept under the `openspec/` directory of the
+ * project root the OpenSpec CLI resolution already gives the verification steps.
+ *
+ * The store is written only by the product's recording (`verify/register.ts` through
+ * `shared/failure-patterns.ts`): a skill and the model never touch it, which is what keeps the deep
+ * verification's read-only guarantee standing except for this one update (spec `failure-patterns` /
+ * 保管ファイルの形式と読み取り, sprt-opsx-verify-deep / 読み取り専用).
+ */
+export const FAIL_PATTERNS_FILE_NAME = "failure-patterns.md";
+
+/**
+ * The section a re-verification report writes its confirmed failure patterns into.
+ *
+ * Real sections only: a `### 失敗の型` quoted inside a fenced template copy is content, the same rule
+ * the review scan applies to a quoted `## 指摘` (`shared/markdown-sections.ts`).
+ */
+export const FAIL_PATTERN_REPORT_SECTION = "### 失敗の型";
+
+/**
+ * The system-prompt section key the failure-pattern supply rides in.
+ *
+ * One key for all four consumers (opsx-propose, sprt-opsx-review-change, opsx-apply without a
+ * briefing, sprt-opsx-verify-deep), so no run carries two pattern sections (design Decision 3).
+ */
+export const FAIL_PATTERN_PROMPT_SECTION = "spirits_failure_patterns";
+
+/** The heading of the supply section a propose / review / apply step's run receives. */
+export const FAIL_PATTERN_STEP_HEADING = "## 失敗の型";
+
+/**
+ * The heading of the failure-pattern block inside an `/spirits-apply` briefing's fixed part.
+ *
+ * The block sits between `### Project context` and `### intent.md`, in English like every other
+ * heading and explanation of the fixed part (spec `spirits-apply` / 指示文と出力の言語); only the stored
+ * pattern names and avoidances keep their original text.
+ */
+export const APPLY_FAIL_PATTERNS_HEADING = "### Failure patterns";
+
+/**
+ * The three cautions placed over supplied patterns, in English for the `/spirits-apply` fixed part.
+ *
+ * They bound what a pattern may ask of a chunk: an inapplicable pattern adds no requirement, task,
+ * test, or finding, and the request's scope and the skill's rules outrank it (intent A4).
+ */
+export const APPLY_FAIL_PATTERNS_CAUTIONS: readonly string[] = [
+	"- Check only the patterns that apply to what this change touches.",
+	"- Do not add requirements, tasks, tests, or findings for a pattern that does not apply.",
+	"- The request's scope and the skill's rules outrank these patterns.",
+];
+
+/**
+ * The one line shown when recording a report into the store failed.
+ *
+ * The interactive form; {@link FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE} is its stderr twin, named the
+ * way the auto-save notices split their two routes. It blames nothing further: the report stands and
+ * the run is not failed by a store that did not move (spec 記録の失敗を 1 行で伝える).
+ */
+export const FAIL_PATTERN_RECORD_FAILED_NOTICE =
+	"spirits: this verification report's failure patterns were not recorded in openspec/failure-patterns.md.";
+
+/** The non-interactive form of {@link FAIL_PATTERN_RECORD_FAILED_NOTICE}. */
+export const FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE =
+	"spirits: failure patterns not recorded in openspec/failure-patterns.md.";
+
+// ---------------------------------------------------------------------------
 // Change name completion (`%` in the input field)
 // ---------------------------------------------------------------------------
 

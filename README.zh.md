@@ -98,7 +98,7 @@ spirits 内置了一组安装后即可使用的技能。启动时会写入 `<age
   - `sprt-architecture-guards` 度量一个 TypeScript 仓库并生成架构规约正本，以及在该仓库的测试运行器中执行的检查。
   - `sprt-opsx-intent` 在 propose 运行中创建新 change 之后、proposal 之前写入 `intent.md`；手动启动时只读取。propose 运行结束时，`intent.md` 的全文会作为 Markdown 条目在 TUI 转录中显示一次（仅 TUI，每个 propose 一次）。propose 正常结束后会在 `intent.md` 同目录写入 `intent.html`，你在浏览器中编辑的全文由 `/spirits-intent-apply` 不经过 LLM 直接写回 `intent.md`。TUI 中可打开写入通知显示的 `http://<ip>:4738/<change>/intent.html`。可用 `SPIRITS_INTENT_HTML_ADDRESS` 和 `SPIRITS_INTENT_HTML_PORT` 设置监听地址和端口，默认值分别为 `0.0.0.0` 和 `4738`。在容器中，显示的 IP 是容器地址；向主机发布端口由 podman 配置。
   - `sprt-opsx-apply` 实现 change 的一个 `## N.` 任务组并报告结果；`/spirits-apply` 按每组一次启动它，块之间用与 `/spirits-clear` 相同的会话边界切断，change 自己的文档和先前块的摘要作为系统提示节传入，不需要重读。
-  - `sprt-opsx-verify-deep` 独立于默认 verify 地对 OpenSpec change 做深度验证 (verify2)。
+  - `sprt-opsx-verify-deep` 独立于默认 verify 地对 OpenSpec change 做深度验证 (verify2)。再验证报告中还带有 `### 失敗の型` 一节：只列本次确认成立的上一轮 CRITICAL（名称、阶段、一句避免方法、上次报告 ID，以 ` | ` 分隔；没有则写 `なし`），普通模式报告没有这一节；这样的报告成功保存后会据此更新项目的失败模式库（见 OpenSpec）。
   - `sprt-opsx-review-change` 在 `/opsx-apply` 开始前评审 OpenSpec change，并就可否开始实现返回 YES/NO。评审正常结束后，spirits 会在该 change 的目录写入 `review.html`(仅交互终端，且仅当技能调用的第一个参数点名了 change)：页面顶部显示当前的 `intent.md` 全文并链接到 `intent.html`，把每个需要用户判断的问题以单选按钮呈现(附“自己的方案”自由输入)，列出机械性的 R-n 条目，并按所选答案生成一条以 `/skill:openspec-update-change <change>` 开头、可复制的修订指令。下次评审会覆盖同名文件。若 intent 页面的监听已在运行，该页面经 `/<change>/review.html` 提供，此时写入通知才带 URL；否则只报路径。
 - 内置技能需要显式启动，例如 `/skill:sprt-architecture-guards`。大多数内置技能带有 `disable-model-invocation: true`，模型不会自动选择；`sprt-opsx-review-change` 是例外，模型可以自动选择。
 - 如果 `<agentDir>/skills/<名称>/` 中存在同名用户技能，则始终优先使用用户版本。pi 采用用户版本并显示冲突警告，内置副本会被跳过。
@@ -117,6 +117,7 @@ spirits 不随带 OpenSpec。它读取机器上已有的东西，并在用户同
 - **关闭**：`SPIRITS_OPENSPEC=0` 停止检测、提示供给和设置问题。其他值保持启用。
 - **遥测**：spirits 自己运行的三条 `openspec` 命令（版本检测、根列表、被同意的 `init`）以 `OPENSPEC_TELEMETRY=0` 运行。由其他层启动的命令，如经宿主 `exec` 的变更名补全，不在此规则内。既不改变 spirits 自身的环境，也不改 OpenSpec 的用户设置。
 - **参数变化 (breaking)**：开头的 `openspec` 现在是启动器自己的子命令。要把那个词交给主机，用分隔符：`spirits -- openspec ...`。
+- **失败模式**：项目可持有 `openspec/failure-patterns.md`，每个模式一行、五个以 ` | ` 分隔的字段——名称、阶段 (propose / review / apply)、一句避免方法、产生它的 change 名、最后出现日期；读不懂的行被跳过而不影响其余行。再验证报告成功保存后，spirits 在 run 完成边界从报告的 `### 失敗の型` 实际节更新它：新名称获得一行，同名行只移动 change 集合与日期，其余行原样不动。技能与模型都不写这个文件，更新失败只是一行提示，绝不损失已存的报告或判定。运行 `opsx-propose`、`sprt-opsx-review-change`、`opsx-apply` 步骤时，系统提示带有按该阶段的选择（最近日期十条，其中至多五条按次数）连同名称、避免方法与三条注意；`/spirits-apply` 的块则把同一选择以英文标题 `Failure patterns` 放进固定部分。深验证只收到全部行的名称清单，用于沿用已有模式名。没有该文件时所有提示保持原样，也没有任何设置项。
 
 ## 验证报告
 

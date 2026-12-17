@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — add-failure-patterns</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — add-failure-patterns</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent: add-failure-patterns
+
+## Anchor
+
+- A1 (依頼): 深い検証で同じ種類の CRITICAL が別の change で繰り返し出ている。これを「失敗の型」としてプロジェクトに溜め、propose・実装前レビュー・apply のときにモデルへ渡して、繰り返しを減らす。
+- A2 (決めたこと 1): 入口は再検証モードのレポートの「### 失敗の型」の節。載せるのは前回 CRITICAL のうち再検証で指摘が正しかったと確かめたものだけ。無ければ「なし」。
+- A3 (決めたこと 3): 保管は openspec/failure-patterns.md。型 1 つを 1 行。書くのは spirits で、スキルとモデルは書かない。
+- A4 (決めたこと 4): 利用は opsx-propose・sprt-opsx-review-change・opsx-apply (/spirits-apply の塊を含む) のステップの間だけ、システムプロンプトの節として渡す。
+- A5 (決めたこと 5): 深い検証のステップには型の名前の一覧だけを渡す。名前選びにだけ使う。
+- A6 (決めたこと 7): このリポジトリの openspec/failure-patterns.md には既定の 3 行を最初から入れる。
+
+## やること
+
+- 同梱スキル sprt-opsx-verify-deep の再検証モードのレポートに「### 失敗の型」の節を加える (A2)。
+- 節の 1 行は型の名前・効く工程 (propose / review / apply の 1 つ以上)・次に避けるための 1 文・前回レポートの ID を決まった形で持つ (決めたこと 2)。
+- 再検証レポートを保存できたとき (ツール保存と自動保存のどちらでも)、その節を読んで openspec/failure-patterns.md を更新する (A3)。新しい名前は行を足す。同じ名前の行は change 名と最後に出た日だけ更新し、避け方と工程は元の行のまま。回数は change 名の数で、同じ change では増えない。更新する行以外は変えない。
+- propose・review・apply (含 /spirits-apply の塊) のステップに、その工程に効く型から最後に出た日が新しい 10 件を取り、回数の多い順に最大 5 件、名前と避け方だけを節として渡す (A4)。3 つの注意を添える。
+- 深い検証のステップには型の名前の一覧だけを渡す (A5)。
+- 記録に失敗したら 1 行で知らせる。レポートの保存と判定に影響させない。ファイルが無ければ何も渡さず、最初の記録のときに作る (決めたこと 6)。
+- このリポジトリの openspec/failure-patterns.md に既定の 3 行を入れる (A6)。
+- 深い検証と同梱スキルを説明する文書 (docs/spirits-design.md、README 各言語版) を実態と一致させる。
+
+## やらないこと
+
+- note()・notes.md・spirits_memory の節は変えない (notes.md の自動整理は別の change)。
+- 型を openspec/config.yaml の rules やテストへ自動で移さない。型を自動で統合・削除しない。
+- 深い検証の判定・重大度・指摘の範囲を変えない。実装前レビューのスキルと OpenSpec 本体のスキルは変えない。
+- 通常モードの深い検証、既定の verify、正常に終わらなかった run、--store を指定した検証では記録しない。
+- run の終わりに出す要点表示に新しい節を加えない。
+- 設定項目・コマンド・新しい層・外部依存・新しい承認の仕組みは足さない。プロジェクトのファイルを渡す扱いは /spirits-apply が openspec/config.yaml の context を渡す今の形に揃える。
+- 通常の使い方で起きない構成のための仕組みとテストは足さない。
+
+## 完了条件
+
+- 再検証レポートを保存すると、新しい型は行が増え、既にある型は change 名と日付だけが更新される。同じ change の 2 回目では回数が増えず、ほかの行は変わらない。
+- 節が無いレポート、「なし」のレポート、通常モードのレポートでは、ファイルが変わらない。
+- 3 つのステップでは決めたこと 4 の順と件数で型が渡り、深い検証では名前だけが渡る。ほかのステップとステップの外ではプロンプトが今と同じになる。
+- ファイルが無いプロジェクトでは、最初の記録まで今と同じ挙動になる。
+- 記録に失敗しても、レポートは今までどおり保存される。
+- 深い検証と同梱スキルを説明している文書 (docs/spirits-design.md、README 各言語版) が実態と一致する。
+- bash scripts/test-clean-env.sh check test と openspec validate add-failure-patterns --strict が通る。
+
+## 未決事項
+
+- failure-patterns.md に決まった形で読めない行があるときの扱い (読み捨てか、記録を止めるか) は依頼で決まっていない。
+- 同じ change の 2 回目の記録で「最後に出た日」を更新するか否かは明記されていない (回数は増えないことだけが既定)。
+- 型名の一致判定 (完全一致か、表記ゆれを吸収するか) は未決。
+
+## 依頼の原文
+
+```text
+add-failure-patterns
+
+## 依頼
+深い検証(sprt-opsx-verify-deep)で、同じ種類の CRITICAL が別の change で繰り返し出ている。これを「失敗の型」としてプロジェクトに溜め、propose・実装前レビュー・apply のときにモデルへ渡して、繰り返しを減らす。
+
+## 決めたこと
+1. 入口: 深い検証の再検証モードのレポートに「### 失敗の型」の節を足す。載せるのは、前回の CRITICAL のうち、再検証で指摘が正しかったと確かめたもの(解消・未解消・悪化のどれでもよい)。前回の指摘が誤りだったものと、その change に固有でほかの change では起こり得ないものは載せない。無ければ「なし」と書く。
+2. 節の中身: 1 件 1 行で、型の名前、効く工程(propose / review / apply の 1 つ以上)、次に避けるための 1 文、前回レポートの ID を決まった形で書く。既にある型に当たるときは、その名前をそのまま使う。当たる型が無いときだけ新しい名前を付ける。
+3. 保管: openspec/failure-patterns.md に、型 1 つを 1 行で置く。書くのは spirits で、スキルとモデルは書かない。書くのは、正常に終わった再検証のレポートを保存できたとき(ツール保存と自動保存のどちらでも)、節を読んで次のとおり更新する。
+   - 新しい名前なら行を足す
+   - 同じ名前の行があれば、change 名と最後に出た日だけを更新する。避け方と工程は元の行のまま残す
+   - 回数は change 名の数とする。同じ change では増えない
+   - 更新する行以外は変えない
+4. 利用: opsx-propose・sprt-opsx-review-change・opsx-apply(/spirits-apply の塊を含む)のステップの間だけ、システムプロンプトの節として渡す。その工程に効く型から、最後に出た日が新しい 10 件を取り、回数の多い順に最大 5 件とする。渡すのは名前と避け方だけにし、次の注意を添える。
+   - この change が触る処理に当てはまる型だけを確かめる
+   - 当てはまらない型のために、要件・タスク・テスト・指摘を足さない
+   - 依頼の範囲とスキルの規則を優先する
+5. 深い検証のステップには、型の名前の一覧だけを渡す。決めたこと 2 の名前選びにだけ使い、指摘や判定の根拠にはしない。
+6. 記録に失敗したら 1 行で知らせる。レポートの保存と判定には影響させない。ファイルが無ければ何も渡さず、最初の記録のときに作る。
+7. このリポジトリの openspec/failure-patterns.md には、過去のレポートで確かめた次の 3 行を最初から入れる。
+   - CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF と CRLF で同じ結果にする | add-intent-edit-html, add-review-html, show-report-digest-at-run-end | 2026-12-17
+   - 画面に出す外部由来の文字列 | propose, review, apply | CLI の出力・パス・名前は、画面や通知に出すすべての経路で escapeTerminalControlChars を通す | verify-save-before-display, add-openspec-bootstrap, show-report-digest-at-run-end | 2026-12-17
+   - ファイルの実体の確認 | propose, review, apply | 利用者のファイルを読み書きする処理は、リンクと通常ファイル以外を区別し、既存の内容を壊さない。shared/regular-file.ts を使う | add-project-role-settings, add-intent-edit-html, serve-intent-html, add-review-html, add-openspec-bootstrap, add-spirits-apply | 2026-12-15
+
+## やらないこと
+- note()・notes.md・spirits_memory の節は変えない(notes.md の自動整理は別の change で行う)
+- 型を openspec/config.yaml の rules やテストへ自動で移さない。型を自動で統合・削除しない
+- 深い検証の判定・重大度・指摘の範囲と、実装前レビューのスキル、OpenSpec 本体のスキルは変えない
+- 通常モードの深い検証、既定の verify、正常に終わらなかった run、--store を指定した検証では記録しない
+- run の終わりに出す要点表示に、新しい節を加えない
+- 設定項目・コマンド・新しい層・外部依存・新しい承認の仕組みは足さない。プロジェクトのファイルを渡すことの扱いは、/spirits-apply が openspec/config.yaml の context を渡している今の形に揃える
+- 通常の使い方で起きない構成のための仕組みとテストは足さない
+
+## 既にあるもの
+- ステップの間だけ節を足す形: packages/spirits/src/harness/intent/prompt.ts、packages/spirits/src/verify/prompt.ts
+- レポートの保存と自動保存: packages/spirits/src/verify/register.ts、save.ts
+- Markdown の節の読み取り(CRLF とフェンスに対応済み): packages/spirits/src/shared/markdown-sections.ts
+- ファイルの読み書き: packages/spirits/src/shared/regular-file.ts
+- 深い検証の B-4 は openspec/ 配下を対象から外しているので、記録による差分は spec 外の変更に数えられない
+
+## 完了条件
+- 再検証レポートを保存すると、新しい型は行が増え、既にある型は change 名と日付だけが更新される。同じ change の 2 回目では回数が増えず、ほかの行は変わらない
+- 節が無いレポート、「なし」のレポート、通常モードのレポートでは、ファイルが変わらない
+- 3 つのステップでは決めたこと 4 の順と件数で型が渡り、深い検証では名前だけが渡る。ほかのステップとステップの外では、プロンプトが今と同じになる
+- ファイルが無いプロジェクトでは、最初の記録まで今と同じ挙動になる
+- 記録に失敗しても、レポートは今までどおり保存される
+- 深い検証と同梱スキルを説明している文書(docs/spirits-design.md、README 各言語版)が実態と一致する
+- bash scripts/test-clean-env.sh check test と openspec validate add-failure-patterns --strict が通る
+
+## タスクの書き方
+git 操作、archive、sync、レビューや深い検証の実行をタスクに入れない。
+```
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`tasks.md` 1.2 / 4.1、`specs/sprt-opsx-verify-deep/spec.md`「再検証モードの失敗の型の節」</div><div class="fix">生成・読み取りタスクにレポートの 4 項目形式を明記し、保管への変換時に固定済み change 名と保存日を入れる（規則 1）。</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`design.md` Decision 4、`tasks.md` 3.1</div><div class="fix">保存時はその run の成功分だけ控え、境界の完了結果と中断なしが揃った時点で、対象・store・モードを確認して各レポートを一度記録する。3.1 で両保存経路、保存直後の中断、エラー、実際の `--store` 指定、後続の正常保存を通し、レポート保存自体のタイミングは変えない（規則 1）。</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`specs/sprt-opsx-verify-deep/spec.md`、`specs/spirits-apply/spec.md`、`proposal.md` What Changes</div><div class="fix">両要件を既存見出しとシナリオを保った `MODIFIED` にし、製品による保管更新と、塊への当該ファイルの供給だけを例外にする。再検証後のファイル不変保証が変わることを proposal に **BREAKING** と明示する（規則 1）。</div></li>
+      <li><code>R-4</code> — Blocker<div class="where">`design.md` Decisions 3 / 5 / 6、`tasks.md` 2.1–3.1</div><div class="fix">読み書きとも既存の OpenSpec CLI 解決が示すプロジェクトルートを基準にし、保存先がフォールバックした場合もルートを変えず、ルート外へ出る経路は開かない計画にする（規則 1）。</div></li>
+      <li><code>R-5</code> — Blocker<div class="where">`design.md` Decision 6、`specs/failure-patterns/spec.md`「保管ファイルの形式と読み取り」「記録の失敗を 1 行で伝える」</div><div class="fix">記録時は不在だけを新規作成扱いにし、読み取れた原本から対象列だけを変えた内容が完全に書けてから置き換える。3.2 では失敗通知に加え、元の保管とレポートが残ることを確認する（規則 3）。</div></li>
+      <li><code>R-6</code> — Blocker<div class="where">`tasks.md` 2.1 / 2.2、`design.md` Decision 3</div><div class="fix">既存の `briefing()` がある run では固定分だけに入れ、通常 apply は独立節だけに入れる。2.2 の検証で両入口の供給が各 1 回であることを確認する（規則 2）。</div></li>
+      <li><code>R-7</code> — Blocker<div class="where">`design.md` Decision 3、`specs/failure-patterns/spec.md`「深い検証のステップには名前の一覧だけ」</div><div class="fix">深い検証には有効な保管行の名前を工程・件数で絞らずに渡し、用途を既存名の再利用と新規命名だけに揃える（規則 1）。</div></li>
+      <li><code>R-8</code> — Blocker<div class="where">`design.md` Decision 3、`tasks.md` 2.1 / 6.1</div><div class="fix">新規ディレクトリを作らず、ハンドラのファイルを登録済みの `src/harness/openspec/` に置く計画へ揃える（規則 2）。</div></li>
+      <li><code>R-9</code> — Blocker<div class="where">`intent.md:12,23`、`intent.html` の編集欄</div><div class="fix">利用者が原文と範囲を変えずに正本の見出しをテンプレートへ揃え、その正本から `intent.html` を再生成する（規則 2）。</div></li>
+      <li><code>R-10</code> — Major<div class="where">`tasks.md` 1.3、`design.md` Decision 4</div><div class="fix">冒頭のモード値と実際の `### 失敗の型` 節のフェンス外の行だけを読むことを 1.3 に明記し、同名見出し・行の引用を使って非記録を確認する（規則 4）。</div></li>
+      <li><code>R-11</code> — Major<div class="where">`specs/failure-patterns/spec.md:62–65`、`tasks.md` 1.2 / 2.1</div><div class="fix">既存の選定ケースを、対象工程に 11 件、11 番目が最多、別工程にも高回数の行がある入力にし、残った 5 件と順序を確認する（規則 4）。</div></li>
+      <li><code>R-12</code> — Major<div class="where">`tasks.md` 1.2 / 5.1</div><div class="fix">1.2 から実ファイルの既定 3 行を確認する作業だけを 5.1 の直後へ移し、移動先のグループ番号で振り直す（規則 4）。</div></li>
+      <li><code>R-13</code> — Major<div class="where">`design.md` Decisions 1 / 3–7、`tasks.md` 2.2</div><div class="fix">塊から選択関数を直接呼び、配線で渡すのは解決済みのプロジェクトルートに限る。残す境界の Decision には、追加しない案、具体的に減る重複、撤回条件を記す（規則 4）。</div></li>
+      <li><code>R-14</code> — Major<div class="where">`proposal.md` Impact、`tasks.md` 2.1–2.2 / 3.1 / 4.2 / 5.2 / 6.1</div><div class="fix">Impact と実装先を揃え、各タスクに実在するテスト・確認コマンドまたは本文の照合箇所を指定する。スキル本文の指示に新たなモデル実行テストは要求しない（規則 2）。</div></li>
+      <li><code>R-15</code> — Major<div class="where">`design.md` Decision 7、`tasks.md` 2.2</div><div class="fix">塊で製品が付ける見出し・注意文は英語、保管された名前と避け方は原文のままと明記する（規則 2）。</div></li>
+      <li><code>R-16</code> — Minor<div class="where">`design.md` Decisions 3 / 5 / 7</div><div class="fix">Decisions 3 / 5 / 7 を、既存の propose 専用ゲート、次の対象 run での読み直し、定数の共有範囲に即した選択肢と理由に揃える（規則 2）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">**実装開始: NO。** `openspec validate --strict` は通過しましたが、レポートの列数、記録するタイミング、保管ファイルの保護、本仕様との矛盾が未解決です。利用者の追加判断は不要です。
+
+## 収集ログ
+
+- OpenSpec `2.4.1`。`status --change add-failure-patterns --json` は `spec-driven`、計画成果物 4 件が `done`。`proposal` → `specs` / `design` → `tasks`。スキーマ別の `instructions` は不要。`list --json` は対象 1 件のみ、実装タスクは **0/13**。並行 delta なし。
+- `planningHome.root`: `/home/betiz/projects/spirits`。`changeRoot`: `openspec/changes/add-failure-patterns/`。`skip_specs` / `retire_capabilities` は未指定。`openspec/config.yaml` に `rules` あり。規約正本は [`docs/architecture/convention-registry.md`](docs/architecture/convention-registry.md)。
+- change 配下の全 9 ファイル（`.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、delta 3 件）を確認。現行 spec は `spirits-apply` と `sprt-opsx-verify-deep` が存在し、`openspec/specs/failure-patterns/spec.md` は不在。関連する `verification-report-saving` と `opsx-intent` も照合した。
+- `packages/spirits/src/` の `verify/{register,save,tool,pin,prompt,change-root,digest}.ts`、`harness/intent/{prompt,html}.ts`、`commands/{apply-prompt,apply-run,intent-apply}.ts`、`index.ts`、`constants.ts`、`shared/{regular-file,markdown-sections,intent-document}.ts`、同梱の深い検証スキルを確認。`saveThroughTool`、`writeRunReport`、`agent_settled`、`before_agent_start`、`planningHome`、`O_NOFOLLOW`、`O_TRUNC`、`ARCH-LAYER-UNKNOWN` を実装・テストから探索した。`packages/spirits/` からの `openspec list --json` も repo ルートを返した。
+- 対象パスの `git log` は記録なし。`ls -l` の更新順は `.openspec.yaml` → `intent.md` → `proposal.md` → 深い検証 delta → 保管 delta → `design.md` → `tasks.md` → apply delta → `intent.html`。以下、成果物のパスは `changeRoot` 相対、`src/` と `test/` は `packages/spirits/` 相対。
+
+## validate結果
+
+報告なし。`openspec validate add-failure-patterns --strict` は終了コード 0。
+
+## 意図からの照合
+
+- **原文 → intent**: Anchor 6 件、やること 8 件、完了条件 7 件は、原文の決定 1〜7 と完了条件から辿れる。日付更新・名前の完全一致・読めない行の扱いは、原文と Decisions 1 / 2 / 8 で方向が決まる。
+- **intent → proposal**: 保管、レポート節、保存後の記録、工程別供給、既定 3 行、失敗通知はいずれも辿れる。範囲外の提案項目はなし。ただし、深い検証にも 10/5 件の上限をかける設計は原文と合わない（R-7）。
+- **行数**: 31 / 60 行。上限超過なし。見出しの形式は R-9。
+
+## 継ぎ目一覧
+
+| # | 継ぎ目 | 種別 | 出典 | 対応する Decision | 関係する規約 ID | 指摘 |
+|---|---|---|---|---|---|---|
+| N-1 | `openspec/failure-patterns.md` の行形式と更新契約 | 境界 | `proposal.md` What Changes、`tasks.md` 1.2 / 5.1 | 1 / 2 / 6 / 8 | なし | R-4、R-5、R-13 |
+| N-2 | 再検証レポートの節から記録処理へ渡す行形式 | 境界 | `tasks.md` 1.3 / 4.1 | 4 / 7 | なし | R-1、R-10、R-13 |
+| N-3 | `src/shared/failure-patterns.ts` | モジュール境界 | `design.md` Decision 3、`tasks.md` 1.2 | 3 | `ARCH-SPIRITS-LAYER` | R-13 |
+| N-4 | `src/harness/failure-patterns/` | ディレクトリ境界 | `design.md` Decision 3、`tasks.md` 2.1 | 3 | `ARCH-LAYER-UNKNOWN` | R-8 |
+| N-5 | `src/harness/failure-patterns/prompt.ts` と `before_agent_start` 購読 | モジュール境界 / 拡張点 | `tasks.md` 2.1 | 3 / 5 | `ARCH-SPIRITS-LAYER`、`ARCH-PI-BOUNDARY` | R-6、R-7、R-13 |
+| N-6 | 保存成功から保管更新への接続 | 境界 | `design.md` Decision 4、`tasks.md` 3.1 | 4 | `ARCH-SPIRITS-LAYER` | R-2、R-13 |
+| N-7 | `index.ts` から塊 briefing への選択関数の注入 | 拡張点 | `design.md` Decision 3、`tasks.md` 2.2 | 3 | `ARCH-SPIRITS-LAYER` | R-13 |
+
+新しい公開抽象型・外部依存・Pi 本体の変更は計画されていない。
+
+## 指摘
+
+### [R-1] Blocker | B4・E3 — レポートと保管の列数が違う
+- 対象: `tasks.md` 1.2 / 4.1、`specs/sprt-opsx-verify-deep/spec.md`「再検証モードの失敗の型の節」
+- 問題: 4.1 が指示する「同じ ` | ` 5 項目形」では、スキルと記録側のどちらかが仕様外の行を扱うことになる。
+- 根拠: N-2。レポートは名前・工程・避け方・前回レポート ID の **4 項目**。保管は前回 ID の代わりに change 名一覧と日付を持つ **5 項目**。
+- 照合先: `intent.md` 原文の決定 2 / 3、`specs/failure-patterns/spec.md:9,27`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 生成・読み取りタスクにレポートの 4 項目形式を明記し、保管への変換時に固定済み change 名と保存日を入れる（規則 1）。
+
+### [R-2] Blocker | C5・D3・F4 — 保存成功では run の正常終了が分からない
+- 対象: `design.md` Decision 4、`tasks.md` 3.1
+- 問題: 保存地点から記録すると、その直後に中断された run も記録される。一方、窓に 1 個の `recorded` を置くと、同じ窓で後から成功した別レポートを落とす。
+- 根拠: N-6。ツール保存は応答中、`writeDeepReport` は `agent_end` で呼ばれ、後から `agent_settled(aborted)` が判定を覆す。ツール成功時の自動保存抑止は既に `modelSaved` が担う。
+- 照合先: `src/verify/register.ts:660–724,906–943,1062–1082`、`openspec/specs/verification-report-saving/spec.md:432–450`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 保存時はその run の成功分だけ控え、境界の完了結果と中断なしが揃った時点で、対象・store・モードを確認して各レポートを一度記録する。3.1 で両保存経路、保存直後の中断、エラー、実際の `--store` 指定、後続の正常保存を通し、レポート保存自体のタイミングは変えない（規則 1）。
+
+### [R-3] Blocker | A3・B6 — `ADDED` だけでは既存の禁止が残る
+- 対象: `specs/sprt-opsx-verify-deep/spec.md`、`specs/spirits-apply/spec.md`、`proposal.md` What Changes
+- 問題: archive 後、保管ファイルを更新・読取する新要件と、それを禁じる現行要件が本仕様で並立する。
+- 根拠: 現行の **`### Requirement: 読み取り専用`** は「新規に保存された検証レポートファイル以外」に差分がないことを求める。現行の **`### Requirement: システムプロンプトの節としての本文供給`** は「文書の読み取りは選択済み change ディレクトリの内側に限る」とする。プロジェクトの保管ファイルはどちらの例外にも入っていない。
+- 照合先: `openspec/specs/sprt-opsx-verify-deep/spec.md:21–32`、`openspec/specs/spirits-apply/spec.md:142–168`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 両要件を既存見出しとシナリオを保った `MODIFIED` にし、製品による保管更新と、塊への当該ファイルの供給だけを例外にする。再検証後のファイル不変保証が変わることを proposal に **BREAKING** と明示する（規則 1）。
+
+### [R-4] Blocker | B5・C3・E2 — 読み書き先がプロジェクト内に閉じていない
+- 対象: `design.md` Decisions 3 / 5 / 6、`tasks.md` 2.1–3.1
+- 問題: プロジェクトルートの取得元と、中間ディレクトリがルート外へ出ない条件が未定義。
+- 根拠: N-1。サブディレクトリから起動しても CLI は repo ルートを返す。また、`readRegularTextFile` / `writeRegularFile` の `O_NOFOLLOW` は末端だけを拒否するため、途中の `openspec/` がルート外を指すと保管先・供給元を限定できない。
+- 照合先: `src/verify/change-root.ts` の CLI 解決、`src/shared/regular-file.ts:17–42,111–121`、`src/commands/apply-prompt.ts:128–154` の中間経路検査。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 読み書きとも既存の OpenSpec CLI 解決が示すプロジェクトルートを基準にし、保存先がフォールバックした場合もルートを変えず、ルート外へ出る経路は開かない計画にする（規則 1）。
+
+### [R-5] Blocker | B5・C3・D3 — 書き込みに失敗しても、既存の内容は戻らない
+- 対象: `design.md` Decision 6、`specs/failure-patterns/spec.md`「保管ファイルの形式と読み取り」「記録の失敗を 1 行で伝える」
+- 問題: 読めない保管を空とみなし、既存ファイルを直接切り詰める計画では、人が加えた行を失い得る。
+- 根拠: N-1。`readRegularTextFile` は不在と読取失敗を同じ `undefined` にする。`writeRegularFile` は本文の書き込みより先に `O_TRUNC` で元のファイルを空にするため、その後の失敗通知では保護できない。
+- 照合先: `src/shared/regular-file.ts:26–43,111–121`、`intent.md` 原文の決定 3 / 6。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 記録時は不在だけを新規作成扱いにし、読み取れた原本から対象列だけを変えた内容が完全に書けてから置き換える。3.2 では失敗通知に加え、元の保管とレポートが残ることを確認する（規則 3）。
+
+### [R-6] Blocker | C5・D3・F4 — `/spirits-apply` の塊に同じ型が二度入る
+- 対象: `tasks.md` 2.1 / 2.2、`design.md` Decision 3
+- 問題: 塊も `opsx-apply` ステップを開くため、ステップ名だけで供給すると独立節と固定 briefing の両方に入る。
+- 根拠: N-5。通常の `/opsx-apply` と塊が起動する `/skill:sprt-opsx-apply` は、同じステップ定義の開始子。
+- 照合先: `src/constants.ts:586,608–613`、`src/commands/apply-run.ts` の `briefing()`、`src/index.ts:370–373`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 既存の `briefing()` がある run では固定分だけに入れ、通常 apply は独立節だけに入れる。2.2 の検証で両入口の供給が各 1 回であることを確認する（規則 2）。
+
+### [R-7] Blocker | B4・E3 — 深い検証が既存名を再利用できない
+- 対象: `design.md` Decision 3、`specs/failure-patterns/spec.md`「深い検証のステップには名前の一覧だけ」
+- 問題: 深い検証にも「同じ 10/5 選定」をかけると、例えば 6 番目の既存名が渡らず、同じ型に別名が付く。要件の「型を 1 件も選ばないときの命名」も、既存名が見つかったときに使うシナリオと逆。
+- 根拠: N-5。原文の件数制限は propose / review / apply 向け。深い検証には既存名をそのまま使わせるため名前一覧を渡す。
+- 照合先: `intent.md` 原文の決定 2 / 4 / 5、`specs/sprt-opsx-verify-deep/spec.md`「既にある型名をそのまま使う」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 深い検証には有効な保管行の名前を工程・件数で絞らずに渡し、用途を既存名の再利用と新規命名だけに揃える（規則 1）。
+
+### [R-8] Blocker | F5 — 新規ディレクトリが所属検査に通らない
+- 対象: `design.md` Decision 3、`tasks.md` 2.1 / 6.1
+- 問題: `harness/` が登録済みでも、新設する `harness/failure-patterns/` は別に検査される。
+- 根拠: N-4。`registry:layer-members` に当該パスは不在。検査は `src/` からファイルまでの中間ディレクトリを列挙して `ARCH-LAYER-UNKNOWN` を報告する。
+- 照合先: `docs/architecture/convention-registry.md:44–73,97–103`、`test/architecture/layers.ts:284–302`、`test/architecture/check.ts:87–92`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 新規ディレクトリを作らず、ハンドラのファイルを登録済みの `src/harness/openspec/` に置く計画へ揃える（規則 2）。
+
+### [R-9] Blocker | 意図照合 — 現在の `intent.html` から改訂できない
+- 対象: `intent.md:12,23`、`intent.html` の編集欄
+- 問題: 「やること」「やらないこと」が別々の第 2 レベル見出しなので、HTML では両者が Anchor 欄に入り、正規の欄は空。貼り付けてもコマンドがディスク上の見出し不一致を理由に拒否する。
+- 根拠: 現行テンプレートは両者を `## やること・やらないこと` の 1 欄に固定し、書き戻し時は受信本文だけでなく原本の見出し順も確認する。
+- 照合先: `openspec/specs/opsx-intent/spec.md:43–57,402–415,521–533`、`src/commands/intent-apply.ts:213–222`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 利用者が原文と範囲を変えずに正本の見出しをテンプレートへ揃え、その正本から `intent.html` を再生成する（規則 2）。
+
+### [R-10] Major | B5・D3 — 再検証の見分け方と引用の検証が弱い
+- 対象: `tasks.md` 1.3、`design.md` Decision 4
+- 問題: モード欄の部分一致と、別名の見出しを使ったテストでは、通常レポートや引用を誤って記録しないことを確かめられない。
+- 根拠: N-2。1.3 は「`再検証` を含む」と `### [C-1]` の引用を指定する。実際に通常モードの後ろに「再検証モードではない」と続く既存レポートがある。また、`sections()` の本文範囲はフェンス内の文字列を含む。
+- 照合先: `openspec/changes/archive/2026-12-08-always-save-deep-verify-report/d-verify4.md:8`、`src/shared/markdown-sections.ts` の `sections` / `contentLines`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 冒頭のモード値と実際の `### 失敗の型` 節のフェンス外の行だけを読むことを 1.3 に明記し、同名見出し・行の引用を使って非記録を確認する（規則 4）。
+
+### [R-11] Major | B4・B5・D3 — 10 件の足切りと工程別選定を検証できない
+- 対象: `specs/failure-patterns/spec.md:62–65`、`tasks.md` 1.2 / 2.1
+- 問題: `6 件以上` のケースを 6 件で実装しても要件上は通るが、日付で最初の 10 件に絞らない実装を検出できない。
+- 根拠: 1.2 の列挙は主に保管のケースで、2.1 は供給先と節の有無を確かめる。期限外の高回数行や他工程の行が除外されることは検証に明記されていない。
+- 照合先: `intent.md` 原文の決定 4。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 既存の選定ケースを、対象工程に 11 件、11 番目が最多、別工程にも高回数の行がある入力にし、残った 5 件と順序を確認する（規則 4）。
+
+### [R-12] Major | D6 — 既定データを作る前に実ファイルの検証を求めている
+- 対象: `tasks.md` 1.2 / 5.1
+- 問題: 1.2 が検証対象に含める「このリポジトリの既定の 3 行」は、5.1 まで存在しない。
+- 根拠: 1.2 が「既定 3 行」の Scenario を指定し、5.1 が `openspec/failure-patterns.md` を作る。
+- 照合先: `specs/failure-patterns/spec.md:12–15`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 1.2 から実ファイルの既定 3 行を確認する作業だけを 5.1 の直後へ移し、移動先のグループ番号で振り直す（規則 4）。
+
+### [R-13] Major | F2・F3 — 判断記録はあるが、継ぎ目を残す条件が足りない
+- 対象: `design.md` Decisions 1 / 3–7、`tasks.md` 2.2
+- 問題: 必要な保管・レポート契約と、なくても動く選択関数の注入が区別されていない。
+- 根拠: N-1〜N-3、N-5〜N-7。ファイル形式の別案や `verify` に置く案はあるが、継ぎ目を足さない案と撤回条件が揃っていない。選択関数には一つの実装しか予定されず、`commands → shared` は既に許可されている。
+- 照合先: `docs/architecture/convention-registry.md` の `registry:layers`、`src/commands/apply-prompt.ts` の既存 shared import。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 塊から選択関数を直接呼び、配線で渡すのは解決済みのプロジェクトルートに限る。残す境界の Decision には、追加しない案、具体的に減る重複、撤回条件を記す（規則 4）。
+
+### [R-14] Major | A5・D2・D4 — 変更対象と検証先が実体に合っていない
+- 対象: `proposal.md` Impact、`tasks.md` 2.1–2.2 / 3.1 / 4.2 / 5.2 / 6.1
+- 問題: 配線・文書作業と一部の完了確認が曖昧で、記載どおりのコマンドでは規約検査も実行されない。
+- 根拠: Impact に `index.ts` と文書 5 件の記載がなく、2.1 はハンドラを「作る」だけで登録を明記しない。`test/commands-apply-*`、`harness-verify-report-*.test.ts` は `test/` に不在。`bun run check` は型・静的検査で、architecture のテストを実行しない。
+- 照合先: `test/spirits-apply-{prompt,run}.test.ts`、`test/verify-report-register.test.ts`、`test/architecture-conventions.test.ts`、両 `package.json` の `scripts`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: Impact と実装先を揃え、各タスクに実在するテスト・確認コマンドまたは本文の照合箇所を指定する。スキル本文の指示に新たなモデル実行テストは要求しない（規則 2）。
+
+### [R-15] Major | C5・E3 — 塊に追加する見出し・説明の言語が未指定
+- 対象: `design.md` Decision 7、`tasks.md` 2.2
+- 問題: 供給節の日本語見出しを塊にもそのまま使うと、塊の見出しと説明を英語で渡す現行要件に反する。
+- 根拠: Decision 7 は `## 失敗の型` を挙げるが、塊側の生成見出しと注意文の言語は区別していない。
+- 照合先: `openspec/specs/spirits-apply/spec.md:134–140`「指示文と出力の言語」。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 塊で製品が付ける見出し・注意文は英語、保管された名前と避け方は原文のままと明記する（規則 2）。
+
+### [R-16] Minor | C1・C5 — Decision の根拠に既存経路と合わない説明がある
+- 対象: `design.md` Decisions 3 / 5 / 7
+- 問題: 先例の説明が実装とずれ、定数配置の判断には代替案がない。
+- 根拠: Decision 3 の「propose/review を扱う」先例は propose 専用。Decision 5 の「同じ run 中に効かない」は、記録を正常終了後に行う計画と合わない。Decision 7 の代替案は不在（探索範囲: Decision 7 全文）。
+- 照合先: `src/harness/intent/prompt.ts:62–75`、`design.md` Decision 4、`openspec/config.yaml` の design rules。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: Decisions 3 / 5 / 7 を、既存の propose 専用ゲート、次の対象 run での読み直し、定数の共有範囲に即した選択肢と理由に揃える（規則 2）。
+
+## 判定に数えない指摘
+
+- [X-1] 別プロセスの記録が同時に重なる場合の完全な排他制御は次の候補。ここでは既存ファイルを失わないこと（R-5）と分け、追加のロック機構までは求めない（参考: Major / まれな構成）。
+
+## 利用者の判断事項
+
+なし。
+
+## 観点チェック
+
+問題なし: A1、A2、A4、A6、B1–B3、B7–B13、C2、C4、D1、D5、D7、E1、F1、F6。既存要件との意味上の衝突は R-3 に記載した。
+
+## 総評
+
+- **Blocker**: R-1〜R-9
+- **判定に数えない指摘**: 1 件
+- **要判断**: なし
+- **継ぎ目**: 7 件。利用者判断に回したものはなし。
+- **実装開始: NO**。先に、レポート形式、正常終了後の記録、保管の境界と書き換え、本仕様との矛盾を直して再レビューする。
+- **未確認事項**: 審査基準の OpenSpec `1.11.0` と CLI `2.4.1` は版が異なる。archive・実装テスト・実機検証は未実行。成果物・コードは変更していない。</pre>
+    <script type="application/json" id="review-data">{"changeName":"add-failure-patterns","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`tasks.md` 1.2 / 4.1、`specs/sprt-opsx-verify-deep/spec.md`「再検証モードの失敗の型の節」","direction":"生成・読み取りタスクにレポートの 4 項目形式を明記し、保管への変換時に固定済み change 名と保存日を入れる（規則 1）。"},{"id":"R-2","severity":"Blocker","target":"`design.md` Decision 4、`tasks.md` 3.1","direction":"保存時はその run の成功分だけ控え、境界の完了結果と中断なしが揃った時点で、対象・store・モードを確認して各レポートを一度記録する。3.1 で両保存経路、保存直後の中断、エラー、実際の `--store` 指定、後続の正常保存を通し、レポート保存自体のタイミングは変えない（規則 1）。"},{"id":"R-3","severity":"Blocker","target":"`specs/sprt-opsx-verify-deep/spec.md`、`specs/spirits-apply/spec.md`、`proposal.md` What Changes","direction":"両要件を既存見出しとシナリオを保った `MODIFIED` にし、製品による保管更新と、塊への当該ファイルの供給だけを例外にする。再検証後のファイル不変保証が変わることを proposal に **BREAKING** と明示する（規則 1）。"},{"id":"R-4","severity":"Blocker","target":"`design.md` Decisions 3 / 5 / 6、`tasks.md` 2.1–3.1","direction":"読み書きとも既存の OpenSpec CLI 解決が示すプロジェクトルートを基準にし、保存先がフォールバックした場合もルートを変えず、ルート外へ出る経路は開かない計画にする（規則 1）。"},{"id":"R-5","severity":"Blocker","target":"`design.md` Decision 6、`specs/failure-patterns/spec.md`「保管ファイルの形式と読み取り」「記録の失敗を 1 行で伝える」","direction":"記録時は不在だけを新規作成扱いにし、読み取れた原本から対象列だけを変えた内容が完全に書けてから置き換える。3.2 では失敗通知に加え、元の保管とレポートが残ることを確認する（規則 3）。"},{"id":"R-6","severity":"Blocker","target":"`tasks.md` 2.1 / 2.2、`design.md` Decision 3","direction":"既存の `briefing()` がある run では固定分だけに入れ、通常 apply は独立節だけに入れる。2.2 の検証で両入口の供給が各 1 回であることを確認する（規則 2）。"},{"id":"R-7","severity":"Blocker","target":"`design.md` Decision 3、`specs/failure-patterns/spec.md`「深い検証のステップには名前の一覧だけ」","direction":"深い検証には有効な保管行の名前を工程・件数で絞らずに渡し、用途を既存名の再利用と新規命名だけに揃える（規則 1）。"},{"id":"R-8","severity":"Blocker","target":"`design.md` Decision 3、`tasks.md` 2.1 / 6.1","direction":"新規ディレクトリを作らず、ハンドラのファイルを登録済みの `src/harness/openspec/` に置く計画へ揃える（規則 2）。"},{"id":"R-9","severity":"Blocker","target":"`intent.md:12,23`、`intent.html` の編集欄","direction":"利用者が原文と範囲を変えずに正本の見出しをテンプレートへ揃え、その正本から `intent.html` を再生成する（規則 2）。"},{"id":"R-10","severity":"Major","target":"`tasks.md` 1.3、`design.md` Decision 4","direction":"冒頭のモード値と実際の `### 失敗の型` 節のフェンス外の行だけを読むことを 1.3 に明記し、同名見出し・行の引用を使って非記録を確認する（規則 4）。"},{"id":"R-11","severity":"Major","target":"`specs/failure-patterns/spec.md:62–65`、`tasks.md` 1.2 / 2.1","direction":"既存の選定ケースを、対象工程に 11 件、11 番目が最多、別工程にも高回数の行がある入力にし、残った 5 件と順序を確認する（規則 4）。"},{"id":"R-12","severity":"Major","target":"`tasks.md` 1.2 / 5.1","direction":"1.2 から実ファイルの既定 3 行を確認する作業だけを 5.1 の直後へ移し、移動先のグループ番号で振り直す（規則 4）。"},{"id":"R-13","severity":"Major","target":"`design.md` Decisions 1 / 3–7、`tasks.md` 2.2","direction":"塊から選択関数を直接呼び、配線で渡すのは解決済みのプロジェクトルートに限る。残す境界の Decision には、追加しない案、具体的に減る重複、撤回条件を記す（規則 4）。"},{"id":"R-14","severity":"Major","target":"`proposal.md` Impact、`tasks.md` 2.1–2.2 / 3.1 / 4.2 / 5.2 / 6.1","direction":"Impact と実装先を揃え、各タスクに実在するテスト・確認コマンドまたは本文の照合箇所を指定する。スキル本文の指示に新たなモデル実行テストは要求しない（規則 2）。"},{"id":"R-15","severity":"Major","target":"`design.md` Decision 7、`tasks.md` 2.2","direction":"塊で製品が付ける見出し・注意文は英語、保管された名前と避け方は原文のままと明記する（規則 2）。"},{"id":"R-16","severity":"Minor","target":"`design.md` Decisions 3 / 5 / 7","direction":"Decisions 3 / 5 / 7 を、既存の propose 専用ゲート、次の対象 run での読み直し、定数の共有範囲に即した選択肢と理由に揃える（規則 2）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- 問い: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- 選んだ選択肢: ${trimmed(option.name)}` : `- 選んだ選択肢: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - 対象: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - 修正の方向性: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

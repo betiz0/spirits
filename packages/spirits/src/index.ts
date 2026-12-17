@@ -45,7 +45,12 @@ import { createApplyOrchestrator } from "./commands/apply-run.ts";
 import { registerChangeNameCompletion } from "./commands/change-completion.ts";
 import { registerManagedCommands } from "./commands/register.ts";
 import { registerBashGuard } from "./guard/register.ts";
-import { createOpenspecChangeRootResolver, parseChangeRoot } from "./verify/change-root.ts";
+import {
+	createOpenspecChangeRootResolver,
+	createOpenspecProjectRootReader,
+	parseChangeRoot,
+	type OpenspecRunner,
+} from "./verify/change-root.ts";
 import { OPENSPEC_CLI_NAME } from "./constants.ts";
 import { registerVerifyReportSaving } from "./verify/register.ts";
 import { registerBundledSkills } from "./harness/bundled-skills/index.ts";
@@ -53,6 +58,7 @@ import { sharedOpenspecDetector } from "./harness/openspec/detect.ts";
 import { registerOpenspecInitPrompt } from "./harness/openspec/init-prompt.ts";
 import { registerOpenspecPromptSupply } from "./harness/openspec/supply.ts";
 import { registerIntentPrompt } from "./harness/intent/prompt.ts";
+import { registerFailurePatternPrompt } from "./harness/openspec/failure-patterns.ts";
 import { registerIntentHtml, renderIntentHtml } from "./harness/intent/html.ts";
 import { DORMANT_INTENT_HTML_SERVER, registerIntentHtmlServing } from "./harness/intent/serve.ts";
 import { registerIntentTranscript } from "./harness/intent/transcript.ts";
@@ -278,18 +284,24 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// import `verify` — they are siblings of it — and this is the one place allowed to join them
 	// (design Decision 7). The runner binds the session's working directory rather than the process's, so a
 	// session opened inside a repository resolves the change the person is looking at.
-	const resolveChangeRoot = createOpenspecChangeRootResolver({
-		run: async (args, timeoutMs) => {
-			try {
-				const answer = await pi.exec(OPENSPEC_CLI_NAME, [...args], { cwd: sessionCwd, timeout: timeoutMs });
-				if (answer.killed) return { kind: "timeout" } as const;
-				if (answer.code !== 0) return { kind: "exit", code: answer.code, stderr: answer.stderr } as const;
-				return { kind: "output", stdout: answer.stdout } as const;
-			} catch {
-				return { kind: "unavailable" } as const;
-			}
-		},
-	});
+	// The session's one openspec process runner, shared by the change roots and the project root below: both
+	// read the same CLI in the same directory, so a store declaration cannot make them disagree about where
+	// the project is (design Decision 3 of `add-failure-patterns`).
+	const runOpenspec: OpenspecRunner = async (args, timeoutMs) => {
+		try {
+			const answer = await pi.exec(OPENSPEC_CLI_NAME, [...args], { cwd: sessionCwd, timeout: timeoutMs });
+			if (answer.killed) return { kind: "timeout" } as const;
+			if (answer.code !== 0) return { kind: "exit", code: answer.code, stderr: answer.stderr } as const;
+			return { kind: "output", stdout: answer.stdout } as const;
+		} catch {
+			return { kind: "unavailable" } as const;
+		}
+	};
+	const resolveChangeRoot = createOpenspecChangeRootResolver({ run: runOpenspec });
+	// Where this session's OpenSpec project is, answered once per load by the same listing the setup offer
+	// reads. It is the only route to the failure-pattern store, which every supplied step and every `/spirits-apply`
+	// chunk reads on request (design Decision 5).
+	const readProjectRoot = createOpenspecProjectRootReader({ run: runOpenspec });
 
 	// One read-only listener is shared by the propose page, `/spirits-intent-apply`, and the review page; its
 	// own optional registration owns the `session_shutdown` subscription, not the page layers' settle
@@ -369,7 +381,7 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// The section the chunks run on, gated on the loop above. It registers after that loop and before the
 	// command surface: on every request the orchestrator's own `before_agent_start` runs first (it is where
 	// a launch gets confirmed and where the brief for that run is set), and the section is what reads it.
-	attempt("the chunked apply section", () => registerApplyPrompt(pi, { state: () => apply?.briefing() }));
+	attempt("the chunked apply section", () => registerApplyPrompt(pi, { state: () => apply?.briefing(), projectRoot: readProjectRoot }));
 
 	// `/spirits-role` and `/spirits-clear` are the command surface of the bundle: they reach the role, the
 	// step, and the conversation through documented host API, so they are registered on every load and
@@ -436,6 +448,13 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 				}),
 			() => {},
 		);
+		// The failure-pattern sections the workflow steps run with. They belong to this layer's switch for the
+		// same reason the supply and the offer do: the store is a file under `openspec/`, so a session without
+		// OpenSpec has nothing to be supplied from. It registers after the apply section, so the chunk that both
+		// could speak to is already briefed when this handler decides to stay quiet about those patterns.
+		attempt("the failure pattern sections", () =>
+			registerFailurePatternPrompt(pi, { phase: routing.phase, projectRoot: readProjectRoot, apply }),
+		);
 	}
 	// `sh` goes to the root tsrepl only. A built-in host function reaches the `rlm` child too, and a
 	// child has no bash to run.
@@ -451,7 +470,9 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// Verification report saving reads the step the routing just updated, so it registers after the
 	// routing — the same ordering the fit gate writes down for its `input` handlers (the verify layer
 	// header names the dependency). Its failure costs the save tool and the nudge, nothing else.
-	optional("verification report saving", () => registerVerifyReportSaving(pi, { phase: routing.phase }), () => {});
+	// The failure-pattern record reads its store through the session's one project-root reader, so the
+	// recording and the supplied steps look at one file (design Decision 3 of `add-failure-patterns`).
+	optional("verification report saving", () => registerVerifyReportSaving(pi, { phase: routing.phase, projectRoot: readProjectRoot }), () => {});
 	// The `%` completion of change names is its own optional layer rather than part of the command
 	// surface, so a host that will not take an autocomplete provider costs the list and not `/spirits-role`
 	// (spec `change-name-completion` / 補完の登録).

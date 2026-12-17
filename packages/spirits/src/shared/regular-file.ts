@@ -43,6 +43,43 @@ export async function readRegularTextFile(filePath: string): Promise<string | un
 	return body?.toString("utf8");
 }
 
+/** What a whole-file update found at a path: nothing there, the text, or something it could not read. */
+export type RegularTextUpdateRead = { kind: "absent" } | { kind: "unreadable" } | { kind: "text"; text: string };
+
+/**
+ * The text of a file a whole-file rewrite is about to replace, telling absence from unreadability.
+ *
+ * {@link readRegularFile} answers the same `undefined` for a file that was never there and for one that is
+ * there and cannot be read, which is enough to supply from but not to write over: a rewrite that treats
+ * every failed read as "new file" takes `O_WRONLY | O_CREAT | O_TRUNC` to a person's file it could not
+ * open for reading — an unreadable store loses its contents in silence (design Decision 6 of
+ * `add-failure-patterns`, spec 既在で読めない保管では元の内容とレポートが残る). So only the answer that says
+ * `absent` — an `ENOENT` on the path itself — is a place where creating is safe. A directory, a symbolic
+ * link, and a file whose bytes would not come all say `unreadable`, and the caller writes nothing over any
+ * of them.
+ */
+export async function readRegularTextFileForUpdate(filePath: string): Promise<RegularTextUpdateRead> {
+	let handle: FileHandle | undefined;
+	try {
+		handle = await open(filePath, fsConstants.O_RDONLY | NO_FOLLOW);
+		const stats = await handle.stat();
+		if (!stats.isFile()) return { kind: "unreadable" };
+		// A body that stops mid-read is a partial original, and merging into a partial original rewrites the
+		// whole file with rows that were never read.
+		const body = await handle.readFile();
+		return { kind: "text", text: body.toString("utf8") };
+	} catch (error) {
+		return absentOrUnreadable(error);
+	} finally {
+		await handle?.close().catch(() => {});
+	}
+}
+
+/** Whether a failed open means nothing stands at the path, or that something there cannot be read. */
+function absentOrUnreadable(error: unknown): RegularTextUpdateRead {
+	return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? { kind: "absent" } : { kind: "unreadable" };
+}
+
 /**
  * Append one line to a regular file, refusing to write through a symbolic link.
  *
@@ -99,6 +136,33 @@ async function readLastByte(handle: FileHandle, size: number): Promise<number | 
 		return read.bytesRead === 1 ? buffer[0] : undefined;
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * Write text to a file that must not exist yet, refusing the path when anything already stands there.
+ *
+ * {@link writeRegularFile} may replace a regular file, which is wrong for a write that started from an
+ * `absent` answer from {@link readRegularTextFileForUpdate}: a file somebody created between that read
+ * and this open is an original the writer never read, and truncating it deletes content nobody asked to
+ * lose (`add-failure-patterns` C-2, design Decision 6). So the creating branch adds `O_EXCL` to the same
+ * safety flags: the open succeeds only while nothing is at the path, and a file, a directory, and a link
+ * alike answer false with nothing written — the same refusal {@link writeRegularFile} gives, so the
+ * caller keeps its one notice line.
+ */
+export async function createRegularFileExclusive(filePath: string, content: string): Promise<boolean> {
+	const handle = await open(
+		filePath,
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | NO_FOLLOW,
+	).catch(() => undefined);
+	if (handle === undefined) return false;
+	try {
+		await handle.writeFile(content, "utf8");
+		return true;
+	} catch {
+		return false;
+	} finally {
+		await handle.close().catch(() => {});
 	}
 }
 

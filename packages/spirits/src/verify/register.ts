@@ -51,6 +51,18 @@
  * is filed as the next number even though the deep step closed long before it. A stopped run therefore does
  * not spend the once-per-verification auto-save, and a continuation the user stops again leaves the mark up.
  *
+ * A report that reached a file is also a candidate for the project's failure-pattern store (design
+ * Decision 4 of `add-failure-patterns`): each run's successful saves — the save tool's and the auto-save's,
+ * the fallback's included — are held until `agent_settled` of a run the host did not stop, where the
+ * re-verification reports' real `### 失敗の型` sections are merged into `openspec/failure-patterns.md` once per
+ * body. Not `agent_before_settle`, which is where the announcements and the nudge live: the host takes an
+ * interruption while that handler is awaited and fires `agent_settled(aborted)` after it, and a settled
+ * boundary can continue the run, so a store written there would keep rows of a run the user stopped — the
+ * before-settle boundary only leaves its verdict for `agent_settled` to weigh. A stopped or errored run
+ * drops what it held, the default verification and a `--store` verification never reach the file, and a
+ * record that cannot happen costs one notice line: no report, announcement, mark, or nudge changes because
+ * of the record.
+ *
  * Two routes end a verification with nothing pinned and nothing saved, and no later answer can fix
  * either: the deep verification does not continue, so a run that settled while still asking which
  * change closes its step, and a session on a physical model ends a verification step whose run never
@@ -66,6 +78,15 @@ import type { AgentEndEvent, ExtensionAPI, ExtensionContext, InputEvent } from "
 import type { AgentActivityOutcome, AgentMessage, SessionEntry, SessionStartReason } from "../types/host.ts";
 import { lastAssistantMessage, lastAssistantText } from "../shared/run-answer.ts";
 import {
+	failurePatternStoreLocation,
+	mergeFailurePatterns,
+	readReportedFailurePatterns,
+	type ReportedFailurePattern,
+} from "../shared/failure-patterns.ts";
+import { createRegularFileExclusive, readRegularTextFileForUpdate, writeRegularFile } from "../shared/regular-file.ts";
+import {
+	FAIL_PATTERN_RECORD_FAILED_NOTICE,
+	FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE,
 	INPUT_SOURCE_EXTENSION,
 	isInteractiveMode,
 	RUN_OUTCOME_ABORTED,
@@ -110,7 +131,12 @@ import {
 	type VerifyTargetState,
 } from "../constants.ts";
 import { parseCommandInput, type RoutingPhase } from "../routing/phase.ts";
-import { createOpenspecChangeNameLister, createOpenspecChangeRootResolver, type ChangeNameLister } from "./change-root.ts";
+import {
+	createOpenspecChangeNameLister,
+	createOpenspecChangeRootResolver,
+	type ChangeNameLister,
+	type ProjectRootReader,
+} from "./change-root.ts";
 import type { AutoSelectOutcome } from "./pin.ts";
 import { createVerifyPin } from "./pin.ts";
 import { registerVerifyTargetPrompt } from "./prompt.ts";
@@ -206,6 +232,16 @@ type DeepReportWrite =
 	| { kind: "refused"; reasons: string[] };
 
 /**
+ * One run's saved report bodies, filed under that run's own verdict for the failure-pattern record
+ * (design Decision 4 of `add-failure-patterns`). Only a finished run's bodies are ever merged; a run
+ * the user stopped or that ended on an error leaves nothing behind, and no body is reflected twice.
+ */
+interface SavedReportRun {
+	readonly bodies: readonly string[];
+	readonly settled: boolean;
+}
+
+/**
  * The open verification context (design Decision 1): what series its reports take, and the facts that
  * belong to that one verification rather than to one of its runs.
  */
@@ -288,6 +324,27 @@ interface SaveWindow {
 	 * (design Decision 4, d-verify1 C-3) — for as long as this window lives, its step's end included.
 	 */
 	failedBodies: Set<string>;
+	/**
+	 * The bodies saved during the run still going, awaiting that run's verdict (design Decision 4 of
+	 * `add-failure-patterns`). Both save routes append here: the save tool's own success and the
+	 * auto-save's write, the fallback's included. `agent_end` files them under its verdict.
+	 */
+	pendingRecords: string[];
+	/**
+	 * The saved bodies of the runs that ended since the last boundary, each filed by `agent_end` under
+	 * its own run's verdict. The boundary that ends a finished run reflects only these into the
+	 * failure-pattern store; an unfinished boundary drops them (spec 終わらなかった run と store 指定では記録しない).
+	 */
+	recordedRuns: SavedReportRun[];
+	/**
+	 * The verdict `agent_before_settle` held for the record, which does not write there.
+	 *
+	 * The host takes an interruption while that handler is awaited and fires `agent_settled(aborted)` after
+	 * it, and a settled boundary can even continue the run — the nudge does exactly that. A store written
+	 * from inside `agent_before_settle` would therefore keep a row of a run the user stopped, with nothing
+	 * to take it back, so the boundary only states its verdict here and `agent_settled` spends the batch.
+	 */
+	pendingRecordKind: RunReportKind | undefined;
 }
 
 export interface VerifyReportDeps {
@@ -311,6 +368,14 @@ export interface VerifyReportDeps {
 	reportFallbackRoot?: () => string;
 	/** Where the non-interactive notices go. Defaults to stderr; stdout keeps its shape. */
 	writeStderr?: (line: string) => void;
+	/**
+	 * Where this session's OpenSpec project is: the failure-pattern store sits under it, and saving a
+	 * re-verification report may record into that file (spec `failure-patterns` /
+	 * 再検証レポートの保存が保管を更新する, design Decision 4 of `add-failure-patterns`). None means the record
+	 * never runs — the store's location has exactly this one source, never a walk-up. A session records at
+	 * the real calendar day of its save, like every other write in this layer.
+	 */
+	projectRoot?: ProjectRootReader;
 }
 
 /** The `--store <id>` / `--store=<id>` option in a command's argument text, if the line named one. */
@@ -412,6 +477,10 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		((line: string): void => {
 			process.stderr.write(`${line}\n`);
 		});
+	// The failure-pattern store's location and its save-day clock (design Decision 4 of
+	// `add-failure-patterns`). A session wired without the reader records nothing, which is what keeps a
+	// layer registered without it — every earlier wiring — exactly the save layer it was.
+	const projectRoot = deps.projectRoot;
 
 	/** One line, mode-split: the TUI hears a notice, a scripted session reads the same fact on stderr. */
 	const tell = (
@@ -538,6 +607,9 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			awaitingContinuation: false,
 			restoredNotice: false,
 			failedBodies: new Set<string>(),
+			pendingRecords: [],
+			recordedRuns: [],
+			pendingRecordKind: undefined,
 		};
 		return saveWindow;
 	};
@@ -688,6 +760,9 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		if (candidate.kind === "settled") window.autoSaved = true;
 		const wrote = await writeDeepReport(window, body, target);
 		window.pending.push({ wrote, body, kind: candidate.kind });
+		// A report that reached a file is a failure-pattern record candidate under this run's own
+		// verdict, whether the change took it or the fallback did (design Decision 4).
+		if (wrote.kind === "written") window.pendingRecords.push(body);
 		// The finished report answers the mark; a version keeps it standing, and so does a version the
 		// destinations refused to take — the next run still owes the verification its report.
 		if (wrote.kind === "written" && candidate.kind === "settled") setMark(window, false);
@@ -714,6 +789,103 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		if (last === undefined || last.kind === "aborted") return;
 		if (last.kind === "settled") window.autoSaved = false;
 		last.kind = "aborted";
+	};
+
+	/** Leave nothing for the failure-pattern record: an unfinished run's saves never reach the store. */
+	const dropSavedReportRecords = (window: SaveWindow): void => {
+		window.pendingRecords = [];
+		window.recordedRuns = [];
+		window.pendingRecordKind = undefined;
+	};
+
+	/**
+	 * Reflect one finished run's saved reports into the project's failure-pattern store (spec
+	 * `failure-patterns` / 再検証レポートの保存が保管を更新する, design Decision 4).
+	 *
+	 * Nothing is ever written at the save: each body was filed under its own run's verdict by `agent_end`,
+	 * an unfinished boundary drops what the window holds, and only a finished run's bodies are read for
+	 * pattern lines — a body whose section is absent, 「なし」-only, or written by a normal-mode report
+	 * carries nothing, and the store is not even opened for it (spec 節が無い・「なし」では変わらない). The
+	 * verification's own gates come next: the deep series (the default verification never records), a
+	 * pinned target, and no store — `--store` を実際に指定した run はどの経路でも呼ばない.
+	 *
+	 * The merge then runs once per body over the text the last merge produced, so an already-recorded name
+	 * moves at most its date, and only the whole result is written back when some row moved — “更新する行以外は変えない”, on disk too.
+	 *
+ * The store is only opened where it is the project's own: {@link failurePatternStoreLocation} refuses an
+	 * `openspec` that resolves outside the resolved root, so a linked directory is never read for supply and
+	 * never written into (spec プロジェクトルート外へ出る経路は無い). And {@link readRegularTextFileForUpdate}
+	 * tells an absent store from one that exists but cannot be read: creating is allowed only for the absent
+	 * one, because `O_WRONLY | O_CREAT | O_TRUNC` over a file whose rows were never read would delete them
+	 * (design Decision 6, spec 既在で読めない保管では元の内容とレポートが残る). And even that creation is
+	 * exclusive (`O_EXCL`): a file that landed at the path after the absent read is another never-read
+	 * original, so the write is refused and costs the same one notice line.
+	 *
+	 * Every failure — a project root this session cannot resolve, a location that leaves the root, an
+	 * original that cannot be read, a refused write — costs one mode-split notice line and nothing else. A
+	 * layer wired without any reader says nothing: it never had a store to reach. The record decides nothing
+	 * the save did not already decide, and it never fails a run.
+	 */
+	const recordSavedFailurePatterns = async (window: SaveWindow, ctx: ExtensionContext): Promise<void> => {
+		const runs = window.recordedRuns;
+		const held = window.pendingRecords;
+		// A body `agent_end` never filed under its own verdict counts only under a boundary that finished the
+		// run. The batch is dropped either way, so a boundary that comes again in the same window records it once.
+		const unfinishedBoundary = window.pendingRecordKind !== undefined && window.pendingRecordKind !== "settled";
+		dropSavedReportRecords(window);
+		if (unfinishedBoundary) return;
+		const bodies: string[] = [];
+		for (const saved of runs) if (saved.settled) bodies.push(...saved.bodies);
+		bodies.push(...held);
+		if (bodies.length === 0) return;
+		if (window.series !== VERIFY_REPORT_AUTO_SAVE_PREFIX) return;
+		const changeName = pin.pinned();
+		if (changeName === undefined || pin.storeId() !== undefined) return;
+		try {
+			const reports: ReportedFailurePattern[][] = [];
+			for (const body of bodies) {
+				const found = readReportedFailurePatterns(body);
+				if (found.length > 0) reports.push(found);
+			}
+			if (reports.length === 0) return;
+			// A reader that cannot answer at this boundary is a record that did not happen, and it is told: the
+			// listing is not pinned as failed, so the next finished run asks again (`add-failure-patterns` C-6).
+			if (projectRoot === undefined) return;
+			const root = await projectRoot();
+			if (root === undefined) {
+				tell(ctx, FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE, FAIL_PATTERN_RECORD_FAILED_NOTICE, "warning");
+				return;
+			}
+			const store = await failurePatternStoreLocation(root);
+			if (store === undefined) {
+				tell(ctx, FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE, FAIL_PATTERN_RECORD_FAILED_NOTICE, "warning");
+				return;
+			}
+			const reading = await readRegularTextFileForUpdate(store);
+			if (reading.kind === "unreadable") {
+				// Something stands here that is not a readable regular file: nothing is created and nothing of it
+				// is replaced, and the record's whole cost is this line.
+				tell(ctx, FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE, FAIL_PATTERN_RECORD_FAILED_NOTICE, "warning");
+				return;
+			}
+			const original = reading.kind === "absent" ? undefined : reading.text;
+			const saveDate = currentFailurePatternSaveDate();
+			let text = original;
+			for (const found of reports) {
+				const merged = mergeFailurePatterns(text, found, changeName, saveDate);
+				if (merged !== undefined) text = merged;
+			}
+			if (text === undefined || text === original) return;
+			// The absent branch creates exclusively: the store may have appeared since {@link
+			// readRegularTextFileForUpdate} said `absent`, and its unknown bytes outrank this record — a collision
+			// writes nothing and costs the one notice line. A read original updates as before.
+			const wrote = original === undefined ? await createRegularFileExclusive(store, text) : await writeRegularFile(store, text);
+			if (!wrote) {
+				tell(ctx, FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE, FAIL_PATTERN_RECORD_FAILED_NOTICE, "warning");
+			}
+		} catch {
+			tell(ctx, FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE, FAIL_PATTERN_RECORD_FAILED_NOTICE, "warning");
+		}
 	};
 
 	/**
@@ -902,7 +1074,9 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	// later, unrelated settle.
 	pi.on("agent_end", async (event: AgentEndEvent) => {
 		if (!wired || saveWindow === undefined) return;
-		saveWindow.answer = {
+		const window = saveWindow;
+		const kind = runReportKind(event.messages);
+		window.answer = {
 			text: lastAssistantText(event.messages),
 			// Routing closes a step that does not continue in its own `agent_settled`, which runs after
 			// this event, so the verification's step is still the running one here — a step a reload
@@ -911,13 +1085,22 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			// The run's own verdict, read off its own final message. A later run's boundary may be the one
 			// that speaks, and the version an unfinished run left must not be announced as finished
 			// (design Decision 17).
-			kind: runReportKind(event.messages),
+			kind,
 		};
 		// The report is written here rather than at the settle boundary (design Decision 16). `agent_end`
 		// is the last point at which the run's answer exists *and* the process is known to be running: a
 		// session killed just after it lost the report and said nothing while only the boundary wrote. The
 		// host awaits this handler, and the compat runner's kill probe measures the death landing here.
 		await writeRunReport();
+		// The failure-pattern record files what this run saved under the verdict its own final message
+		// carries; the boundary that ends a finished run is what reflects those holds into the store
+		// (design Decision 4 of `add-failure-patterns`). An unfinished run's batch freezes unsettled here,
+		// and a stopped run that never reaches a settle boundary is dropped where it is stopped.
+		if (window.pendingRecords.length > 0) {
+			const bodies = window.pendingRecords;
+			window.pendingRecords = [];
+			window.recordedRuns.push({ bodies, settled: kind === "settled" });
+		}
 	});
 
 	pi.on("agent_settled", async (event, ctx) => {
@@ -936,12 +1119,23 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			// A stop rewrites the run's own verdict. Whatever its final message claimed, the user stopped the
 			// run, so what it left is a version and not the finished report: the notice says the stop, the
 			// once-per-verification credit is taken back, and the mark goes up (design Decision 17).
-			if (saveWindow !== undefined) treatRunAsStopped(saveWindow);
+			if (saveWindow !== undefined) {
+				treatRunAsStopped(saveWindow);
+				// A stopped run leaves nothing for the failure-pattern record, frozen or not: its saves are
+				// dropped here whether or not it ever reached a settle boundary (design Decision 4).
+				dropSavedReportRecords(saveWindow);
+			}
 			announceRunReport(ctx, true);
 			// The mark stands whether or not this run left an answer: a stopped run's report is owed by the
 			// next run that ends in this window, including one that answers nothing (design Decision 16). A
 			// window that already has its finished report owes nothing to a later stop (design Decision 17).
 			if (saveWindow !== undefined && owesContinuation(saveWindow, "aborted")) setMark(saveWindow, true);
+		} else if (saveWindow !== undefined) {
+			// The run is over and the host did not say it was stopped: this is where the failure-pattern record
+			// writes, once for what the run saved (design Decision 4 of `add-failure-patterns`). A stop above
+			// dropped the window's holds, an error verdict filed by `agent_end` brings no body, and a body no
+			// `agent_end` filed stays out unless this window's own boundary settled it.
+			await recordSavedFailurePatterns(saveWindow, ctx);
 		}
 		// The routing's handler for the same event ran first, so a step that does not continue is
 		// already closed — the abort path included. The step's end ends the *step*: an un-pinned close
@@ -990,6 +1184,12 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		// runtime only adopted — a reload, a tree move, which is never nudged — saves just the same, and an
 		// obligation that outlived its run files nothing (design Decisions 13, 14).
 		await writeRunReport();
+		// The failure-pattern record only holds this boundary's verdict here (design Decision 4 of
+		// `add-failure-patterns`): the host takes an interruption while this handler is awaited and says so at
+		// `agent_settled` afterwards, and a settled boundary can continue the run — the nudge below does exactly
+		// that. A store written here would keep a row of a run the user stopped, so `agent_settled` spends the
+		// batch instead.
+		saveWindow.pendingRecordKind = boundaryRunKind(event.outcome);
 		// The boundary's own verdict on the run. It is the host's reading of the final assistant message, and
 		// it is what raises the mark for a run that ended on an error the `agent_end` handler could not see —
 		// a run that left no message at all, or a host that ends a run without that event (design Decision 17,
@@ -1063,6 +1263,9 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		const result = await save(body, changeName, prefix, storeId);
 		if (result.kind === "ok" && saveWindow !== undefined) {
 			saveWindow.pendingDisplay = { path: result.path, deep: prefix === VERIFY_REPORT_AUTO_SAVE_PREFIX };
+			// The body joins this run's failure-pattern record candidates; the run's own verdict at its end
+			// decides whether it is ever read (design Decision 4 of `add-failure-patterns`).
+			saveWindow.pendingRecords.push(body);
 		}
 		return result;
 	};
@@ -1147,4 +1350,15 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 /** Whether a person can answer this session: the terminal and the RPC client, not stdout modes. */
 function isInteractive(ctx: ExtensionContext): boolean {
 	return isInteractiveMode(ctx.mode);
+}
+
+/**
+ * The failure-pattern store's save-day default: the local calendar day in its `YYYY-MM-DD` form, which
+ * sorts lexicographically like time (the same form {@link mergeFailurePatterns} requires).
+ */
+function currentFailurePatternSaveDate(): string {
+	const now = new Date();
+	const month = String(now.getMonth() + 1).padStart(2, "0");
+	const day = String(now.getDate()).padStart(2, "0");
+	return `${String(now.getFullYear())}-${month}-${day}`;
 }

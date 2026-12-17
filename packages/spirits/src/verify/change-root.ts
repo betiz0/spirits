@@ -46,6 +46,72 @@ export type ChangeRootResolver = (changeName: string, storeId?: string) => Promi
 export type ChangeNameList = { kind: "ok"; names: string[] } | { kind: "error"; reason: string };
 
 /**
+ * The project root of one `openspec list --json` answer, or nothing when it names none.
+ *
+ * The listing carries the same `root` the setup offer reads to decide whether a tree has an OpenSpec
+ * project at all (`harness/openspec/init-prompt.ts`), so a project root here is the CLI's own verdict —
+ * including a store declaration's, which a hand-made walk-up from a change directory would miss
+ * (design Decision 3 of `add-failure-patterns`). The failure-pattern store lives in this root's
+ * `openspec/` directory.
+ */
+export function parseProjectRoot(stdout: string): string | undefined {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stdout);
+	} catch {
+		return undefined;
+	}
+	if (typeof parsed !== "object" || parsed === null) return undefined;
+	const root = (parsed as { root?: unknown }).root;
+	// A tree with no root answers `null`, and an older listing may hold a bare path.
+	if (typeof root === "string") return root === "" ? undefined : root;
+	if (typeof root !== "object" || root === null) return undefined;
+	const path = (root as { path?: unknown }).path;
+	return typeof path === "string" && path !== "" ? path : undefined;
+}
+
+/** Where this session's OpenSpec project is, or nothing. Resolved at most once by the reader below. */
+export type ProjectRootReader = () => Promise<string | undefined>;
+
+/**
+ * A reader for the session's OpenSpec project root, asked per run and answered once **per answer**.
+ *
+ * The store a workflow step is supplied from sits under that root, and reading it is a per-request file
+ * read (design Decision 5), so the location is resolved once and every later request of the same load
+ * reuses it. Only an answer that named a root is kept: a listing that failed, timed out, or answered
+ * without one is forgotten, because pinning it would cost every later run of the session — including a
+ * finished deep verification whose record then says nothing at all (`add-failure-patterns` C-6, spec
+ * 記録の失敗を 1 行で伝える). While one listing is in flight every request shares it, so a step supplied and a
+ * record asked for at the same moment still cost a single CLI run.
+ */
+export function createOpenspecProjectRootReader(
+	options: { run?: OpenspecRunner; timeoutMs?: number } = {},
+): ProjectRootReader {
+	const run = options.run ?? spawnOpenspec;
+	const timeoutMs = options.timeoutMs ?? OPENSPEC_CLI_TIMEOUT_MS;
+	const ask = async (): Promise<string | undefined> => {
+		try {
+			const result = await run(["list", "--json"], timeoutMs);
+			return result.kind === "output" ? parseProjectRoot(result.stdout) : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	let answer: Promise<string | undefined> | undefined;
+	return () => {
+		if (answer !== undefined) return answer;
+		const pending = ask();
+		answer = pending;
+		// An answer that named nothing is dropped once it came in, unless a newer request already holds the
+		// slot, so the next request lists again. Only a root that was named is kept.
+		void pending.then((root) => {
+			if (root === undefined && answer === pending) answer = undefined;
+		});
+		return pending;
+	};
+}
+
+/**
  * The change names of one resolution: the named store's, or the nearest root's when none is named.
  *
  * A failed CLI run is an error reason, not an empty list: the auto-select of an omitted target has

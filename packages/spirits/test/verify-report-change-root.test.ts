@@ -15,8 +15,10 @@ import {
 import {
 	createOpenspecChangeNameLister,
 	createOpenspecChangeRootResolver,
+	createOpenspecProjectRootReader,
 	parseChangeNames,
 	parseChangeRoot,
+	parseProjectRoot,
 	type OpenspecRun,
 	type OpenspecRunner,
 } from "../src/verify/change-root.ts";
@@ -120,4 +122,54 @@ test("the parsers stand on their own", () => {
 	expect(parseChangeRoot("[]").kind).toBe("error");
 	expect(parseChangeNames('{"changes":[]}')).toEqual([]);
 	expect(parseChangeNames("nope")).toEqual([]);
+});
+
+// The failure-pattern store sits under the project root this listing names, so the supply side has a place
+// to read from without inventing a walk-up of its own (design Decision 3 of `add-failure-patterns`).
+test("the project root comes from the listing's own root, and a tree with none has nothing", () => {
+	expect(parseProjectRoot('{"changes":[],"root":{"path":"/plan","source":"nearest"}}')).toBe("/plan");
+	// The no-root answer the setup offer also tests for, and the shapes that carry no location at all.
+	expect(parseProjectRoot('{"changes":[],"root":null}')).toBeUndefined();
+	expect(parseProjectRoot('{"changes":[]}')).toBeUndefined();
+	expect(parseProjectRoot('{"root":{"path":""}}')).toBeUndefined();
+	expect(parseProjectRoot("nope")).toBeUndefined();
+});
+
+test("the project root reader asks the listing once and keeps the answer", async () => {
+	const { runner, calls } = recordingRunner({ kind: "output", stdout: '{"root":{"path":"/plan"}}' });
+	const readRoot = createOpenspecProjectRootReader({ run: runner });
+
+	expect(await readRoot()).toBe("/plan");
+	expect(await readRoot()).toBe("/plan");
+	expect(calls).toEqual([["list", "--json"]]);
+});
+
+// An answer that named nothing is not kept for the life of the reader (`add-failure-patterns` C-6): the one
+// listing that timed out would cost every later step of the session its pattern section, and a finished
+// deep verification whose record could not find the root would say nothing while being unable to ask again.
+// Only a root that was actually named is kept.
+test("a project root that cannot be read is asked again, and one that is named keeps its answer", async () => {
+	let unavailable = 0;
+	const missing = createOpenspecProjectRootReader({
+		run: async () => {
+			unavailable += 1;
+			return { kind: "unavailable" };
+		},
+	});
+	expect(await missing()).toBeUndefined();
+	expect(await missing()).toBeUndefined();
+	expect(unavailable).toBe(2);
+
+	// A reader whose first listing names no root asks again, and the answer it then gets is the kept one.
+	let calls = 0;
+	const silent = createOpenspecProjectRootReader({
+		run: async () => {
+			calls += 1;
+			return calls === 1 ? { kind: "output", stdout: '{"root":null}' } : { kind: "output", stdout: '{"root":{"path":"/late"}}' };
+		},
+	});
+	expect(await silent()).toBeUndefined();
+	expect(await silent()).toBe("/late");
+	expect(await silent()).toBe("/late");
+	expect(calls).toBe(2);
 });

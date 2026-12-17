@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>intent — add-failure-patterns</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 1rem; color: graytext; }
+      #counter { font-variant-numeric: tabular-nums; }
+      label { display: block; margin: 1.25rem 0 .25rem; font-weight: 600; overflow-wrap: anywhere; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 7rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      #output { min-height: 12rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #counter.warn { color: #b00020; font-weight: 600; }
+      #status { min-height: 1.5rem; }
+    </style>
+  </head>
+  <body>
+    <h1>intent.md — add-failure-patterns</h1>
+    <p>このページは <code>intent.md</code> の写しです。直しているのは正本の方ではなく、出来上がった文をターミナルに貼り付けて書き戻します。</p>
+    <div id="fields">
+      <label for="field-0" data-heading="## Anchor">## Anchor</label>
+      <textarea id="field-0" data-heading="## Anchor" spellcheck="false"></textarea>
+      <label for="field-1" data-heading="## やること・やらないこと">## やること・やらないこと</label>
+      <textarea id="field-1" data-heading="## やること・やらないこと" spellcheck="false"></textarea>
+      <label for="field-2" data-heading="## 完了条件">## 完了条件</label>
+      <textarea id="field-2" data-heading="## 完了条件" spellcheck="false"></textarea>
+      <label for="field-3" data-heading="## 未決事項">## 未決事項</label>
+      <textarea id="field-3" data-heading="## 未決事項" spellcheck="false"></textarea>
+    </div>
+    <p id="counter"></p>
+    <h2>## 依頼の原文</h2>
+    <pre id="request"></pre>
+    <label for="extra">追加の依頼</label>
+    <textarea id="extra" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">貼り付け用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <script type="application/json" id="intent-data">{"changeName":"add-failure-patterns","command":"spirits-intent-apply","shaPrefix":"sha256: ","sha256":"c79b8e894bfb6b2890265fc1dfdab1bbb8cc18eab415ea8d0a1dd12b9a4da085","headings":["## Anchor","## やること・やらないこと","## 完了条件","## 未決事項","## 依頼の原文"],"limit":60,"fenceMin":3,"extraLabel":"追加の依頼","sections":[{"heading":"## Anchor","initial":"\n- A1 (依頼): 深い検証で同じ種類の CRITICAL が別の change で繰り返し出ている。これを「失敗の型」としてプロジェクトに溜め、propose・実装前レビュー・apply のときにモデルへ渡して、繰り返しを減らす。\n- A2 (決めたこと 1): 入口は再検証モードのレポートの「### 失敗の型」の節。載せるのは前回 CRITICAL のうち再検証で指摘が正しかったと確かめたものだけ。無ければ「なし」。\n- A3 (決めたこと 3): 保管は openspec/failure-patterns.md。型 1 つを 1 行。書くのは spirits で、スキルとモデルは書かない。\n- A4 (決めたこと 4): 利用は opsx-propose・sprt-opsx-review-change・opsx-apply (/spirits-apply の塊を含む) のステップの間だけ、システムプロンプトの節として渡す。\n- A5 (決めたこと 5): 深い検証のステップには型の名前の一覧だけを渡す。名前選びにだけ使う。\n- A6 (決めたこと 7): このリポジトリの openspec/failure-patterns.md には既定の 3 行を最初から入れる。\n\n## やること\n\n- 同梱スキル sprt-opsx-verify-deep の再検証モードのレポートに「### 失敗の型」の節を加える (A2)。\n- 節の 1 行は型の名前・効く工程 (propose / review / apply の 1 つ以上)・次に避けるための 1 文・前回レポートの ID を決まった形で持つ (決めたこと 2)。\n- 再検証レポートを保存できたとき (ツール保存と自動保存のどちらでも)、その節を読んで openspec/failure-patterns.md を更新する (A3)。新しい名前は行を足す。同じ名前の行は change 名と最後に出た日だけ更新し、避け方と工程は元の行のまま。回数は change 名の数で、同じ change では増えない。更新する行以外は変えない。\n- propose・review・apply (含 /spirits-apply の塊) のステップに、その工程に効く型から最後に出た日が新しい 10 件を取り、回数の多い順に最大 5 件、名前と避け方だけを節として渡す (A4)。3 つの注意を添える。\n- 深い検証のステップには型の名前の一覧だけを渡す (A5)。\n- 記録に失敗したら 1 行で知らせる。レポートの保存と判定に影響させない。ファイルが無ければ何も渡さず、最初の記録のときに作る (決めたこと 6)。\n- このリポジトリの openspec/failure-patterns.md に既定の 3 行を入れる (A6)。\n- 深い検証と同梱スキルを説明する文書 (docs/spirits-design.md、README 各言語版) を実態と一致させる。\n\n## やらないこと\n\n- note()・notes.md・spirits_memory の節は変えない (notes.md の自動整理は別の change)。\n- 型を openspec/config.yaml の rules やテストへ自動で移さない。型を自動で統合・削除しない。\n- 深い検証の判定・重大度・指摘の範囲を変えない。実装前レビューのスキルと OpenSpec 本体のスキルは変えない。\n- 通常モードの深い検証、既定の verify、正常に終わらなかった run、--store を指定した検証では記録しない。\n- run の終わりに出す要点表示に新しい節を加えない。\n- 設定項目・コマンド・新しい層・外部依存・新しい承認の仕組みは足さない。プロジェクトのファイルを渡す扱いは /spirits-apply が openspec/config.yaml の context を渡す今の形に揃える。\n- 通常の使い方で起きない構成のための仕組みとテストは足さない。\n\n"},{"heading":"## やること・やらないこと","initial":""},{"heading":"## 完了条件","initial":"\n- 再検証レポートを保存すると、新しい型は行が増え、既にある型は change 名と日付だけが更新される。同じ change の 2 回目では回数が増えず、ほかの行は変わらない。\n- 節が無いレポート、「なし」のレポート、通常モードのレポートでは、ファイルが変わらない。\n- 3 つのステップでは決めたこと 4 の順と件数で型が渡り、深い検証では名前だけが渡る。ほかのステップとステップの外ではプロンプトが今と同じになる。\n- ファイルが無いプロジェクトでは、最初の記録まで今と同じ挙動になる。\n- 記録に失敗しても、レポートは今までどおり保存される。\n- 深い検証と同梱スキルを説明している文書 (docs/spirits-design.md、README 各言語版) が実態と一致する。\n- bash scripts/test-clean-env.sh check test と openspec validate add-failure-patterns --strict が通る。\n\n"},{"heading":"## 未決事項","initial":"\n- failure-patterns.md に決まった形で読めない行があるときの扱い (読み捨てか、記録を止めるか) は依頼で決まっていない。\n- 同じ change の 2 回目の記録で「最後に出た日」を更新するか否かは明記されていない (回数は増えないことだけが既定)。\n- 型名の一致判定 (完全一致か、表記ゆれを吸収するか) は未決。\n\n"}],"originalRequest":"\n```text\nadd-failure-patterns\n\n## 依頼\n深い検証(sprt-opsx-verify-deep)で、同じ種類の CRITICAL が別の change で繰り返し出ている。これを「失敗の型」としてプロジェクトに溜め、propose・実装前レビュー・apply のときにモデルへ渡して、繰り返しを減らす。\n\n## 決めたこと\n1. 入口: 深い検証の再検証モードのレポートに「### 失敗の型」の節を足す。載せるのは、前回の CRITICAL のうち、再検証で指摘が正しかったと確かめたもの(解消・未解消・悪化のどれでもよい)。前回の指摘が誤りだったものと、その change に固有でほかの change では起こり得ないものは載せない。無ければ「なし」と書く。\n2. 節の中身: 1 件 1 行で、型の名前、効く工程(propose / review / apply の 1 つ以上)、次に避けるための 1 文、前回レポートの ID を決まった形で書く。既にある型に当たるときは、その名前をそのまま使う。当たる型が無いときだけ新しい名前を付ける。\n3. 保管: openspec/failure-patterns.md に、型 1 つを 1 行で置く。書くのは spirits で、スキルとモデルは書かない。書くのは、正常に終わった再検証のレポートを保存できたとき(ツール保存と自動保存のどちらでも)、節を読んで次のとおり更新する。\n   - 新しい名前なら行を足す\n   - 同じ名前の行があれば、change 名と最後に出た日だけを更新する。避け方と工程は元の行のまま残す\n   - 回数は change 名の数とする。同じ change では増えない\n   - 更新する行以外は変えない\n4. 利用: opsx-propose・sprt-opsx-review-change・opsx-apply(/spirits-apply の塊を含む)のステップの間だけ、システムプロンプトの節として渡す。その工程に効く型から、最後に出た日が新しい 10 件を取り、回数の多い順に最大 5 件とする。渡すのは名前と避け方だけにし、次の注意を添える。\n   - この change が触る処理に当てはまる型だけを確かめる\n   - 当てはまらない型のために、要件・タスク・テスト・指摘を足さない\n   - 依頼の範囲とスキルの規則を優先する\n5. 深い検証のステップには、型の名前の一覧だけを渡す。決めたこと 2 の名前選びにだけ使い、指摘や判定の根拠にはしない。\n6. 記録に失敗したら 1 行で知らせる。レポートの保存と判定には影響させない。ファイルが無ければ何も渡さず、最初の記録のときに作る。\n7. このリポジトリの openspec/failure-patterns.md には、過去のレポートで確かめた次の 3 行を最初から入れる。\n   - CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF と CRLF で同じ結果にする | add-intent-edit-html, add-review-html, show-report-digest-at-run-end | 2026-12-17\n   - 画面に出す外部由来の文字列 | propose, review, apply | CLI の出力・パス・名前は、画面や通知に出すすべての経路で escapeTerminalControlChars を通す | verify-save-before-display, add-openspec-bootstrap, show-report-digest-at-run-end | 2026-12-17\n   - ファイルの実体の確認 | propose, review, apply | 利用者のファイルを読み書きする処理は、リンクと通常ファイル以外を区別し、既存の内容を壊さない。shared/regular-file.ts を使う | add-project-role-settings, add-intent-edit-html, serve-intent-html, add-review-html, add-openspec-bootstrap, add-spirits-apply | 2026-12-15\n\n## やらないこと\n- note()・notes.md・spirits_memory の節は変えない(notes.md の自動整理は別の change で行う)\n- 型を openspec/config.yaml の rules やテストへ自動で移さない。型を自動で統合・削除しない\n- 深い検証の判定・重大度・指摘の範囲と、実装前レビューのスキル、OpenSpec 本体のスキルは変えない\n- 通常モードの深い検証、既定の verify、正常に終わらなかった run、--store を指定した検証では記録しない\n- run の終わりに出す要点表示に、新しい節を加えない\n- 設定項目・コマンド・新しい層・外部依存・新しい承認の仕組みは足さない。プロジェクトのファイルを渡すことの扱いは、/spirits-apply が openspec/config.yaml の context を渡している今の形に揃える\n- 通常の使い方で起きない構成のための仕組みとテストは足さない\n\n## 既にあるもの\n- ステップの間だけ節を足す形: packages/spirits/src/harness/intent/prompt.ts、packages/spirits/src/verify/prompt.ts\n- レポートの保存と自動保存: packages/spirits/src/verify/register.ts、save.ts\n- Markdown の節の読み取り(CRLF とフェンスに対応済み): packages/spirits/src/shared/markdown-sections.ts\n- ファイルの読み書き: packages/spirits/src/shared/regular-file.ts\n- 深い検証の B-4 は openspec/ 配下を対象から外しているので、記録による差分は spec 外の変更に数えられない\n\n## 完了条件\n- 再検証レポートを保存すると、新しい型は行が増え、既にある型は change 名と日付だけが更新される。同じ change の 2 回目では回数が増えず、ほかの行は変わらない\n- 節が無いレポート、「なし」のレポート、通常モードのレポートでは、ファイルが変わらない\n- 3 つのステップでは決めたこと 4 の順と件数で型が渡り、深い検証では名前だけが渡る。ほかのステップとステップの外では、プロンプトが今と同じになる\n- ファイルが無いプロジェクトでは、最初の記録まで今と同じ挙動になる\n- 記録に失敗しても、レポートは今までどおり保存される\n- 深い検証と同梱スキルを説明している文書(docs/spirits-design.md、README 各言語版)が実態と一致する\n- bash scripts/test-clean-env.sh check test と openspec validate add-failure-patterns --strict が通る\n\n## タスクの書き方\ngit 操作、archive、sync、レビューや深い検証の実行をタスクに入れない。\n```\n","preamble":"# Intent: add-failure-patterns\n\n"}</script>
+    <script type="module">
+/**
+ * The browser side of an intent edit page: the pure functions that turn what the person edited into the
+ * text `/spirits-intent-apply` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a paste text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over strings and gets strings and
+ * numbers back, which is what keeps the whole form of the wire readable from a test.
+ *
+ * The words and numbers of the wire form — the command's own name, the revision marker's prefix, the line
+ * ceiling, the shortest fence, and the label of the extra-request field — belong to `src/constants.ts`. This
+ * file holds none of them: the page carries them in its embedded data and hands them in, so a rename on the
+ * product side cannot leave a page calling a command nobody registers or writing a marker its command would
+ * not read (d-verify2 W-3). A call that names none of them is a wiring mistake, and it fails here rather
+ * than as a payload nobody can parse.
+ */
+
+/** The caller's wiring, read once: the four words and numbers the payload's form is made of. */
+function wireForm(input) {
+	const command = input.command;
+	const shaPrefix = input.shaPrefix;
+	const fenceMin = input.fenceMin;
+	const extraLabel = input.extraLabel;
+	const missing =
+		typeof command !== "string" || command === "" || typeof shaPrefix !== "string" || shaPrefix === "" || !Number.isFinite(fenceMin) ||
+		typeof extraLabel !== "string" || extraLabel === "";
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal, so say which wiring is
+		// missing instead of leaving a payload that no command reads.
+		throw new TypeError("buildPasteText needs the command name, the marker prefix, the fence floor, and the extra-request label from the caller");
+	}
+	return { command, shaPrefix, fenceMin, extraLabel };
+}
+
+/**
+ * The body of one section, out of whatever the caller holds.
+ *
+ * A section arrives either as its text or as an entry of the page's `{ initial, value }` list, which is
+ * the pair the "has anything changed at all" reading needs. Both readers want the text, and both call
+ * sites read the same shape, so a plain string is accepted too.
+ */
+function bodyOf(section) {
+	if (typeof section === "string") return section;
+	if (section === null || section === undefined) return "";
+	const value = section.value;
+	return typeof value === "string" ? value : "";
+}
+
+/** The text a field holds, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * What a browser hands back for text it was given: the same characters, with every line ending turned into LF.
+ *
+ * A textarea normalises its value the moment one is set, so the field of a page made from a CRLF file
+ * holds LF where the file holds CRLF. `initial` keeps the file's own bytes, and this is what the field
+ * can hold without anyone typing anything (d-verify2 C-3).
+ */
+function fieldForm(value) {
+	return String(value).replace(/\r\n?/gu, "\n");
+}
+
+/**
+ * Count the intent body's lines, the way the intent skill and the review count them.
+ *
+ * A blank line is spacing rather than content, and the request section is not one of the four, so the
+ * caller hands over the four fields only. The ceiling arrives as an argument so the page reads the
+ * product's `INTENT_LINE_LIMIT` rather than a number of its own (design Decision 10).
+ *
+ * Everything else in a field is counted, whatever the line starts with. A field never holds the heading its
+ * section was cut under, so there is no structure left inside a field to leave out — and that is what keeps
+ * this the same count as the intent skill's own ceiling rather than a second rule: the heading that ceiling
+ * excludes is exactly the one a field does not contain. A line that starts with a hash is body: `#123` is an issue reference
+ * somebody wrote, and a shell comment inside a quoted command block is body too, wherever the fence around
+ * it starts and stops. Treating a leading `#` as structure counted a 61-line intent as 60 and then stayed
+ * quiet at the ceiling (d-verify1 C-2, d-verify2 C-2).
+ *
+ * @param {readonly unknown[]} sections the four sections, as text or as `{ value }`
+ * @param {number} limit the ceiling counted against
+ * @returns {{ lines: number, over: boolean }} the total and whether it is over the ceiling
+ */
+export function intentLineCount(sections, limit) {
+	let lines = 0;
+	for (const section of sections ?? []) {
+		for (const line of bodyOf(section).split("\n")) {
+			if (line.trim() === "") continue;
+			lines += 1;
+		}
+	}
+	return { lines, over: lines > limit };
+}
+
+/**
+ * A fence long enough to hold `content`, at least `min` backticks.
+ *
+ * An intent can carry a code fence of its own — a command block, or this file's own form quoted in an
+ * example — and a fence of the same length closes on the line it was meant to protect. So the fence is
+ * one longer than the longest backtick run inside it and never shorter than the floor.
+ *
+ * @param {string} content the text to be enclosed
+ * @param {number} min the shortest fence allowed — the product's `INTENT_FENCE_MIN`, handed in
+ * @returns {string} the backticks of one fence line
+ */
+export function fenceFor(content, min) {
+	if (!Number.isFinite(min)) throw new TypeError("fenceFor needs the shortest fence from the caller");
+	let longest = 0;
+	const runs = String(content ?? "").match(/`+/g);
+	if (runs !== null) {
+		for (const run of runs) longest = run.length > longest ? run.length : longest;
+	}
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/**
+ * One editable section as it stands in a file: the template's heading, then that section's own text.
+ *
+ * Nothing is trimmed. The whitespace around a body belongs to the Markdown it came from — an indented
+ * block is a code block, the spaces at a line's end are part of the line — and a write is meant to change
+ * the fields the person edited and nothing else (d-verify1 C-3). What the section still needs is the line
+ * break under its heading, which {@link breakBefore} supplies for the heading that follows.
+ */
+function sectionText(heading, text) {
+	return `${heading}\n${text}`;
+}
+
+/**
+ * What one field of the page contributes: the text to write, and whether the person touched it.
+ *
+ * A field is untouched when it holds what the page put there, either byte for byte or as the browser
+ * rewrites it on assignment (`{@link fieldForm}`): a page made from a CRLF intent had every field differ
+ * from its own generated body and built a write-back of a file nobody edited, with its line endings
+ * changed (d-verify2 C-3). An untouched field writes `initial`, the disk's bytes, so the normalisation a
+ * browser does for display never reaches the file through a field nobody edited.
+ */
+function readField(section) {
+	const initial = String(section === null || section === undefined ? "" : section.initial ?? "");
+	const value = bodyOf(section);
+	if (value === initial || value === fieldForm(initial)) return { text: initial, edited: false };
+	return { text: value, edited: true };
+}
+
+/** The break a heading needs before it: the newline the text before it did not leave, and no other. */
+function breakBefore(text) {
+	return text === "" || text.endsWith("\n") ? text : `${text}\n`;
+}
+
+/**
+ * The one block a wider scope arrives as: the label, then the extra request inside its own fence.
+ *
+ * The request itself is never edited in the page, so an addition is written *after* it, and the apply
+ * side reads it as the only thing that may follow the section as it stands on disk (design Decision 8).
+ * This fence is sized to the addition alone; the fence around the whole text is sized to everything and
+ * comes out longer, which is what keeps an addition carrying a fence from closing the outer one.
+ */
+function extraRequestBlock(extraRequest, extraLabel, fenceMin) {
+	const extra = String(extraRequest ?? "").replace(/\s+$/u, "");
+	if (extra === "") return "";
+	const fence = fenceFor(extra, fenceMin);
+	return `\n${extraLabel}\n${fence}\n${extra}\n${fence}\n`;
+}
+
+/**
+ * Build the text that carries an edited intent back to `intent.md`.
+ *
+ * With nothing edited there is nothing to write, and saying so is the answer: no text, no command, no
+ * change. Otherwise the text is the command's own payload — the change name on the first line, because
+ * the host cuts the command name off a command line and hands the rest over; the revision marker on the
+ * second, so a page made from an older `intent.md` is refused; then the whole intent of all five
+ * sections inside one fence.
+ *
+ * The headings come from the template the page was generated with, never from the edited values: what a
+ * person edits is a section's body, and the shape of the file is not theirs to change. Everything before
+ * the first heading — the `# Intent` title and whatever the person put under it — is not a field either,
+ * so it comes back as {@link preamble} and is written as the page read it (d-verify1 C-3). A field nobody
+ * touched is written the same way, from its own {@link IntentPasteSection.initial}: the only bytes that
+ * reach the file are the ones a field actually holds after somebody typed in it (d-verify2 C-3).
+ *
+ * @param {{
+ *   changeName: string,
+ *   sha256: string,
+ *   command: string,
+ *   shaPrefix: string,
+ *   sections: readonly { initial: string, value: string }[],
+ *   originalRequest: string,
+ *   extraRequest: string,
+ *   headings: readonly string[],
+ *   limit: number,
+ *   fenceMin: number,
+ *   extraLabel: string,
+ *   preamble?: string,
+ * }} input the page's data and what its fields hold now
+ * @returns {{ kind: "unchanged" } | { kind: "text", text: string }} the payload, or the fact that there is nothing to send
+ */
+export function buildPasteText(input) {
+	const { command, shaPrefix, fenceMin, extraLabel } = wireForm(input);
+	const headings = input.headings ?? [];
+	const extra = trimmed(input.extraRequest ?? "");
+	const fields = (input.sections ?? []).map(readField);
+	if (extra === "" && fields.every((field) => !field.edited)) return { kind: "unchanged" };
+
+	// The document is rebuilt as preamble + (heading, body) × 5, so every byte that is not an edited field
+	// or an addition is the byte the page was generated from. `breakBefore` supplies only the newline a
+	// heading needs when the text before it stopped without one.
+	let whole = typeof input.preamble === "string" ? input.preamble : "";
+	for (let index = 0; index < fields.length; index += 1) {
+		whole = breakBefore(whole) + sectionText(headings[index], fields[index].text);
+	}
+	// The request section keeps the disk's bytes: the heading is the template's, the body is what the page
+	// was generated from, and an addition is appended after it rather than written into it.
+	whole = breakBefore(whole) + `${headings[fields.length]}\n${String(input.originalRequest ?? "")}${extraRequestBlock(extra, extraLabel, fenceMin)}`;
+	const fence = fenceFor(whole, fenceMin);
+	return { kind: "text", text: `/${command} ${input.changeName}\n${shaPrefix}${input.sha256}\n${fence}\n${whole}\n${fence}\n` };
+}
+
+
+const data = JSON.parse(document.getElementById("intent-data").textContent);
+const sections = data.sections.map((_section, index) => document.getElementById("field-" + index));
+const extra = document.getElementById("extra");
+const output = document.getElementById("output");
+
+document.getElementById("request").textContent = data.originalRequest;
+
+// The fields start from the intent the page was made from, so what a person sees is the file they are
+// about to replace, and the "nothing changed" reading has something to compare against (spec
+// 意図編集 HTML の編集欄). The two are not the same text as soon as the intent was written with CRLF:
+// a textarea hands back LF for whatever line ending it is given, so the generated body is kept beside the
+// field and buildPasteText treats the browser's own normalisation as no edit at all (d-verify2 C-3).
+data.sections.forEach((section, index) => {
+	sections[index].value = section.initial;
+});
+
+/** The four editable sections as they stand in the fields now, beside the bodies this page was built from. */
+function current() {
+	return data.sections.map((section, index) => ({ initial: section.initial, value: sections[index].value }));
+}
+
+/** The count line, refreshed on every keystroke: a warning, never a brake (spec 行数の警告). */
+function refresh() {
+	const count = intentLineCount(current(), data.limit);
+	const counter = document.getElementById("counter");
+	counter.textContent = count.lines + " / " + data.limit + " 行" + (count.over ? "（上限を超えています）" : "");
+	counter.className = count.over ? "warn" : "";
+}
+
+for (const field of sections.concat(extra)) field.addEventListener("input", refresh);
+refresh();
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		document.getElementById("status").textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		document.getElementById("status").textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const result = buildPasteText({
+		changeName: data.changeName,
+		command: data.command,
+		shaPrefix: data.shaPrefix,
+		sha256: data.sha256,
+		sections: current(),
+		originalRequest: data.originalRequest,
+		extraRequest: extra.value,
+		headings: data.headings,
+		preamble: data.preamble,
+		limit: data.limit,
+		fenceMin: data.fenceMin,
+		extraLabel: data.extraLabel,
+	});
+	if (result.kind === "unchanged") {
+		output.value = "";
+		document.getElementById("status").textContent = "変更はありません。";
+		return;
+	}
+	output.value = result.text;
+	void copy();
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

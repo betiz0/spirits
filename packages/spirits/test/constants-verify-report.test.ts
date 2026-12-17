@@ -13,6 +13,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+	APPLY_FAIL_PATTERNS_CAUTIONS,
+	APPLY_FAIL_PATTERNS_HEADING,
+	APPLY_PROMPT_SECTION,
 	DIGEST_CHAR_BUDGET,
 	REVIEW_DIGEST_HEADING,
 	REVIEW_DIGEST_MERGED_GROUP,
@@ -48,6 +51,14 @@ import {
 	VERIFY_REPORT_TRANSCRIPT_HEADING,
 	VERIFY_REPORT_UNPINNED_NOTICE,
 	VERIFY_REPORT_UNPINNED_REASON,
+	FAIL_PATTERNS_FILE_NAME,
+	FAIL_PATTERN_REPORT_SECTION,
+	FAIL_PATTERN_PROMPT_SECTION,
+	FAIL_PATTERN_STEP_HEADING,
+	FAIL_PATTERN_RECORD_FAILED_NOTICE,
+	FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE,
+	INTENT_FILE_NAME,
+	VERIFY_TARGET_PROMPT_SECTION,
 	INTENT_TRANSCRIPT_ENTRY_TYPE,
 	STEP_ENTRY_TYPE,
 	VERIFY_CONTINUATION_ENTRY_TYPE,
@@ -58,7 +69,7 @@ import {
 	verifyReportAutoSavedNotice,
 	verifyReportAutoSavedStderrNotice,
 } from "../src/constants.ts";
-import { FINDING_SECTION, REVIEW_OVERVIEW_SECTION } from "../src/shared/markdown-sections.ts";
+import { FINDING_SECTION, QUESTION_SECTION, REVIEW_OVERVIEW_SECTION } from "../src/shared/markdown-sections.ts";
 import { reportSeriesPattern } from "../src/verify/report-name.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
 
@@ -216,4 +227,60 @@ test("the review digest reads the review skill's own sections, field, and severi
 	expect(REVIEW_DIGEST_MERGED_GROUP).toContain(REVIEW_SEVERITY_MAJOR);
 	expect(REVIEW_DIGEST_MERGED_GROUP).toContain(REVIEW_SEVERITY_MINOR);
 	expect(digestMergedLine(REVIEW_DIGEST_MERGED_GROUP, 2, ["R-2", "R-3"])).toBe(`- ${REVIEW_DIGEST_MERGED_GROUP}: 2 件 (R-2, R-3)`);
+});
+
+// `add-failure-patterns`: the report's `### 失敗の型` is located by its exact heading, so a name any
+// other report or briefing section already owns would let one scan read two sections as one, and a
+// supply section sharing a key with another prompt section would put one mechanism's text in the other's
+// slot. None of the failure-pattern names repeats a heading the deep verification writes or a section
+// the apply briefing builds.
+test("the failure pattern headings collide with no report section, briefing block, or prompt key", () => {
+	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-verify-deep/SKILL.md"), "utf8");
+	// Every heading the skill writes, template included: none may be a failure-pattern heading, and no
+	// two of them share a name (which is what the exact-match scan would read as one section).
+	const skillHeadings = skill.split("\n").map((line) => line.trim()).filter((line) => /^#{1,6} /u.test(line));
+	expect(new Set(skillHeadings).size).toBe(skillHeadings.length);
+	// `add-failure-patterns` 4.1: the re-verification template now carries the report's own
+	// `### 失敗の型`, and the unique-heading check above means it sits there exactly once — one real
+	// section per report, template quotes aside (`shared/failure-patterns.ts`). The other failure-pattern
+	// names stay foreign to every skill heading.
+	expect(skillHeadings.filter((line) => line === FAIL_PATTERN_REPORT_SECTION).length).toBe(1);
+	const skillOthers = skillHeadings.filter((line) => line !== FAIL_PATTERN_REPORT_SECTION);
+	const briefing = ["### Project context", `### ${INTENT_FILE_NAME}`, "### proposal.md", "### design.md", "## This chunk"];
+	const existing = [
+		VERIFY_REPORT_HEADING_VERDICT,
+		VERIFY_REPORT_HEADING_FINDINGS,
+		VERIFY_REPORT_HEADING_NOT_COUNTED,
+		VERIFY_REPORT_HEADING_UNVERIFIED,
+		VERIFY_REPORT_HEADING_NEXT_STEPS,
+		VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS,
+		QUESTION_SECTION,
+		FINDING_SECTION,
+		REVIEW_OVERVIEW_SECTION,
+		...skillOthers,
+		...briefing,
+	];
+	for (const name of [FAIL_PATTERN_REPORT_SECTION, FAIL_PATTERN_STEP_HEADING, APPLY_FAIL_PATTERNS_HEADING]) {
+		expect(existing).not.toContain(name);
+	}
+	// The three failure-pattern headings are three different strings of their own shapes.
+	expect(new Set([FAIL_PATTERN_REPORT_SECTION, FAIL_PATTERN_STEP_HEADING, APPLY_FAIL_PATTERNS_HEADING]).size).toBe(3);
+	expect(FAIL_PATTERN_REPORT_SECTION).toBe("### 失敗の型");
+	expect(FAIL_PATTERN_STEP_HEADING).toBe("## 失敗の型");
+	expect(APPLY_FAIL_PATTERNS_HEADING).toBe("### Failure patterns");
+	// The supply rides one key that is no other section's key.
+	for (const key of [APPLY_PROMPT_SECTION, VERIFY_TARGET_PROMPT_SECTION, "spirits_intent", "spirits", "spirits_memory"]) {
+		expect(key).not.toBe(FAIL_PATTERN_PROMPT_SECTION);
+	}
+	// Both notice forms are the one line they must be, and both name the file they failed to update.
+	for (const notice of [FAIL_PATTERN_RECORD_FAILED_NOTICE, FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE]) {
+		expect(notice).toContain(FAIL_PATTERNS_FILE_NAME);
+		expect(notice).not.toContain("\n");
+	}
+	// The briefing's cautions are the three English bounds of the supply.
+	expect(APPLY_FAIL_PATTERNS_CAUTIONS.length).toBe(3);
+	for (const caution of APPLY_FAIL_PATTERNS_CAUTIONS) {
+		expect(caution.startsWith("- ")).toBe(true);
+		expect(caution).not.toContain("\n");
+	}
 });

@@ -98,7 +98,7 @@ spirits はインストール直後から使えるスキルを同梱します。
   - `sprt-architecture-guards` は TypeScript リポジトリを実測し、アーキテクチャ規約の正本とそのリポジトリのテストランナーで動く検査を生成します。
   - `sprt-opsx-intent` は propose の run の中で、新しい change を作った後、proposal の前に `intent.md` を書きます。手動起動では読むだけです。propose の run の終わりには、`intent.md` の全文を Markdown として TUI のトランスクリプトに 1 回出します (TUI のみ、1 つの propose で 1 回)。propose が正常に終わると `intent.md` と同じディレクトリに `intent.html` を書き、ブラウザで編集した全文を `/spirits-intent-apply` が LLM を経ずに `intent.md` へ戻します。TUI では書き込み通知に表示された `http://<ip>:4738/<change>/intent.html` を開けます。待ち受けアドレスとポートは `SPIRITS_INTENT_HTML_ADDRESS` と `SPIRITS_INTENT_HTML_PORT` で設定でき、既定値は `0.0.0.0` と `4738` です。コンテナ内では表示される IP はコンテナのアドレスで、ホストへのポート公開は podman 側で設定します。
   - `sprt-opsx-apply` は change のタスクグループ 1 個を実装して結果を報告します。`/spirits-apply` がそのスキルをグループごとに 1 回起動し、change 自分のドキュメントと前の塊の要約はシステムプロンプトの節で渡すので読み直しは不要です。
-  - `sprt-opsx-verify-deep` は OpenSpec の変更を、既定の verify とは独立に深く検証(verify2)します。
+  - `sprt-opsx-verify-deep` は OpenSpec の変更を、既定の verify とは独立に深く検証(verify2)します。再検証モードのレポートには `### 失敗の型` の節が入ります (前回 CRITICAL のうち今回の指摘が正しかったと確かめたものだけ、名前・工程・避け方の 1 文・前回レポート ID の 4 項目を ` | ` 区切りで 1 件 1 行、無くても「なし」。通常モードでは入らない)。その保存成功が下の失敗の型の保管を更新します。
   - `sprt-opsx-review-change` は `/opsx-apply` 開始前に OpenSpec の変更をレビューし、開始可否を YES/NO で判定します。レビューの run が正常に終わると、その change のディレクトリに `review.html` を書きます (対話端末のみ、スキル呼び出しの第 1 引数が change を名指したときだけ)。ページは現在の `intent.md` の全文と `intent.html` へのリンクを出し、「利用者の判断事項」の Q ごとに選択肢のラジオと自分の案の入力欄を置き、機械的な R-n を一覧し、回答から `/skill:openspec-update-change <change>` で始まる修正用の文を作ってコピーできます。次回のレビューで同じ名前に上書きされます。意図編集 HTML の待ち受けが既に動いているときは `/<change>/review.html` で配信され、そのときだけ書き込み通知に URL が載ります。
 - 同梱スキルは `/skill:sprt-architecture-guards` のように明示起動します。ほとんどの同梱スキルは `disable-model-invocation: true` を持つため、モデルが自動選択することはありません。`sprt-opsx-review-change` は例外で、モデルが自動選択することがあります。
 - `<agentDir>/skills/<名前>/` に同名の利用者スキルがある場合は、利用者版が常に優先されます。pi は利用者版を採用し、衝突警告を表示します。同梱版はスキップされます。
@@ -117,6 +117,7 @@ spirits は OpenSpec を同梱しない。既にマシンにあるものを読�
 - **無効化**: `SPIRITS_OPENSPEC=0` で検出・prompt 供給・設定質問を止める。その他の値は有効のまま。
 - **テレメトリ**: spirits が自分で走らせる 3 本の `openspec` コマンド (版検出、root 一覧、同意済みの `init`) は `OPENSPEC_TELEMETRY=0` で走る。`%` 補完が host の `exec` を通じて走らせるコマンドなど、他の層が起動するコマンドはこの規則の外。spirits 自身の環境も OpenSpec の利用者設定も変えない。
 - **引数変更 (breaking)**: 先頭の `openspec` は起動役自身のサブコマンドになった。その言葉を host に渡すときは分離記号を使う: `spirits -- openspec ...`。
+- **失敗の型**: プロジェクトは `openspec/failure-patterns.md` を持てる。1 型 1 行の ` | ` 区切り 5 項目 (名前・工程 propose/review/apply・避け方 1 文・出現 change 名 (= 回数)・最後に出た日) で、読めない行は他所を止めずに捨てる。再検証レポートの保存が成功すると run の完了境界で本文の実節 `### 失敗の型` から更新され、新しい名前が行として足され、同名列は change 集合と日付だけが進み、他の行はそのままだ。スキルもモデルもこのファイルを書かず、更新失敗は 1 行の知らせだけで保存・判定・run の成否を変えない。`opsx-propose`・`sprt-opsx-review-change`・`opsx-apply` のステップ実行中は、その工程に効く型の選定 (日付新しい順 10 → 回数多い順最大 5) を名前・避け方・注意 3 文の節としてシステムプロンプトに受け、`/spirits-apply` の塊はそれを英語の見出し `Failure patterns` で固定分に持つ。深い検証には工程・件数で絞らない全行の名前一覧だけを渡す。ファイルが無いプロジェクトでは全てのプロンプトが今までどおりで、設定項目は無い。
 
 ## 検証レポート
 
