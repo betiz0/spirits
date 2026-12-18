@@ -12,8 +12,10 @@ import { mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
 	MANAGED_PI_EXTENSION_ASSET_NAME,
+	MANAGED_PI_FIRST_ARTIFACT_NAME,
 	MANAGED_PI_FIRST_ARTIFACT_SHA256,
 	MANAGED_PI_MANIFEST_ASSET_NAME,
+	MANAGED_PI_SET_MANIFEST_NAME,
 } from "../../packages/spirits/src/constants.ts";
 import { hostDescriptor } from "../../packages/spirits/src/managed-pi/host.ts";
 import { loadManagedManifest, type ManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
@@ -109,7 +111,7 @@ function tarballName(url: string): string {
 		return basename(new URL(url).pathname);
 	} catch {
 		const parts = url.split("/");
-		return parts[parts.length - 1] || "pi-linux-x64.tar.gz";
+		return parts[parts.length - 1] || MANAGED_PI_FIRST_ARTIFACT_NAME;
 	}
 }
 
@@ -141,7 +143,7 @@ export async function loadOfficialArtifact(options: {
 	 */
 	manifestPath?: string;
 }): Promise<OfficialArtifact> {
-	const manifestPath = options.manifestPath ?? join(options.artifactRoot, "manifest.json");
+	const manifestPath = options.manifestPath ?? join(options.artifactRoot, MANAGED_PI_SET_MANIFEST_NAME);
 	const manifest = await loadManagedManifest(manifestPath);
 	assertOfficialArtifactSha(manifest.pi.artifact.sha256);
 	const manifestSha256 = await fileSha256(manifestPath);

@@ -58,6 +58,12 @@ const NO_MODEL_SELECTED_LABEL = "no model is selected";
 /** Control characters, including the escape that starts a terminal sequence. */
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
 
+/** A `status` line names nothing after the word, so a second token is an argument it cannot take. */
+const MAX_STATUS_TOKENS = 1;
+
+/** A setting line is `<name> <item> <value>`; a longer line names nothing (`normal thinking high strong`). */
+const MAX_SETTING_LINE_TOKENS = 3;
+
 /** A role name in the vocabulary spirits registers, lowercased. Anything else is not a role. */
 export function asRoleName(value: unknown): string | undefined {
 	return readRoleName(value);
@@ -142,7 +148,7 @@ export function parseRoleCommand(args: string): RoleCommand {
 	const head = tokens[0].toLowerCase();
 	if (head === STATUS_WORD) {
 		if (scope === "user") return { kind: "usage", reason: "status is not a setting, so global does not apply to it" };
-		if (tokens.length > 1) return { kind: "usage", reason: `status takes no arguments: ${tokens.slice(1).join(" ")}` };
+		if (tokens.length > MAX_STATUS_TOKENS) return { kind: "usage", reason: `status takes no arguments: ${tokens.slice(1).join(" ")}` };
 		return { kind: "status" };
 	}
 	const role = asRoleName(head);
@@ -154,7 +160,7 @@ export function parseRoleCommand(args: string): RoleCommand {
 		}
 		// Only a model reference runs to the end of the line: a level is one word, so a line with more
 		// than the three parts names nothing (`normal thinking high strong` is not a level plus a role).
-		if (item === "thinking" && tokens.length > 3) {
+		if (item === "thinking" && tokens.length > MAX_SETTING_LINE_TOKENS) {
 			return { kind: "usage", reason: `${role} thinking takes one level, not ${tokens.slice(2).join(" ")}` };
 		}
 		const raw = item === "model" ? restOfLine(tokens, 2) : (tokens[2] ?? "");
@@ -183,7 +189,7 @@ export function parseRoleCommand(args: string): RoleCommand {
 			return { kind: "usage", reason: `the ${step} step takes role or thinking, not ${tokens[1]}` };
 		}
 		// A step value is one word — a role name or a level — so anything after it is not part of the line.
-		if (tokens.length > 3) return { kind: "usage", reason: `${step} ${item} takes one value, not ${tokens.slice(2).join(" ")}` };
+		if (tokens.length > MAX_SETTING_LINE_TOKENS) return { kind: "usage", reason: `${step} ${item} takes one value, not ${tokens.slice(2).join(" ")}` };
 		const raw = tokens[2] ?? "";
 		if (raw === "") return { kind: "usage", reason: `${step} ${item} needs a value, or ${UNSET_WORD} to clear it` };
 		if (raw.toLowerCase() === UNSET_WORD) return { kind: "set", setting: { target: "step", name: step, item }, value: undefined, scope };
@@ -203,9 +209,11 @@ export function parseRoleCommand(args: string): RoleCommand {
 /** The settings path one setting occupies in pi's settings file, as a `models.…` key path. */
 export function settingPath(setting: SettingItem): readonly string[] {
 	if (setting.target === "role") {
-		return setting.item === "model" ? ["models", setting.name] : ["models", "thinking", setting.name];
+		return setting.item === "model"
+			? [SETTINGS_KEY_MODELS, setting.name]
+			: [SETTINGS_KEY_MODELS, SETTINGS_KEY_THINKING, setting.name];
 	}
-	return ["models", "steps", setting.name, setting.item];
+	return [SETTINGS_KEY_MODELS, SETTINGS_KEY_STEPS, setting.name, setting.item];
 }
 
 /** The command line that would have produced this setting, shown back in reports and warnings. */
@@ -596,7 +604,7 @@ export function unusableTargetReason(
 
 /** The thinking level a role asks for, appended to that role's source when it asks for one. */
 function thinkingSuffix(settings: RoutingSettings, role: string): string {
-	const level = settings.thinking?.[role === MODEL_ROLE_STRONG ? "strong" : "normal"];
+	const level = settings.thinking?.[role === MODEL_ROLE_STRONG ? MODEL_ROLE_STRONG : MODEL_ROLE_NORMAL];
 	return level ? `, thinking ${level}` : "";
 }
 

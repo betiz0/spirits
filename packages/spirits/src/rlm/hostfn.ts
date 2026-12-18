@@ -18,7 +18,7 @@ import { piToolContext, type HostFnCallable, type HostFnEntry, type HostFnScope 
 import { createTsreplTool, type TsreplTool } from "../tools.ts";
 import { depthLimitError, resolveChildMaxDepth, RLM_MAX_CHILD_DURATION_MS } from "./depth.ts";
 import { buildRlmGuidance } from "./guidance.ts";
-import type { RlmOutcome, RlmRunResult, RlmTokens, SpawnParams } from "./spawn.ts";
+import { RLM_OUTCOME_ABORTED, RLM_OUTCOME_BUDGET, RLM_OUTCOME_COMPLETED, type RlmOutcome, type RlmRunResult, type RlmTokens, type SpawnParams } from "./spawn.ts";
 
 /** Injected child-session runner. Production passes `spawnChildSession`. */
 export type SpawnFn = (params: SpawnParams) => Promise<RlmRunResult>;
@@ -214,15 +214,15 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 						throw error;
 					}
 					const record: UsageRecord = { model: childModel, tokens: result.tokens, cost: result.cost };
-					if (limit.fired && result.outcome !== "completed") {
+					if (limit.fired && result.outcome !== RLM_OUTCOME_COMPLETED) {
 						appendUsage("aborted", result.sessionId, record);
 						throw childDurationLimitError(childDurationLimitMs);
 					}
 					appendUsage(result.outcome, result.sessionId, record);
-					if (result.outcome === "completed" || result.outcome === "budget") {
+					if (result.outcome === RLM_OUTCOME_COMPLETED || result.outcome === RLM_OUTCOME_BUDGET) {
 						return result.text;
 					}
-					if (result.outcome === "aborted") {
+					if (result.outcome === RLM_OUTCOME_ABORTED) {
 						return RLM_ABORTED_NOTICE;
 					}
 					throw errorFromResult(result, childModel);

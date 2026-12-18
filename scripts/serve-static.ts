@@ -22,6 +22,13 @@
  * Usage: bun scripts/serve-static.ts --port <n> [--dir <dir>] [--bind <address>]
  */
 import { resolve, sep } from "node:path";
+import {
+	HTTP_METHOD_GET,
+	HTTP_METHOD_HEAD,
+	HTTP_STATUS_METHOD_NOT_ALLOWED,
+	HTTP_STATUS_NOT_FOUND,
+	HTTP_STATUS_OK,
+} from "../packages/spirits/src/constants.ts";
 
 interface Options {
 	/** The port to bind. A port already in use makes this process fail. */
@@ -72,19 +79,19 @@ const server = Bun.serve({
 	port: options.port,
 	async fetch(request) {
 		const url = new URL(request.url);
-		if (request.method !== "GET" && request.method !== "HEAD") {
-			log(`${request.method} ${url.pathname} 405`);
-			return new Response("method not allowed", { status: 405 });
+		if (request.method !== HTTP_METHOD_GET && request.method !== HTTP_METHOD_HEAD) {
+			log(`${request.method} ${url.pathname} ${HTTP_STATUS_METHOD_NOT_ALLOWED}`);
+			return new Response("method not allowed", { status: HTTP_STATUS_METHOD_NOT_ALLOWED });
 		}
 		const file = await servedFile(url.pathname);
 		if (file === null) {
-			log(`${request.method} ${url.pathname} 404`);
-			return new Response("not found", { status: 404 });
+			log(`${request.method} ${url.pathname} ${HTTP_STATUS_NOT_FOUND}`);
+			return new Response("not found", { status: HTTP_STATUS_NOT_FOUND });
 		}
-		log(`${request.method} ${url.pathname} 200`);
-		if (request.method === "HEAD") {
+		log(`${request.method} ${url.pathname} ${HTTP_STATUS_OK}`);
+		if (request.method === HTTP_METHOD_HEAD) {
 			return new Response(null, {
-				status: 200,
+				status: HTTP_STATUS_OK,
 				headers: { "content-length": String(file.size), "content-type": file.type },
 			});
 		}

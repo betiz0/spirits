@@ -14,7 +14,13 @@
 
 import { randomUUID } from "node:crypto";
 import type { InputEvent, SessionEntry, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
-import { MODEL_ROLE_NORMAL, SKILL_COMMAND_PREFIX, STEP_DEFINITIONS, STEP_ENTRY_TYPE } from "../constants.ts";
+import {
+	COMMAND_SOURCE_EXTENSION,
+	MODEL_ROLE_NORMAL,
+	SKILL_COMMAND_PREFIX,
+	STEP_DEFINITIONS,
+	STEP_ENTRY_TYPE,
+} from "../constants.ts";
 import type { StepDefinition } from "../constants.ts";
 
 /** How input delivered during streaming joins the run. Undefined when the session is idle. */
@@ -406,7 +412,7 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 					: STEP_DEFINITIONS.find(
 							(step) =>
 								step.starters.some((candidate) => starterCommand(candidate) === name) &&
-								commands.some((command) => command.name === name && command.source !== "extension"),
+								commands.some((command) => command.name === name && command.source !== COMMAND_SOURCE_EXTENSION),
 						);
 
 			// An idle input is the start of a run, so a step that never got a request is over before the new
@@ -426,7 +432,7 @@ export function createRoutingPhase(deps: RoutingPhaseDeps = {}): RoutingPhase {
 			// A skill or template pi would expand, but that no step lists, ends the step: the conversation
 			// left the listed workflow. An extension command (`/spirits-clear`, `/model`) is not that, so
 			// only a command pi reports from a skill or a template ends here.
-			const expanded = commands.some((command) => command.name === name && command.source !== "extension");
+			const expanded = commands.some((command) => command.name === name && command.source !== COMMAND_SOURCE_EXTENSION);
 			if (expanded) end();
 			// Armed with the state the input found, stamped with the generation it left the phase in: an undo
 			// is only good while nothing else has moved.

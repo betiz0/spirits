@@ -20,7 +20,12 @@
 
 import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { FAIL_PATTERN_REPORT_SECTION, FAIL_PATTERN_STEP_HEADING, FAIL_PATTERNS_FILE_NAME } from "../constants.ts";
+import {
+	FAIL_PATTERN_REPORT_SECTION,
+	FAIL_PATTERN_STEP_HEADING,
+	FAIL_PATTERNS_FILE_NAME,
+	OPENSPEC_ROOT_DIRECTORY_NAME,
+} from "../constants.ts";
 import { contentLines, fields } from "./markdown-sections.ts";
 import { readRegularTextFile } from "./regular-file.ts";
 
@@ -44,9 +49,6 @@ const STAGES = ["propose", "review", "apply"] as const;
 
 /** One of the three workflow stages. */
 export type FailurePatternStage = (typeof STAGES)[number];
-
-/** The `openspec/` directory of a resolved project root, where the store sits. */
-const OPENSPEC_DIRECTORY = "openspec";
 
 /** The heading written over the first lines of a store this module creates (design Decision 8). */
 const STORE_HEADER = "# 失敗の型";
@@ -178,7 +180,7 @@ export async function failurePatternStoreLocation(projectRoot: string): Promise<
 	let directory: string;
 	try {
 		root = await realpath(projectRoot);
-		directory = await realpath(path.join(root, OPENSPEC_DIRECTORY));
+		directory = await realpath(path.join(root, OPENSPEC_ROOT_DIRECTORY_NAME));
 	} catch {
 		return undefined;
 	}
@@ -200,11 +202,17 @@ export async function readFailurePatterns(projectRoot: string): Promise<StoredFa
 	return text === undefined ? [] : parseStoredFailurePatterns(text);
 }
 
+/** The rank {@link contentLines} gives a line that is not a heading. */
+const NOT_A_HEADING_RANK = 0;
+
+/** The rank of the `### Failure Patterns` heading, and the deepest heading a report head may hold. */
+const PATTERN_SECTION_HEADING_RANK = 3;
+
 /** The report's header lines: every content line before the first third-level heading. */
 function headLines(markdown: string): string[] {
 	const head: string[] = [];
 	for (const entry of contentLines(markdown)) {
-		if (entry.rank >= 3) break;
+		if (entry.rank >= PATTERN_SECTION_HEADING_RANK) break;
 		head.push(entry.line);
 	}
 	return head;
@@ -220,8 +228,8 @@ function failureSectionLines(markdown: string): string[] {
 	const lines: string[] = [];
 	let inside = false;
 	for (const entry of contentLines(markdown)) {
-		if (entry.rank > 0 && entry.rank <= 3) {
-			inside = entry.rank === 3 && entry.line.trim() === FAIL_PATTERN_REPORT_SECTION;
+		if (entry.rank > NOT_A_HEADING_RANK && entry.rank <= PATTERN_SECTION_HEADING_RANK) {
+			inside = entry.rank === PATTERN_SECTION_HEADING_RANK && entry.line.trim() === FAIL_PATTERN_REPORT_SECTION;
 			continue;
 		}
 		if (inside) lines.push(entry.line);

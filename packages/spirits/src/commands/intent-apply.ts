@@ -80,6 +80,19 @@ export type IntentApplyResult =
 
 
 /**
+ * The line layout of the payload the intent page assembles: 0 the change name, 1 the revision marker,
+ * 2 the fence opening, 3 the first body line (and the first line a closer can appear on).
+ *
+ * Defined on this reader, not in `harness/intent/html.ts`: `commands` may not import the sibling
+ * `harness` layer (design Decision 11), so the writer assembles the shape from its own pieces and this
+ * file names what it reads.
+ */
+const PAYLOAD_CHANGE_NAME_LINE = 0;
+const PAYLOAD_MARKER_LINE = 1;
+const PAYLOAD_FENCE_LINE = 2;
+const PAYLOAD_BODY_FIRST_LINE = 3;
+
+/**
  * Read the text the host handed the handler.
  *
  * Line 1 is the change name, line 2 the revision marker, and everything from line 3 is one fence holding
@@ -93,19 +106,19 @@ export type IntentApplyResult =
  */
 export function parseIntentApplyPayload(args: string): IntentApplyPayload | IntentApplyRejection {
 	const lines = args.split("\n");
-	const changeName = (lines[0] ?? "").trim();
+	const changeName = (lines[PAYLOAD_CHANGE_NAME_LINE] ?? "").trim();
 	if (changeName === "" || /\s/u.test(changeName)) return { kind: "rejected", reason: INTENT_APPLY_NO_CHANGE_REASON };
 
-	const marker = (lines[1] ?? "").trim();
+	const marker = (lines[PAYLOAD_MARKER_LINE] ?? "").trim();
 	if (!marker.startsWith(INTENT_APPLY_SHA_PREFIX)) return { kind: "rejected", reason: INTENT_APPLY_SHAPE_REASON };
 	if (!/^[0-9a-f]{64}$/u.test(marker.slice(INTENT_APPLY_SHA_PREFIX.length))) {
 		return { kind: "rejected", reason: INTENT_APPLY_SHA_REASON };
 	}
 
-	const open = fenceOpening(lines[2] ?? "");
+	const open = fenceOpening(lines[PAYLOAD_FENCE_LINE] ?? "");
 	if (open === undefined) return { kind: "rejected", reason: INTENT_APPLY_FENCE_REASON };
 
-	for (let index = 3; index < lines.length; index += 1) {
+	for (let index = PAYLOAD_BODY_FIRST_LINE; index < lines.length; index += 1) {
 		if (!closesFence(lines[index] ?? "", open)) continue;
 		// Anything but a blank line after the closing fence is a payload this page did not build.
 		if (lines.slice(index + 1).some((line) => line.trim() !== "")) {
@@ -113,7 +126,7 @@ export function parseIntentApplyPayload(args: string): IntentApplyPayload | Inte
 		}
 		// The join puts back the separator `split` removed, so a body that ended with a newline keeps it and
 		// the file written is the one the page assembled.
-		const content = lines.slice(3, index).join("\n");
+		const content = lines.slice(PAYLOAD_BODY_FIRST_LINE, index).join("\n");
 		if (open.length <= longestBacktickRun(content)) {
 			// The cut above is a guess, because a run of backticks this long could have closed the block
 			// earlier. Nothing is written, and the reason is the fence's own.
@@ -142,7 +155,9 @@ function appendedFenceOnly(received: string, disk: string): boolean {
 	if (!rest.startsWith(lead)) return false;
 
 	const lines = rest.slice(lead.length).split("\n");
-	const open = fenceOpening(lines[0] ?? "");
+	// The remainder of an appended fence opens it on its very first line.
+	const [remainderFenceLine = ""] = lines;
+	const open = fenceOpening(remainderFenceLine);
 	if (open === undefined) return false;
 	for (let index = 1; index < lines.length; index += 1) {
 		if (!closesFence(lines[index] ?? "", open)) continue;

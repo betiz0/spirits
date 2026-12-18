@@ -20,8 +20,10 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 	ExtensionToolContext,
+	InputEvent,
 	RegisteredCommand,
 	SessionStartEvent,
+	SlashCommandInfo,
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
@@ -66,6 +68,22 @@ export type SessionEntry = ReturnType<ReadonlySessionManager["getBranch"]>[numbe
  * retries were exhausted says `error` even though `agent_settled` still reports `aborted: false`.
  */
 export type AgentActivityOutcome = AgentBeforeSettleEvent["outcome"];
+
+/**
+ * Where an input line came from, read off the `input` event that carries it.
+ *
+ * The word spirits compares against is {@link INPUT_SOURCE_EXTENSION}; the annotation there is what
+ * ties this union to the value (`align-fixed-value-constants` design D3).
+ */
+export type InputSource = InputEvent["source"];
+
+/**
+ * What supplied a slash command, read off `SlashCommandInfo` — the row `getCommands()` reports.
+ *
+ * It spells `extension` for the same word `InputSource` spells, but for a different fact: who
+ * supplied a command, not who typed a line. The two unions never merge (design D3).
+ */
+export type SlashCommandSource = SlashCommandInfo["source"];
 
 /** Why a session started: what tells a reload from a conversation that never had the verification. */
 export type SessionStartReason = SessionStartEvent["reason"];

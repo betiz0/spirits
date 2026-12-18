@@ -9,6 +9,7 @@
 import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { SETTINGS_FILE_NAME } from "../../packages/spirits/src/constants.ts";
 import { ensureManagedAgentDir, resolveManagedAgentPaths } from "../../packages/spirits/src/managed-pi/agent-dir.ts";
 import {
 	buildObservationEvidence,
@@ -80,7 +81,7 @@ async function fingerprintTree(root: string): Promise<string> {
 
 /** Redacted stand-in for a pre-existing agent dir, which the managed route must leave untouched. */
 const EXISTING_AGENT_SEED: Record<string, string> = {
-	"settings.json": '{ "theme": "dark" }\n',
+	[SETTINGS_FILE_NAME]: '{ "theme": "dark" }\n',
 	"sessions/project/s1.jsonl": '{ "type": "session" }\n',
 };
 

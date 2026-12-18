@@ -42,8 +42,16 @@ export const CHILD_SYNC_RESPONSE_FD_ENV = "SPIRITS_TSREPL_SYNC_RESPONSE_FD";
 /** Byte length of the frame prefix. */
 export const FRAME_LENGTH_BYTES = 4;
 
-/** A frame larger than this is a lost prefix, not a message a cell asked for. */
-export const DEFAULT_FRAME_LIMIT_BYTES = 32 * 1024 * 1024;
+/**
+ * Bytes in one kibibyte, the unit every buffer size in this layer is written in.
+ *
+ * Spelled as a power of two: design D2 and ARCH-REPL keep this layer free of `spirits:shared` imports,
+ * so this is the layer's own single unit definition and every size under `repl/` derives from it here.
+ */
+export const BYTES_PER_KIBI = 2 ** 10;
+
+/** A frame larger than this is a lost prefix, not a message a cell asked for. 32 MiB. */
+export const DEFAULT_FRAME_LIMIT_BYTES = 32 * BYTES_PER_KIBI * BYTES_PER_KIBI;
 
 /** Deepest container inspected in a value. Deeper than this is a value no host function needs. */
 export const TRANSFER_MAX_DEPTH = 64;

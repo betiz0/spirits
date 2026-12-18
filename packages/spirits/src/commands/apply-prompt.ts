@@ -28,7 +28,16 @@
 import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { APPLY_FAIL_PATTERNS_CAUTIONS, APPLY_FAIL_PATTERNS_HEADING, APPLY_PROMPT_SECTION, INTENT_FILE_NAME } from "../constants.ts";
+import {
+	APPLY_FAIL_PATTERNS_CAUTIONS,
+	APPLY_FAIL_PATTERNS_HEADING,
+	APPLY_PROMPT_SECTION,
+	INTENT_FILE_NAME,
+	OPENSPEC_DESIGN_FILE_NAME,
+	OPENSPEC_PROPOSAL_FILE_NAME,
+	OPENSPEC_SPEC_FILE_NAME,
+	OPENSPEC_SPECS_DIRECTORY_NAME,
+} from "../constants.ts";
 import {
 	readFailurePatterns,
 	selectFailurePatterns,
@@ -37,10 +46,7 @@ import {
 import { readRegularTextFile } from "../shared/regular-file.ts";
 
 /** The documents handed over as the fixed part of the section, in the order they are placed. */
-const FIXED_DOCUMENTS = ["proposal.md", "design.md"] as const;
-
-/** The specs directory of a change, whose `.md` files join the fixed part after the two documents. */
-const SPECS_DIRECTORY = "specs";
+const FIXED_DOCUMENTS = [OPENSPEC_PROPOSAL_FILE_NAME, OPENSPEC_DESIGN_FILE_NAME] as const;
 
 /** What the section needs from a running or waiting orchestration. */
 export interface ApplyPromptState {
@@ -176,9 +182,6 @@ async function documentPath(root: string, directories: readonly string[], fileNa
 	return path.join(here, fileName);
 }
 
-/** The file a capability directory holds its delta in — the layout the openspec CLI writes. */
-const SPEC_FILE_NAME = "spec.md";
-
 /**
  * The fixed part's failure-pattern block: heading, the three cautions, then name and avoidance per pattern.
  *
@@ -207,7 +210,7 @@ async function failurePatternBlock(options: ApplyPromptOptions): Promise<string 
  * cannot be listed contributes nothing, and neither does one whose file cannot be read.
  */
 async function readSpecs(root: string): Promise<{ name: string; body: string }[]> {
-	const specsRoot = await documentPath(root, [], SPECS_DIRECTORY);
+	const specsRoot = await documentPath(root, [], OPENSPEC_SPECS_DIRECTORY_NAME);
 	if (specsRoot === undefined) return [];
 	let entries: { name: string; directory: boolean }[];
 	try {
@@ -218,8 +221,8 @@ async function readSpecs(root: string): Promise<{ name: string; body: string }[]
 	const blocks: { name: string; body: string }[] = [];
 	for (const entry of entries.sort((left, right) => (left.name < right.name ? -1 : 1))) {
 		// A capability is its own step of the route, which is what catches one that is a link to elsewhere.
-		const directories = entry.directory ? [SPECS_DIRECTORY, entry.name] : [SPECS_DIRECTORY];
-		const fileName = entry.directory ? SPEC_FILE_NAME : entry.name;
+		const directories = entry.directory ? [OPENSPEC_SPECS_DIRECTORY_NAME, entry.name] : [OPENSPEC_SPECS_DIRECTORY_NAME];
+		const fileName = entry.directory ? OPENSPEC_SPEC_FILE_NAME : entry.name;
 		if (!fileName.endsWith(".md")) continue;
 		const filePath = await documentPath(root, directories, fileName);
 		if (filePath === undefined) continue;

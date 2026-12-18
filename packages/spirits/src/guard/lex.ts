@@ -24,6 +24,16 @@
  * classifies nothing. Every unknown form is therefore a miss, never a block.
  */
 
+/**
+ * Characters a multi-character token consumes at once.
+ *
+ * The two-character tokens are `||`, `&&`, `&>`, `>>`, `<<`, and a backslash with its escaped follower;
+ * the three-character ones are `<<<` and `<<-`. Single-character advances stay `+= 1`: they are the
+ * width of what was matched (docs/architecture/fixed-value-constants.md).
+ */
+const TWO_CHAR_TOKEN = 2;
+const THREE_CHAR_TOKEN = 3;
+
 /** One word of a simple command. */
 export interface LexedWord {
 	/** The word as it is written in the source. */
@@ -316,7 +326,7 @@ class Lexer {
 		}
 		if (character === "|") {
 			if (this.#src[this.#i + 1] === "|") {
-				this.#i += 2;
+				this.#i += TWO_CHAR_TOKEN;
 				this.#closeSequence();
 				this.#afterOperator = true;
 				return;
@@ -328,14 +338,14 @@ class Lexer {
 		}
 		if (character === "&") {
 			if (this.#src[this.#i + 1] === "&") {
-				this.#i += 2;
+				this.#i += TWO_CHAR_TOKEN;
 				this.#closeSequence();
 				this.#afterOperator = true;
 				return;
 			}
 			if (this.#src[this.#i + 1] === ">") {
 				const fd = this.#takeDescriptor();
-				this.#i += 2;
+				this.#i += TWO_CHAR_TOKEN;
 				this.#readRedirect(fd, true, this.#src[this.#i] === ">", true);
 				return;
 			}
@@ -363,7 +373,7 @@ class Lexer {
 			// The descriptor is the word that touches the operator, so it is read before stepping over it.
 			const fd = this.#takeDescriptor();
 			const append = this.#src[this.#i + 1] === ">";
-			this.#i += append ? 2 : 1;
+			this.#i += append ? TWO_CHAR_TOKEN : 1;
 			this.#readRedirect(fd, true, append, false);
 			return;
 		}
@@ -372,12 +382,12 @@ class Lexer {
 			if (this.#src[this.#i + 1] === "<") {
 				if (this.#src[this.#i + 2] === "<") {
 					// A here string feeds one word in; it is an input redirection with a word target.
-					this.#i += 3;
+					this.#i += THREE_CHAR_TOKEN;
 					this.#readRedirect(fd, false, false, false);
 					return;
 				}
 				const stripTabs = this.#src[this.#i + 2] === "-";
-				this.#i += stripTabs ? 3 : 2;
+				this.#i += stripTabs ? THREE_CHAR_TOKEN : TWO_CHAR_TOKEN;
 				this.#queueHeredoc(stripTabs);
 				return;
 			}
@@ -638,12 +648,12 @@ class Lexer {
 				}
 				// `\` + a newline joins the two lines. It quotes nothing and adds nothing.
 				if (next === "\n") {
-					this.#i += 2;
+					this.#i += TWO_CHAR_TOKEN;
 					continue;
 				}
 				quoted = true;
 				text += next;
-				this.#i += 2;
+				this.#i += TWO_CHAR_TOKEN;
 				continue;
 			}
 			if (character === "`") {
@@ -690,7 +700,7 @@ class Lexer {
 				const next = this.#src[this.#i + 1];
 				if (next === "$" || next === "`" || next === '"' || next === "\\" || next === "\n") {
 					text += next === "\n" ? "" : next;
-					this.#i += 2;
+					this.#i += TWO_CHAR_TOKEN;
 					continue;
 				}
 				text += character;

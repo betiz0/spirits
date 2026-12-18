@@ -80,6 +80,14 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
 	MANAGED_PI_EXTENSION_ASSET_NAME,
+	OPENSPEC_CLI_NAME,
+	OPENSPEC_PROPOSAL_FILE_NAME,
+	OPENSPEC_ROOT_DIRECTORY_NAME,
+	ROUTING_MODEL_ID,
+	ROUTING_PROVIDER_ID,
+	SETTINGS_FILE_NAME,
+	TOOL_NAME_VERIFY_REPORT_SAVE,
+	VERIFY_REPORT_AUTO_SAVE_PREFIX,
 	VERIFY_REPORT_FALLBACK_DIR_NAME,
 	VERIFY_REPORT_NUDGE_MESSAGE,
 	VERIFY_REPORT_UNPINNED_REASON,
@@ -216,7 +224,7 @@ async function stageStore(options: {
 }): Promise<{ storeRoot: string; changeRoot: string }> {
 	await mkdir(options.root, { recursive: true });
 	const setup = Bun.spawn({
-		cmd: ["openspec", "store", "setup", STORE_ID, "--path", options.root, "--no-init-git", "--json"],
+		cmd: [OPENSPEC_CLI_NAME, "store", "setup", STORE_ID, "--path", options.root, "--no-init-git", "--json"],
 		cwd: options.cwd,
 		env: options.env,
 		stdout: "pipe",
@@ -226,10 +234,10 @@ async function stageStore(options: {
 	const stderr = await new Response(setup.stderr).text();
 	const code = await setup.exited;
 	if (code !== 0) throw new Error(`openspec store setup exited ${code}: ${(stderr || stdout).trim()}`);
-	const changeRoot = join(options.root, "openspec", "changes", STORE_CHANGE);
+	const changeRoot = join(options.root, OPENSPEC_ROOT_DIRECTORY_NAME, "changes", STORE_CHANGE);
 	await mkdir(changeRoot, { recursive: true });
 	await writeFile(
-		join(changeRoot, "proposal.md"),
+		join(changeRoot, OPENSPEC_PROPOSAL_FILE_NAME),
 		`---\nname: ${STORE_CHANGE}\ndescription: store-only change\n---\n\n# ${STORE_CHANGE}\n`,
 	);
 	return { storeRoot: options.root, changeRoot };
@@ -325,7 +333,7 @@ function saveEventCarries(records: readonly RpcRecord[], needle: string, path: s
 	return records.some(
 		(record) =>
 			record.type === "tool_execution_end" &&
-			record.toolName === "spirits_verify_report_save" &&
+			record.toolName === TOOL_NAME_VERIFY_REPORT_SAVE &&
 			resultTextOf(record).includes(needle) &&
 			(record.result as { details?: { path?: unknown } } | undefined)?.details?.path === path,
 	);
@@ -398,7 +406,7 @@ async function main(): Promise<number> {
 				if (!toolResultAfterUser && newestUserText.includes(STORE_SAVE_MARKER)) {
 					return {
 						kind: "tool-call",
-						toolCall: { name: "spirits_verify_report_save", arguments: { body: STORE_SAVED_BODY } },
+						toolCall: { name: TOOL_NAME_VERIFY_REPORT_SAVE, arguments: { body: STORE_SAVED_BODY } },
 					};
 				}
 				const wantsSave =
@@ -406,7 +414,7 @@ async function main(): Promise<number> {
 				if (wantsSave) {
 					return {
 						kind: "tool-call",
-						toolCall: { name: "spirits_verify_report_save", arguments: { body: SAVED_BODY } },
+						toolCall: { name: TOOL_NAME_VERIFY_REPORT_SAVE, arguments: { body: SAVED_BODY } },
 					};
 				}
 				// The nameless store verification carries no marker: the model answers it like any
@@ -414,7 +422,7 @@ async function main(): Promise<number> {
 				if (!toolResultAfterUser && newestUserText.includes(`--store ${STORE_ID}`)) {
 					return {
 						kind: "tool-call",
-						toolCall: { name: "spirits_verify_report_save", arguments: { body: AUTO_SAVED_BODY } },
+						toolCall: { name: TOOL_NAME_VERIFY_REPORT_SAVE, arguments: { body: AUTO_SAVED_BODY } },
 					};
 				}
 				// The deep verification's answer, which spirits is expected to save by itself: a text answer
@@ -426,7 +434,7 @@ async function main(): Promise<number> {
 				if (!toolResultAfterUser && newestUserText.includes(DEEP_SAVE2_MARKER)) {
 					return {
 						kind: "tool-call",
-						toolCall: { name: "spirits_verify_report_save", arguments: { body: DEEP_SAVED_BODY } },
+						toolCall: { name: TOOL_NAME_VERIFY_REPORT_SAVE, arguments: { body: DEEP_SAVED_BODY } },
 					};
 				}
 				// The deep verification whose model saves into a change directory the stage has made
@@ -435,7 +443,7 @@ async function main(): Promise<number> {
 				if (!toolResultAfterUser && newestUserText.includes(DEEP_FAIL_MARKER)) {
 					return {
 						kind: "tool-call",
-						toolCall: { name: "spirits_verify_report_save", arguments: { body: DEEP_FAILED_BODY } },
+						toolCall: { name: TOOL_NAME_VERIFY_REPORT_SAVE, arguments: { body: DEEP_FAILED_BODY } },
 					};
 				}
 				// The deep run that gets interrupted: its answer is streamed first, then the response is held
@@ -486,9 +494,12 @@ async function main(): Promise<number> {
 	// is the bait for the C-1 measurement: an input naming it while alpha is pinned.
 	const changeDirs: Record<string, string> = {};
 	for (const name of ["alpha", "beta"]) {
-		const dir = join(runner.workRoot, "openspec", "changes", name);
+		const dir = join(runner.workRoot, OPENSPEC_ROOT_DIRECTORY_NAME, "changes", name);
 		await mkdir(dir, { recursive: true });
-		await writeFile(join(dir, "proposal.md"), `---\nname: ${name}\ndescription: probe change\n---\n\n# ${name}\n`);
+		await writeFile(
+			join(dir, OPENSPEC_PROPOSAL_FILE_NAME),
+			`---\nname: ${name}\ndescription: probe change\n---\n\n# ${name}\n`,
+		);
 		changeDirs[name] = dir;
 	}
 	// The verify prompt template, so `/opsx-verify <args>` is a command pi really expands.
@@ -508,7 +519,7 @@ async function main(): Promise<number> {
 	// physical model the routing rule "a step that never resolved a request is over before the next
 	// input" applies, which is recorded as a limitation beside this evidence.
 	await writeFile(
-		join(runner.agentDir, "settings.json"),
+		join(runner.agentDir, SETTINGS_FILE_NAME),
 		`${JSON.stringify({ defaultProvider: COMPAT_PROVIDER, defaultModel: FAKE_MODEL_ID }, null, "\t")}\n`,
 	);
 	const env = computeManagedEnv({
@@ -577,7 +588,7 @@ async function main(): Promise<number> {
 		cwd: runner.workRoot,
 		env,
 		stages: [
-			{ requests: [{ id: "model-1", type: "set_model", provider: "spirits", modelId: "auto" }] },
+			{ requests: [{ id: "model-1", type: "set_model", provider: ROUTING_PROVIDER_ID, modelId: ROUTING_MODEL_ID }] },
 			// The fake model answers this pinned verification without saving. Pi must expand the
 			// replacement template, then deliver exactly one nudge before this prompt settles.
 			{
@@ -840,7 +851,9 @@ async function main(): Promise<number> {
 	const deepSave2ReportText = (await Bun.file(deepSave2ReportPath).exists())
 		? await Bun.file(deepSave2ReportPath).text()
 		: undefined;
-	const deepReports = (await readdir(changeDirs.alpha!)).filter((name) => name.startsWith("d-verify")).sort();
+	const deepReports = (await readdir(changeDirs.alpha!))
+		.filter((name) => name.startsWith(VERIFY_REPORT_AUTO_SAVE_PREFIX))
+		.sort();
 	// The run that answered the plain input after the deep step closed, and the events the interrupted
 	// run produced (a difference of the probe's counts around that stage).
 	const deepSave2Run = probe.runs.find((run) => run.prompt.includes(DEEP_SAVE2_MARKER));
@@ -1028,7 +1041,7 @@ async function main(): Promise<number> {
 			reportPath: deepSave2ReportPath,
 			exists: deepSave2ReportText !== undefined,
 			byteEqualToToolBody: deepSave2ReportText === DEEP_SAVED_BODY,
-			toolDeclaredToThatRun: deepSave2Run?.activeTools.includes("spirits_verify_report_save") === true,
+			toolDeclaredToThatRun: deepSave2Run?.activeTools.includes(TOOL_NAME_VERIFY_REPORT_SAVE) === true,
 			thatRunDeclaredToolInPrompt: deepSave2Run?.promptHasTool === true,
 		},
 		deepFailedSave: {
@@ -1086,9 +1099,9 @@ async function main(): Promise<number> {
 			regeneratedTurns[0]?.trim() === `${REGENERATED_BODY} ${REGENERATED_ARGS}` &&
 			regeneratedTurns[1]?.includes(VERIFY_REPORT_NUDGE_MESSAGE) === true,
 		"tool-declared-during-verify":
-			verifyRun?.promptHasTool === true && verifyRun.activeTools.includes("spirits_verify_report_save"),
+			verifyRun?.promptHasTool === true && verifyRun.activeTools.includes(TOOL_NAME_VERIFY_REPORT_SAVE),
 		"tool-hidden-in-plain-run":
-			plainRun?.promptHasTool === false && !plainRun.activeTools.includes("spirits_verify_report_save"),
+			plainRun?.promptHasTool === false && !plainRun.activeTools.includes(TOOL_NAME_VERIFY_REPORT_SAVE),
 		"report-saved-whole-under-change": measurements.savedFile.exists && measurements.savedFile.byteEqualToToolBody,
 		// The saved body is observed on the RPC/JSON display path: the `tool_execution_end` tool result
 		// event carries the whole body at the destination path (spec: the tool result event carries the
@@ -1100,7 +1113,7 @@ async function main(): Promise<number> {
 		// The answer run still sees the save tool both ways it can be observed: a continuing step
 		// keeps its window open (d-verify1 G-2: the active-tools half is asserted, not just recorded).
 		"tool-visible-in-answer-run":
-			answerRun?.promptHasTool === true && answerRun.activeTools.includes("spirits_verify_report_save"),
+			answerRun?.promptHasTool === true && answerRun.activeTools.includes(TOOL_NAME_VERIFY_REPORT_SAVE),
 		// d-verify1 C-1: the input naming the other listed change after the pin must not move the
 		// destination. The second save lands under alpha as the next number; beta holds no report.
 		"later-change-name-did-not-move-target": secondSavedText === SAVED_BODY && betaReports.length === 0,
@@ -1150,7 +1163,7 @@ async function main(): Promise<number> {
 		// The step closed at that deep settle (`continuing: false`), and a plain input in the same
 		// verification still finds the tool declared and still saves through it, as the next deep number.
 		"tool-still-declared-after-the-step-closed":
-			deepSave2Run?.activeTools.includes("spirits_verify_report_save") === true,
+			deepSave2Run?.activeTools.includes(TOOL_NAME_VERIFY_REPORT_SAVE) === true,
 		"save-worked-after-the-step-closed": deepSave2ReportText === DEEP_SAVED_BODY,
 		// The explicit save failed into a change that would not take the report, and the refused body is on
 		// disk anyway: outside every change, byte for byte the body the model passed, said once with its

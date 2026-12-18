@@ -2,7 +2,15 @@
  * Project-wide fixed values shared by multiple modules.
  *
  * Layer 2 constants (constants-discipline): values referenced outside the file that owns them.
+ *
+ * The only imports are host value types from `./types/host.ts`, carried by constants that name a host
+ * fact (`AgentActivityOutcome`, `InputSource`, `SlashCommandSource`) so the host union rejecting a
+ * retired member is a `tsc` error on the declaration, not on its use sites (design D3 of
+ * `align-fixed-value-constants`). Nothing else is imported, and no `repl` module reads this file —
+ * `spirits:repl` cannot import `spirits:shared` (design D2).
  */
+
+import type { AgentActivityOutcome, InputSource, SlashCommandSource } from "./types/host.ts";
 
 /** App name the compiled and source entries run as. Drives APP_NAME in pi's config. */
 export const SPIRITS_APP_NAME = "spirits";
@@ -677,9 +685,18 @@ export const INPUT_SOURCE_INTERACTIVE = "interactive";
  * The `input` event's source word for a line another extension sent.
  *
  * Nobody typed it and the sending extension cannot answer a refusal, so the fit gate never judges
- * one. The host's own union, spelled once here.
+ * one. The host's own union (`InputSource`), spelled once here.
  */
-export const INPUT_SOURCE_EXTENSION = "extension";
+export const INPUT_SOURCE_EXTENSION: InputSource = "extension";
+
+/**
+ * The `SlashCommandInfo` source word for a command an extension registered.
+ *
+ * A different fact from {@link INPUT_SOURCE_EXTENSION} even though both spell `extension`: this one
+ * says who supplied a command, that one who typed a line, and the host checks each against its own
+ * union (`SlashCommandSource` and `InputSource`), so neither may absorb the other (design D3).
+ */
+export const COMMAND_SOURCE_EXTENSION: SlashCommandSource = "extension";
 
 /**
  * Prefix that sends an input line to the shell instead of a model.
@@ -1218,8 +1235,8 @@ export const VERIFY_CONTINUATION_ENTRY_TYPE = "spirits_verify_continuation";
  * retries were exhausted says `error` while `agent_settled` still says `aborted: false` — the reason the
  * mark hangs on the outcome and not on the abort flag (d-verify3 W-2, design Decision 17).
  */
-export const RUN_OUTCOME_ABORTED = "aborted";
-export const RUN_OUTCOME_ERROR = "error";
+export const RUN_OUTCOME_ABORTED: AgentActivityOutcome = "aborted";
+export const RUN_OUTCOME_ERROR: AgentActivityOutcome = "error";
 
 /** Why a recorded waiting mark could not be taken over: it names no change to save into. */
 export const VERIFY_CONTINUATION_LOST_NO_TARGET = "it names no change to save into";
@@ -1591,7 +1608,7 @@ export const DEFAULT_INTENT_HTML_ADDRESS = "0.0.0.0";
 /**
  * Default port the intent edit page is served on. Set via {@link ENV_INTENT_HTML_PORT}.
  *
- * Above 1024 (no privileged bind), and not one of the ports a development server usually takes
+ * Above the privileged port range (no privileged bind), and not one of the ports a development server usually takes
  * (3000, 5173, 8080, 8000, 9229), so the README can name it.
  */
 export const DEFAULT_INTENT_HTML_PORT = 4738;
@@ -2280,3 +2297,72 @@ export const APPLY_SEND_FAILED_NOTICE = "spirits-apply: the chunk could not be s
 
 /** A run is already going, which is the one state a chunked apply cannot start beside. */
 export const APPLY_RUN_IN_FLIGHT_NOTICE = "spirits-apply: a run is in progress, so nothing was started. Stop it or wait for it.";
+
+// ---------------------------------------------------------------------------
+// OpenSpec repository layout (`align-fixed-value-constants`)
+// ---------------------------------------------------------------------------
+
+/**
+ * The proposal document inside a change directory, written by the `openspec` CLI.
+ *
+ * Chunked apply hands it to the model as the fixed part's first document
+ * (`commands/apply-prompt.ts`); the layout belongs to the CLI, so a rename there has to be found here.
+ */
+export const OPENSPEC_PROPOSAL_FILE_NAME = "proposal.md";
+
+/**
+ * The design document inside a change directory, the fixed part's second document.
+ * Same layout fact as {@link OPENSPEC_PROPOSAL_FILE_NAME}.
+ */
+export const OPENSPEC_DESIGN_FILE_NAME = "design.md";
+
+/** The directory under a change that holds its spec deltas, one directory per capability. */
+export const OPENSPEC_SPECS_DIRECTORY_NAME = "specs";
+
+/** The file a capability directory holds its spec delta in: `specs/<capability>/spec.md`. */
+export const OPENSPEC_SPEC_FILE_NAME = "spec.md";
+
+/**
+ * The project-level OpenSpec root directory name: its presence above the cwd marks an OpenSpec
+ * project (`harness/openspec/init-prompt.ts`), and the failure-pattern store sits inside it
+ * (`shared/failure-patterns.ts`, beside {@link FAIL_PATTERNS_FILE_NAME}).
+ *
+ * A different fact from {@link OPENSPEC_CLI_NAME} (the program spirits runs) and
+ * {@link OPENSPEC_LAUNCHER_WORD} (the reserved first launcher argument), even though all three spell
+ * `openspec`.
+ */
+export const OPENSPEC_ROOT_DIRECTORY_NAME = "openspec";
+
+// ---------------------------------------------------------------------------
+// Units and HTTP (`align-fixed-value-constants`)
+// ---------------------------------------------------------------------------
+
+/** Bytes in one kibibyte (binary). Unit: bytes. */
+export const BYTES_PER_KIBI = 1024;
+
+/** Milliseconds in one second. Unit: ms. */
+export const MS_PER_SECOND = 1000;
+
+/** Milliseconds in one minute. Unit: ms. */
+export const MS_PER_MINUTE = 60 * MS_PER_SECOND;
+
+/** Milliseconds in one day. Unit: ms. */
+export const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
+
+/** The method that asks for the body: one of the two the loopback servers answer. */
+export const HTTP_METHOD_GET = "GET";
+
+/** The method that asks for the headers only; the answer then carries no body. */
+export const HTTP_METHOD_HEAD = "HEAD";
+
+/** HTTP 200: the response that carries the served page or file. */
+export const HTTP_STATUS_OK = 200;
+
+/** HTTP 404: the refusal that names nothing (`harness/intent/serve.ts`), and the missing dev-server file. */
+export const HTTP_STATUS_NOT_FOUND = 404;
+
+/** HTTP 405: a method outside {@link HTTP_METHOD_GET} / {@link HTTP_METHOD_HEAD}, refused before anything is read. */
+export const HTTP_STATUS_METHOD_NOT_ALLOWED = 405;
+
+/** HTTP 500: the handler failed unexpectedly. */
+export const HTTP_STATUS_INTERNAL_SERVER_ERROR = 500;

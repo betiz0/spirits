@@ -6,13 +6,11 @@
  * download therefore never times out, while a stalled connection does.
  */
 
-import { DEFAULT_UPDATE_IDLE_TIMEOUT_SECONDS, ENV_UPDATE_IDLE_TIMEOUT_SECONDS } from "../constants.ts";
+import { DEFAULT_UPDATE_IDLE_TIMEOUT_SECONDS, ENV_UPDATE_IDLE_TIMEOUT_SECONDS, MS_PER_SECOND } from "../constants.ts";
 import type { EnvLike, FetchLike } from "./types.ts";
 
 /** Positive decimal integers only; the same validation rule the other spirits limit readers use. */
 const POSITIVE_INTEGER_PATTERN = /^[1-9][0-9]*$/;
-
-const MILLISECONDS_PER_SECOND = 1000;
 
 /** Thrown when an update request receives no data for the configured idle window. */
 export class UpdateIdleTimeoutError extends Error {
@@ -37,7 +35,7 @@ export function resolveIdleTimeoutSeconds(env: EnvLike): number {
 
 /** Resolve the idle timeout in milliseconds. */
 export function resolveIdleTimeoutMs(env: EnvLike): number {
-	return resolveIdleTimeoutSeconds(env) * MILLISECONDS_PER_SECOND;
+	return resolveIdleTimeoutSeconds(env) * MS_PER_SECOND;
 }
 
 /**

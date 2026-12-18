@@ -10,6 +10,14 @@
 export type CellOutcome = "ok" | "error" | "timeout_cell" | "timeout_sync" | "aborted";
 
 /**
+ * The `CellOutcome` words compared against a reported cell outcome. The union stays the
+ * definition; these name the comparisons (docs/architecture/fixed-value-constants.md).
+ */
+export const CELL_OUTCOME_OK: CellOutcome = "ok";
+export const CELL_OUTCOME_TIMEOUT_CELL: CellOutcome = "timeout_cell";
+export const CELL_OUTCOME_ABORTED: CellOutcome = "aborted";
+
+/**
  * A failure the cell child caught after it left the cell that started it.
  *
  * `uncaught` is `process.on("uncaughtException")`, `rejection` is `process.on("unhandledRejection")`. The two

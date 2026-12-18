@@ -24,7 +24,16 @@ import { childSource } from "./child-source.ts";
 import { formatFailure } from "./format.ts";
 import type { FormattedResult } from "./format.ts";
 import { isPromiseLike } from "./guards.ts";
-import { emptyCellMetrics, type CellMetrics, type ChildExitRecord, type PendingHostFnRecord, type ToolCallRecord } from "./metrics.ts";
+import {
+	CELL_OUTCOME_ABORTED,
+	CELL_OUTCOME_OK,
+	CELL_OUTCOME_TIMEOUT_CELL,
+	emptyCellMetrics,
+	type CellMetrics,
+	type ChildExitRecord,
+	type PendingHostFnRecord,
+	type ToolCallRecord,
+} from "./metrics.ts";
 import {
 	CHILD_ENTRY_ENV,
 	CHILD_PROTOCOL_ENV,
@@ -434,7 +443,7 @@ export class ChildSupervisor {
 		};
 		// A cell that ended by being cut off ends the calls it started, whoever did the cutting. The child runs
 		// its own timeout, so this is the path where a timed-out cell cancels the tool it was waiting for.
-		if (cell.cutoff !== undefined || report.metrics.outcome === "timeout_cell" || report.metrics.outcome === "aborted") {
+		if (cell.cutoff !== undefined || report.metrics.outcome === CELL_OUTCOME_TIMEOUT_CELL || report.metrics.outcome === CELL_OUTCOME_ABORTED) {
 			cell.cut.abort();
 		}
 		if (cell.cutoff === undefined) {
@@ -445,7 +454,7 @@ export class ChildSupervisor {
 		// succeeded: what the caller asked for was to stop, and the answer it gets says the cell was cut off.
 		// The child's own account of a cutoff is kept as it stands, because that is the same fact in the words
 		// the cell's own timeout produces.
-		const contradicts = report.metrics.outcome === "ok";
+		const contradicts = report.metrics.outcome === CELL_OUTCOME_OK;
 		cell.resolve({
 			result: contradicts ? formatFailure(cutoffMessage(cell.cutoff, cell.request.timeout)) : report.result,
 			metrics: contradicts ? { ...metrics, outcome: cell.cutoff === "timeout" ? "timeout_cell" : "aborted" } : metrics,

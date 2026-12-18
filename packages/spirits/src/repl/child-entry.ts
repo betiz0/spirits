@@ -31,6 +31,7 @@ import {
 	type CellMetrics,
 } from "./metrics.ts";
 import {
+	BYTES_PER_KIBI,
 	CHILD_ENTRY_ENV,
 	CHILD_PROTOCOL_ENV,
 	encodeArgs,
@@ -459,7 +460,7 @@ function successReport(id: number, started: number, run: CellRunResult, code: st
 class FramedPipeReader {
 	readonly #fd: number;
 	readonly #decoder = new FrameDecoder();
-	readonly #buffer = Buffer.allocUnsafe(64 * 1024);
+	readonly #buffer = Buffer.allocUnsafe(64 * BYTES_PER_KIBI);
 	#queued: unknown[] = [];
 
 	constructor(fd: number) {

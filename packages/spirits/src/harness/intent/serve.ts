@@ -34,6 +34,12 @@ import { type EnvLike, readIntentHtmlListen } from "../../config.ts";
 import {
 	DEFAULT_INTENT_HTML_ADDRESS,
 	EXTENSION_MODE_TUI,
+	HTTP_METHOD_GET,
+	HTTP_METHOD_HEAD,
+	HTTP_STATUS_INTERNAL_SERVER_ERROR,
+	HTTP_STATUS_METHOD_NOT_ALLOWED,
+	HTTP_STATUS_NOT_FOUND,
+	HTTP_STATUS_OK,
 	INTENT_HTML_FILE_NAME,
 	INTENT_HTML_LISTEN_FAILED_NOTICE,
 	REVIEW_HTML_FILE_NAME,
@@ -86,7 +92,10 @@ const SERVED_FILE_NAMES: readonly string[] = [SERVED_PAGES.intent, SERVED_PAGES.
 const LOOPBACK_PREFIX = "127.";
 
 /** The only method pair this server answers, in the `Allow` header of a refusal. */
-const ALLOWED_METHODS = "GET, HEAD";
+const ALLOWED_METHODS = `${HTTP_METHOD_GET}, ${HTTP_METHOD_HEAD}`;
+
+/** The segments of a served URL: the empty root before the first `/`, the change name, the page name. */
+const URL_PATH_SEGMENT_COUNT = 3;
 
 /** The response header that keeps a rewritten page from being answered out of a cache. */
 const NO_STORE = "no-store";
@@ -218,9 +227,9 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 	async function handle(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
 		try {
 			const method = incoming.method ?? "";
-			if (method !== "GET" && method !== "HEAD") {
+			if (method !== HTTP_METHOD_GET && method !== HTTP_METHOD_HEAD) {
 				// The method is refused before anything is read: no POST, no OPTIONS, and no file touched.
-				outgoing.writeHead(405, { Allow: ALLOWED_METHODS, "Cache-Control": NO_STORE });
+				outgoing.writeHead(HTTP_STATUS_METHOD_NOT_ALLOWED, { Allow: ALLOWED_METHODS, "Cache-Control": NO_STORE });
 				outgoing.end();
 				return;
 			}
@@ -246,16 +255,19 @@ export function createIntentHtmlServer(options: IntentHtmlServerOptions): Intent
 				return;
 			}
 
-			outgoing.writeHead(200, {
+			outgoing.writeHead(HTTP_STATUS_OK, {
 				"Content-Type": HTML_CONTENT_TYPE,
 				"Cache-Control": NO_STORE,
 				"Content-Length": String(body.byteLength),
 			});
 			// HEAD answers the same headers and writes no body.
-			outgoing.end(method === "HEAD" ? undefined : body);
+			outgoing.end(method === HTTP_METHOD_HEAD ? undefined : body);
 		} catch {
 			if (!outgoing.headersSent) {
-				outgoing.writeHead(500, { "Content-Type": TEXT_CONTENT_TYPE, "Cache-Control": NO_STORE });
+				outgoing.writeHead(HTTP_STATUS_INTERNAL_SERVER_ERROR, {
+					"Content-Type": TEXT_CONTENT_TYPE,
+					"Cache-Control": NO_STORE,
+				});
 			}
 			outgoing.end(SERVER_ERROR_BODY);
 		}
@@ -299,7 +311,7 @@ function requestOf(rawUrl: string | undefined): { changeName: string; fileName: 
 	// The target is an origin-form path; a query string is dropped and changes nothing (spec クエリ文字列).
 	const pathname = rawUrl.split("?")[0] ?? "";
 	const segments = pathname.split("/");
-	if (segments.length !== 3 || segments[0] !== "") return undefined;
+	if (segments.length !== URL_PATH_SEGMENT_COUNT || segments[0] !== "") return undefined;
 	const changeName = decodeOneSegment(segments[1] ?? "");
 	const fileName = decodeOneSegment(segments[2] ?? "");
 	if (changeName === undefined || fileName === undefined) return undefined;
@@ -325,7 +337,7 @@ function decodeOneSegment(segment: string): string | undefined {
 
 /** A refusal that names nothing: no change list, no directory listing, no path (spec 取得の拒否). */
 function notFound(outgoing: ServerResponse): void {
-	outgoing.writeHead(404, { "Content-Type": TEXT_CONTENT_TYPE, "Cache-Control": NO_STORE });
+	outgoing.writeHead(HTTP_STATUS_NOT_FOUND, { "Content-Type": TEXT_CONTENT_TYPE, "Cache-Control": NO_STORE });
 	outgoing.end(NOT_FOUND_BODY);
 }
 

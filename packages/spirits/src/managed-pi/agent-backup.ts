@@ -29,11 +29,19 @@
 
 import { chmod, copyFile, lstat, mkdir, readlink, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { AGENT_BACKUP_DIR_PREFIX, AGENT_BACKUP_TEMP_SUFFIX } from "../constants.ts";
+import { AGENT_BACKUP_DIR_PREFIX, AGENT_BACKUP_TEMP_SUFFIX, BYTES_PER_KIBI } from "../constants.ts";
 import type { ManagedIo } from "./install.ts";
 
 /** Permission bits copied from the source entry. */
 const MODE_BITS = 0o7777;
+
+/**
+ * Length of `Date#toISOString()` up to the seconds field (`2026-11-10T09:12:33`), the milliseconds cut.
+ *
+ * A backup file name carries date and time to the second; milliseconds only make the two backups of one
+ * launch look like different events.
+ */
+const ISO_TIMESTAMP_SECONDS_LENGTH = 19;
 
 /** One symlink found in the agent directory, reported with the target it points at. */
 export interface AgentBackupLink {
@@ -108,17 +116,17 @@ function errorMessage(error: unknown): string {
 
 /** UTC file-name-safe timestamp, e.g. `2026-11-10T09-12-33Z`. */
 export function agentBackupTimestamp(now: Date): string {
-	return now.toISOString().slice(0, 19).replace(/:/g, "-") + "Z";
+	return now.toISOString().slice(0, ISO_TIMESTAMP_SECONDS_LENGTH).replace(/:/g, "-") + "Z";
 }
 
 /** Byte count for the user-visible summary. */
 export function formatByteSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < BYTES_PER_KIBI) return `${bytes} B`;
 	const units = ["KiB", "MiB", "GiB", "TiB"];
-	let value = bytes / 1024;
+	let value = bytes / BYTES_PER_KIBI;
 	let unit = 0;
-	while (value >= 1024 && unit < units.length - 1) {
-		value = value / 1024;
+	while (value >= BYTES_PER_KIBI && unit < units.length - 1) {
+		value = value / BYTES_PER_KIBI;
 		unit++;
 	}
 	return `${value.toFixed(1)} ${units[unit]}`;

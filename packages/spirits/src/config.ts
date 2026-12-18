@@ -32,6 +32,7 @@ import {
 	MODEL_ROLE_NORMAL,
 	MODEL_ROLE_STRONG,
 	MODEL_SPEC_SEPARATOR,
+	MS_PER_MINUTE,
 	type ActionGuardMode,
 	SETTINGS_KEY_DEFAULT_MODEL,
 	SETTINGS_KEY_DEFAULT_PROVIDER,
@@ -53,6 +54,7 @@ import {
 	THINKING_LEVELS,
 	type ThinkingLevelName,
 } from "./constants.ts";
+import { MAX_TIMEOUT } from "./repl/cell.ts";
 
 /** Resolved memory limits. Unit: lines, JS string length, lines. */
 export interface MemoryLimits {
@@ -645,22 +647,20 @@ export function resolveTodoConfig(env: EnvLike, settings: unknown): TodoConfig {
 	};
 }
 
-/** The largest `setTimeout` delay: beyond it a JS timer fires immediately, so such a limit is no limit. */
-const MAX_TIMER_DELAY_MS = 2147483647;
-
 /**
  * Resolve the `rlm` child run duration limit, in ms, from the global settings file only
  * (`rlm.timeoutMinutes`, whole minutes) — the same read and timing as `todo.startCollapsed`, so
  * neither the project settings file nor an environment variable is a candidate.
  *
  * Returns undefined for an absent or invalid candidate — not a number, not an integer, zero or
- * below, or a value whose ms form exceeds `MAX_TIMER_DELAY_MS` — and the caller then takes the
+ * below, or a value whose ms form exceeds `MAX_TIMEOUT` (the one JS timer bound, defined in
+ * `repl/cell.ts`, which `spirits:shared` may import) — and the caller then takes the
  * `RLM_MAX_CHILD_DURATION_MS` default without notification.
  */
 export function resolveRlmChildDurationMs(settings: unknown): number | undefined {
 	const minutes = settingsValue(settingsValue(settings, SETTINGS_KEY_RLM), SETTINGS_KEY_RLM_TIMEOUT_MINUTES);
 	if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes <= 0) return undefined;
-	return minutes * 60000 <= MAX_TIMER_DELAY_MS ? minutes * 60000 : undefined;
+	return minutes * MS_PER_MINUTE <= MAX_TIMEOUT ? minutes * MS_PER_MINUTE : undefined;
 }
 
 /**

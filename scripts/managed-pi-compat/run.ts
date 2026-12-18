@@ -18,6 +18,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+// The routing entry a session selects, the skill command prefix, and the bundled skill that puts the
+// router into its strong phase: the runner measures what ships, so it reads the product's own names
+// instead of holding copies that can drift from it.
+import {
+	REVIEW_STEP_NAME,
+	ROUTING_MODEL_ID,
+	ROUTING_PROVIDER_ID,
+	SETTINGS_FILE_NAME,
+	SKILL_COMMAND_PREFIX,
+} from "../../packages/spirits/src/constants.ts";
 import { computeManagedEnv } from "../../packages/spirits/src/managed-pi/environment.ts";
 import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-pi/layout.ts";
 import type { ManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
@@ -211,16 +221,10 @@ const FAKE_API_KEY = "compat-fake-key";
 const FAKE_PROXY = "http://compat-proxy.invalid";
 /** Provider and models the fixture registers; the strong id proves a strong-phase route happened. */
 const COMPAT_PROVIDER = "compat-fake";
-/** The routing entry the session selects to put its requests under spirits. */
-const ROUTING_PROVIDER = "spirits";
-const ROUTING_MODEL = "auto";
 const FAKE_MODEL_ID = "fake-model";
 const STRONG_MODEL_ID = "fake-strong";
 /** The fixture's deliberately small-window model, the normal role target of the fit-gate items. */
 const SMALL_MODEL_ID = "fake-small";
-/** Skill command prefix and the bundled skill that puts the spirits router into its strong phase. */
-const SKILL_COMMAND_PREFIX = "/skill:";
-const STRONG_PHASE_SKILL = "sprt-opsx-review-change";
 /** Prompt markers, so the request that carried one can be matched with the model that served it. */
 const PLAIN_PROMPT = "compat plain prompt answer ok";
 /** Turns that only measure the role pin, so their model choice is unambiguous. */
@@ -1414,7 +1418,7 @@ async function main(): Promise<number> {
 					// physical model and `spirits/auto` resolvable. The child runs through the normal
 					// model-to-tool path; `rlm_usage` is read back through the dedicated Pi's entries.
 					const physicalModel = { provider: "compat-fake", modelId: "fake-model" };
-					const autoModel = { provider: "spirits", modelId: "auto" };
+					const autoModel = { provider: ROUTING_PROVIDER_ID, modelId: ROUTING_MODEL_ID };
 					interface RlmCellRun {
 						text: string;
 						isError: boolean;
@@ -1769,7 +1773,16 @@ async function main(): Promise<number> {
 							OPENAI_API_KEY: undefined,
 						},
 						stages: [
-							{ requests: [{ id: "auto-model", type: "set_model", provider: "spirits", modelId: "auto" }] },
+							{
+								requests: [
+									{
+										id: "auto-model",
+										type: "set_model",
+										provider: ROUTING_PROVIDER_ID,
+										modelId: ROUTING_MODEL_ID,
+									},
+								],
+							},
 							{
 								requests: [promptCommand("plain-1", PLAIN_PROMPT)],
 								waitFor: (records, since) => modelEvents(records.slice(since), "agent_settled").length > 0,
@@ -1777,7 +1790,7 @@ async function main(): Promise<number> {
 							},
 							{
 								requests: [
-									promptCommand("strong-1", `${SKILL_COMMAND_PREFIX}${STRONG_PHASE_SKILL} ${STRONG_PROMPT}`),
+									promptCommand("strong-1", `${SKILL_COMMAND_PREFIX}${REVIEW_STEP_NAME} ${STRONG_PROMPT}`),
 								],
 								waitFor: (records, since) => modelEvents(records.slice(since), "agent_settled").length > 0,
 								timeoutMs: RPC_TIMEOUT_MS,
@@ -1809,13 +1822,13 @@ async function main(): Promise<number> {
 							// setting can bring that request back from the strong model. `global` for the same reason
 							// the model-purpose writes carry it: an unapproved project save is inert over RPC.
 							{
-								requests: [promptCommand("step-set", `/spirits-role global ${STRONG_PHASE_SKILL} role normal`)],
+								requests: [promptCommand("step-set", `/spirits-role global ${REVIEW_STEP_NAME} role normal`)],
 								waitFor: () => false,
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
 								requests: [
-									promptCommand("step-run", `${SKILL_COMMAND_PREFIX}${STRONG_PHASE_SKILL} ${STEP_PROMPT}`),
+									promptCommand("step-run", `${SKILL_COMMAND_PREFIX}${REVIEW_STEP_NAME} ${STEP_PROMPT}`),
 								],
 								waitFor: (records, since) => modelEvents(records.slice(since), "agent_settled").length > 0,
 								timeoutMs: RPC_TIMEOUT_MS,
@@ -1924,7 +1937,12 @@ async function main(): Promise<number> {
 							// The routing model is what applies them. A physical selection would leave the level to pi.
 							{
 								requests: [
-									{ id: "mp-auto", type: "set_model", provider: ROUTING_PROVIDER, modelId: ROUTING_MODEL },
+									{
+										id: "mp-auto",
+										type: "set_model",
+										provider: ROUTING_PROVIDER_ID,
+										modelId: ROUTING_MODEL_ID,
+									},
 								],
 							},
 							{
@@ -2101,7 +2119,7 @@ async function main(): Promise<number> {
 				// already ran, and nothing after this point reads it. The other keys are kept: dropping the
 				// provider and model entries would route these items somewhere other than the fake endpoint.
 				await Bun.write(
-					join(runner.agentDir, "settings.json"),
+					join(runner.agentDir, SETTINGS_FILE_NAME),
 					`${JSON.stringify({ compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 1024 } }, null, "\t")}\n`,
 				);
 				const boundaryStage = (options: {
@@ -2466,7 +2484,7 @@ async function main(): Promise<number> {
 					stages: readonly RpcStep[];
 				}) => {
 					await Bun.write(
-						join(runner.agentDir, "settings.json"),
+						join(runner.agentDir, SETTINGS_FILE_NAME),
 						`${JSON.stringify(
 							fitGateSettings(options.keepRecentTokens, COMPAT_PROVIDER, STRONG_MODEL_ID, SMALL_MODEL_ID),
 							null,
@@ -2491,7 +2509,7 @@ async function main(): Promise<number> {
 				};
 				const fitGateAutoStep: RpcStep = {
 					requests: [
-						{ id: "fitgate-model", type: "set_model", provider: ROUTING_PROVIDER, modelId: ROUTING_MODEL },
+						{ id: "fitgate-model", type: "set_model", provider: ROUTING_PROVIDER_ID, modelId: ROUTING_MODEL_ID },
 					],
 				};
 				// The turns that grow the conversation: strong-phase skill steps, each answered with a
@@ -2501,7 +2519,7 @@ async function main(): Promise<number> {
 					Array.from({ length: FIT_GATE_FILL_TURNS }, (_unused, index) =>
 						boundaryPrompt(
 							`fitgate-fill-${index + 1}`,
-							`${SKILL_COMMAND_PREFIX}${STRONG_PHASE_SKILL} ${fitGateFillPrompt(index + 1)}`,
+							`${SKILL_COMMAND_PREFIX}${REVIEW_STEP_NAME} ${fitGateFillPrompt(index + 1)}`,
 						),
 					);
 				const fitGateEntriesStep = (id: string): RpcStep => ({

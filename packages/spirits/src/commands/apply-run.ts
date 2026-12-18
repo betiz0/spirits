@@ -56,7 +56,10 @@ import {
 	APPLY_TASKS_FILE_NAME,
 	APPLY_TASKS_UNMATCHED_NOTICE,
 	CLEAR_ENTRY_TYPE,
+	INPUT_SOURCE_EXTENSION,
 	OPENSPEC_CLI_TIMEOUT_MS,
+	RUN_OUTCOME_ABORTED,
+	RUN_OUTCOME_ERROR,
 	applyWaitingNotice,
 	isInteractiveMode,
 } from "../constants.ts";
@@ -284,7 +287,7 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 	// is what speaks for a run that got that far — provider retries exhausted says `error` with `aborted`
 	// still false, which is why both are asked.
 	pi.on("agent_before_settle", (event) => {
-		boundaryClean = event.outcome !== "error" && event.outcome !== "aborted";
+		boundaryClean = event.outcome !== RUN_OUTCOME_ERROR && event.outcome !== RUN_OUTCOME_ABORTED;
 		return undefined;
 	});
 
@@ -332,7 +335,7 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 		// `before_agent_start`. Only an extension-origin line is ours: the same text typed at the prompt
 		// arrives as `interactive` and is another entry's start rather than one to be swallowed (d-verify4
 		// C-2, spec 同じ文でも手で打ち始めた開始は自前の起動にしない).
-		if (held !== undefined && !held.confirmed && held.launch === event.text && event.source === "extension") {
+		if (held !== undefined && !held.confirmed && held.launch === event.text && event.source === INPUT_SOURCE_EXTENSION) {
 			held.acknowledged = true;
 			return undefined;
 		}

@@ -28,6 +28,11 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	MANAGED_PI_EXTENSION_ASSET_NAME,
+	OPENSPEC_PROPOSAL_FILE_NAME,
+	OPENSPEC_ROOT_DIRECTORY_NAME,
+	ROUTING_MODEL_ID,
+	ROUTING_PROVIDER_ID,
+	SETTINGS_FILE_NAME,
 	VERIFY_REPORT_FALLBACK_DIR_NAME,
 } from "../../packages/spirits/src/constants.ts";
 import { computeManagedEnv } from "../../packages/spirits/src/managed-pi/environment.ts";
@@ -177,11 +182,14 @@ async function runCase(spec: CaseSpec, inputs: string): Promise<CaseResult> {
 		bundle: join(inputs, MANAGED_PI_EXTENSION_ASSET_NAME),
 		workRoot: runner.workRoot,
 	});
-	const changeDir = join(runner.workRoot, "openspec", "changes", "alpha");
+	const changeDir = join(runner.workRoot, OPENSPEC_ROOT_DIRECTORY_NAME, "changes", "alpha");
 	await mkdir(changeDir, { recursive: true });
-	await writeFile(join(changeDir, "proposal.md"), "---\nname: alpha\ndescription: probe change\n---\n\n# alpha\n");
 	await writeFile(
-		join(runner.agentDir, "settings.json"),
+		join(changeDir, OPENSPEC_PROPOSAL_FILE_NAME),
+		"---\nname: alpha\ndescription: probe change\n---\n\n# alpha\n",
+	);
+	await writeFile(
+		join(runner.agentDir, SETTINGS_FILE_NAME),
 		`${JSON.stringify({ defaultProvider: "compat-fake", defaultModel: "fake-model" }, null, "\t")}\n`,
 	);
 	const probeFile = join(runner.workRoot, "probe.json");
@@ -242,7 +250,9 @@ async function runCase(spec: CaseSpec, inputs: string): Promise<CaseResult> {
 		}
 	})();
 
-	child.stdin.write(`${JSON.stringify({ id: "m", type: "set_model", provider: "spirits", modelId: "auto" })}\n`);
+	child.stdin.write(
+		`${JSON.stringify({ id: "m", type: "set_model", provider: ROUTING_PROVIDER_ID, modelId: ROUTING_MODEL_ID })}\n`,
+	);
 	child.stdin.write(
 		`${JSON.stringify({ id: "p", type: "prompt", message: `/skill:sprt-opsx-verify-deep alpha ${MARKER}` })}\n`,
 	);

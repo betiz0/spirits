@@ -42,7 +42,7 @@ export function resolveRequestThinkingLevel<Session extends ThinkingLevel | unde
 	step?: ActiveStep,
 ): ThinkingLevel | Session {
 	const stepLevel = step ? settings.steps?.[step.name]?.thinking : undefined;
-	const roleLevel = settings.thinking?.[role === MODEL_ROLE_STRONG ? "strong" : "normal"];
+	const roleLevel = settings.thinking?.[role === MODEL_ROLE_STRONG ? MODEL_ROLE_STRONG : MODEL_ROLE_NORMAL];
 	return stepLevel ?? roleLevel ?? sessionLevel;
 }
 

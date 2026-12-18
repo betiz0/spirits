@@ -15,6 +15,9 @@
 
 import { APPLY_GROUP_HEADING, APPLY_TASK_LINE } from "../constants.ts";
 
+/** The `## ` that opens a group heading; the number and the title follow it in the line {@link APPLY_GROUP_HEADING} matched. */
+const GROUP_HEADING_PREFIX_LENGTH = 3;
+
 /** One `## 番号.` group of a `tasks.md`, with the tasks that sit under it. */
 export interface TaskGroup {
 	/** The group number as written, `1` for `## 1.`. Two groups with one number is a broken file. */
@@ -90,7 +93,7 @@ export function readTaskLayout(markdown: string): TaskLayout {
 		const line = lines[index] ?? "";
 		const heading = APPLY_GROUP_HEADING.exec(line);
 		if (heading !== null) {
-			current = { number: heading[1] ?? "", heading: line.slice(3).trim(), tasks: [] };
+			current = { number: heading[1] ?? "", heading: line.slice(GROUP_HEADING_PREFIX_LENGTH).trim(), tasks: [] };
 			groups.push(current);
 		}
 		const task = APPLY_TASK_LINE.exec(line);

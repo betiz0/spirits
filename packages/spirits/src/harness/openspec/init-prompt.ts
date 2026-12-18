@@ -26,6 +26,7 @@ import {
 	OPENSPEC_INIT_QUESTION,
 	OPENSPEC_INIT_RELOAD_LINE,
 	OPENSPEC_MANUAL_SETUP_GUIDANCE,
+	OPENSPEC_ROOT_DIRECTORY_NAME,
 } from "../../constants.ts";
 
 /** The record of the directories this machine stopped asking about, kept in the agent directory. */
@@ -90,9 +91,6 @@ const MACHINE_SKILL_DIRS: readonly [string, string | undefined][] = [
 	[CLAUDE_SKILLS_DIR, GENERATED_SKILL_PREFIX],
 	[GEMINI_SKILLS_DIR, GENERATED_SKILL_PREFIX],
 ];
-
-/** The directory name whose presence anywhere above the cwd means "this is already a project". */
-const OPENSPEC_ROOT_DIR = "openspec";
 
 /** The phrase marking a skipped skill inside OpenSpec's own answer (F-11). */
 const SKILL_SKIPPED_MARKER = "スキップしました";
@@ -296,7 +294,7 @@ async function unchangedCheck(options: OpenspecInitPromptOptions, cwd: string): 
 async function openspecRootState(cwd: string): Promise<boolean | undefined> {
 	let directory = path.resolve(cwd);
 	for (;;) {
-		const state = await probeDirectory(path.join(directory, OPENSPEC_ROOT_DIR));
+		const state = await probeDirectory(path.join(directory, OPENSPEC_ROOT_DIRECTORY_NAME));
 		if (state !== false) return state;
 		const parent = path.dirname(directory);
 		if (parent === directory) return false;
@@ -327,9 +325,17 @@ async function probeDirectory(target: string): Promise<boolean | undefined> {
 	}
 }
 
+/**
+ * Length of a refusal-record key: the first 16 hex digits of the resolved path's SHA-256.
+ *
+ * Changing this orphans every refusal already recorded — an answered directory would key differently
+ * and the prompt would ask it again — so the value is frozen by the record file, not by this reader.
+ */
+const REFUSAL_KEY_LENGTH = 16;
+
 /** The key of one cwd in the refusal record: its resolved path, hashed so the key holds no separator. */
 function refusalKey(cwd: string): string {
-	return createHash("sha256").update(path.resolve(cwd)).digest("hex").slice(0, 16);
+	return createHash("sha256").update(path.resolve(cwd)).digest("hex").slice(0, REFUSAL_KEY_LENGTH);
 }
 
 /** Read the recorded refusals, or none when the record is missing or unreadable. */

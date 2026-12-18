@@ -16,10 +16,8 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { THEME_ASSETS_DIR_NAME } from "../../packages/spirits/src/constants.ts";
 import type { CompatState } from "./runner.ts";
-
-/** The directory the official artifact ships its built-in themes in, inside the package dir. */
-export const THEME_DIR_NAME = "theme";
 
 /**
  * The colour tokens the startup art paints, in draw order, read out of `header.ts`.
@@ -65,7 +63,7 @@ function resolveThemeColour(entry: unknown, vars: Record<string, unknown>): { ra
  * can paint on.
  */
 export function observeThemeArtColours(packageDir: string, tokens: readonly string[]): ThemeObservation[] {
-	const themeDir = join(packageDir, THEME_DIR_NAME);
+	const themeDir = join(packageDir, THEME_ASSETS_DIR_NAME);
 	if (!existsSync(themeDir)) return [];
 	const observations: ThemeObservation[] = [];
 	for (const name of readdirSync(themeDir)
@@ -105,7 +103,7 @@ export function classifyThemeArtColours(
 		return { state: "not-run", detail: "the header source named no colour tokens to look for" };
 	}
 	if (observations.length === 0) {
-		return { state: "not-run", detail: `the launched host ships no theme file under ${THEME_DIR_NAME}/` };
+		return { state: "not-run", detail: `the launched host ships no theme file under ${THEME_ASSETS_DIR_NAME}/` };
 	}
 	const problems: string[] = [];
 	const readings: string[] = [];

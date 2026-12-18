@@ -7,6 +7,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { SPIRITS_APP_NAME } from "../../packages/spirits/src/constants.ts";
 import type { CompatState } from "./runner.ts";
 
 /** Observations from one RPC session. */
@@ -75,7 +76,7 @@ export function classifyEnv(
 	if (observation.version !== expected.version) {
 		problems.push(`version was ${observation.version ?? "unset"}`);
 	}
-	if (observation.appName !== "spirits") {
+	if (observation.appName !== SPIRITS_APP_NAME) {
 		problems.push(`app name was ${observation.appName ?? "unset"}`);
 	}
 	if (problems.length > 0) return { state: "failed", detail: problems.join("; ") };

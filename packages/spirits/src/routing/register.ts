@@ -17,6 +17,7 @@ import type { ThinkingLevel } from "../types/host.ts";
 import type { RoutingSettings } from "../config.ts";
 import { readRoutingSettings } from "../config.ts";
 import {
+	COMMAND_SOURCE_EXTENSION,
 	EXTENSION_MODE_RPC,
 	EXTENSION_MODE_TUI,
 	FIT_BLOCK_CAUSES,
@@ -374,7 +375,7 @@ export function registerDualModelRouting(
 		const name = commandNameFromInput(event.text);
 		return (
 			name === undefined ||
-			!pi.getCommands().some((command) => command.name === name && command.source === "extension")
+			!pi.getCommands().some((command) => command.name === name && command.source === COMMAND_SOURCE_EXTENSION)
 		);
 	}
 	pi.on("session_tree", (_event, ctx) => {

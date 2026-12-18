@@ -22,7 +22,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { MANAGED_PI_EXTENSION_ASSET_NAME } from "../../packages/spirits/src/constants.ts";
+import { MANAGED_PI_EXTENSION_ASSET_NAME, SETTINGS_FILE_NAME } from "../../packages/spirits/src/constants.ts";
 import { computeManagedEnv } from "../../packages/spirits/src/managed-pi/environment.ts";
 import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-pi/layout.ts";
 import { sha256Hex } from "../../packages/spirits/src/managed-pi/overlay.ts";
@@ -255,7 +255,7 @@ async function main(): Promise<number> {
 	): Promise<{ probed: RpcProbeResult; probe: ProbeEvidence }> => {
 		const evidenceFile = join(runner.workRoot, `${name}-probe.json`);
 		await Bun.write(
-			join(runner.agentDir, "settings.json"),
+			join(runner.agentDir, SETTINGS_FILE_NAME),
 			`${JSON.stringify(options.settings ?? {}, null, "\t")}\n`,
 		);
 		const launched = launch(evidenceFile, options.provider);

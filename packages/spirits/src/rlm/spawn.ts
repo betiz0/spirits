@@ -26,6 +26,14 @@ export interface RlmTokens {
 
 export type RlmOutcome = "completed" | "aborted" | "budget" | "error";
 
+/**
+ * The `RlmOutcome` words compared against a run result's `outcome`. The union stays the
+ * definition; these name the comparisons (docs/architecture/fixed-value-constants.md).
+ */
+export const RLM_OUTCOME_COMPLETED: RlmOutcome = "completed";
+export const RLM_OUTCOME_ABORTED: RlmOutcome = "aborted";
+export const RLM_OUTCOME_BUDGET: RlmOutcome = "budget";
+
 /** Result of one child session run. */
 export interface RlmRunResult {
 	outcome: RlmOutcome;

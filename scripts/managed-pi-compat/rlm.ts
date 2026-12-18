@@ -10,6 +10,12 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import {
+	MODEL_ROLE_NORMAL,
+	ROUTING_MODEL_ID,
+	ROUTING_MODEL_REFERENCE,
+	SETTINGS_FILE_NAME,
+} from "../../packages/spirits/src/constants.ts";
 import type { CompatState } from "./runner.ts";
 
 /** Observations from one child-session probe. */
@@ -49,7 +55,7 @@ export interface AutoChildObservation extends RlmChildObservation {
  * A provider can only serve a physical model, so a request naming `auto` is a parent that handed its
  * child something it never resolved.
  */
-const VIRTUAL_MODEL_NAMES: readonly string[] = ["auto", "spirits/auto"];
+const VIRTUAL_MODEL_NAMES: readonly string[] = [ROUTING_MODEL_ID, ROUTING_MODEL_REFERENCE];
 
 /** True when a requested model name is the virtual selection rather than a physical model. */
 export function isVirtualRequestedModel(model?: string): boolean {
@@ -80,7 +86,7 @@ export function rlmUsageOutcome(entry: {
 /** Error text that means the fixture was insufficient, not that the product is broken. */
 const FIXTURE_MARKERS = [
 	"auth.json",
-	"settings.json",
+	SETTINGS_FILE_NAME,
 	"models.json",
 	"fixture",
 	"no current managed set",
@@ -434,7 +440,7 @@ export async function writeRlmFixture(options: RlmFixtureOptions): Promise<RlmFi
 	const settings = {
 		models: {
 			strong: strongModel,
-			role: options.role ?? "normal",
+			role: options.role ?? MODEL_ROLE_NORMAL,
 		},
 		defaultProvider: providerId,
 		defaultModel: modelId,
@@ -467,7 +473,7 @@ export async function writeRlmFixture(options: RlmFixtureOptions): Promise<RlmFi
 		: undefined;
 	for (const dir of [options.agentDir, ...(options.childAgentDirs ?? [])]) {
 		await mkdir(dir, { recursive: true });
-		await writeFile(join(dir, "settings.json"), `${JSON.stringify(settings, null, "\t")}\n`);
+		await writeFile(join(dir, SETTINGS_FILE_NAME), `${JSON.stringify(settings, null, "\t")}\n`);
 		await writeFile(join(dir, "auth.json"), `${JSON.stringify(auth, null, "\t")}\n`);
 		if (models) {
 			await writeFile(join(dir, "models.json"), `${JSON.stringify(models, null, "\t")}\n`);

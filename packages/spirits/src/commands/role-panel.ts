@@ -44,6 +44,7 @@ import type { IgnoredSetting, RoleSettingsProvenance, RoutingSettings } from "..
 import type { ApprovalRead } from "./role-approvals.ts";
 
 import {
+	COMMAND_SOURCE_EXTENSION,
 	MODEL_ROLES,
 	MODEL_ROLE_NORMAL,
 	MODEL_ROLE_STRONG,
@@ -338,7 +339,9 @@ export function modelChoices(models: readonly PiModel[], scope: ReadonlySet<stri
  * here would show a starter while no input can ever start that step.
  */
 export function missingStartersFor(commands: readonly SlashCommandInfo[]): Set<string> {
-	const available = new Set(commands.filter((command) => command.source !== "extension").map((command) => command.name));
+	const available = new Set(
+		commands.filter((command) => command.source !== COMMAND_SOURCE_EXTENSION).map((command) => command.name),
+	);
 	const missing = new Set<string>();
 	for (const step of STEP_DEFINITIONS) {
 		if (!step.starters.some((starter) => available.has(starter.startsWith("/") ? starter.slice(1) : starter))) {
@@ -410,6 +413,14 @@ function landedValue(previous: string, rowId: string, value: string): string {
 }
 
 /**
+ * The depths of a settings path that name a panel row: `models.<model>`, `models.thinking.<role>`,
+ * `models.steps.<step>.<key>`.
+ */
+const MODEL_ROW_PATH_DEPTH = 2;
+const THINKING_ROW_PATH_DEPTH = 3;
+const STEP_ROW_PATH_DEPTH = 4;
+
+/**
  * The row a landed settings write shows on, with the word it shows there (d-verify1 C-5).
  *
  * A write to the default role key names no row: the lock row shows the session lock, which the phase
@@ -420,14 +431,14 @@ function savedRowTarget(change: PendingWrite): { rowId: string; value: string } 
 	const [root, second, third, fourth] = change.path;
 	if (root !== SETTINGS_KEY_MODELS) return undefined;
 	const word = change.value === undefined ? UNSET : String(change.value);
-	if (change.path.length === 2 && (second === SETTINGS_KEY_STRONG_MODEL || second === SETTINGS_KEY_NORMAL_MODEL)) {
+	if (change.path.length === MODEL_ROW_PATH_DEPTH && (second === SETTINGS_KEY_STRONG_MODEL || second === SETTINGS_KEY_NORMAL_MODEL)) {
 		return { rowId: `${second}.model`, value: word };
 	}
-	if (change.path.length === 3 && second === SETTINGS_KEY_THINKING && (third === MODEL_ROLE_NORMAL || third === MODEL_ROLE_STRONG)) {
+	if (change.path.length === THINKING_ROW_PATH_DEPTH && second === SETTINGS_KEY_THINKING && (third === MODEL_ROLE_NORMAL || third === MODEL_ROLE_STRONG)) {
 		return { rowId: `${third}.thinking`, value: word };
 	}
 	if (
-		change.path.length === 4 &&
+		change.path.length === STEP_ROW_PATH_DEPTH &&
 		second === SETTINGS_KEY_STEPS &&
 		third !== undefined &&
 		(fourth === SETTINGS_KEY_ROLE || fourth === SETTINGS_KEY_THINKING)

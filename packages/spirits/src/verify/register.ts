@@ -85,6 +85,7 @@ import {
 } from "../shared/failure-patterns.ts";
 import { createRegularFileExclusive, readRegularTextFileForUpdate, writeRegularFile } from "../shared/regular-file.ts";
 import {
+	COMMAND_SOURCE_EXTENSION,
 	FAIL_PATTERN_RECORD_FAILED_NOTICE,
 	FAIL_PATTERN_RECORD_FAILED_STDERR_NOTICE,
 	INPUT_SOURCE_EXTENSION,
@@ -574,7 +575,7 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	const leavesTheWorkflow = (event: InputEvent): boolean => {
 		const command = parseCommandInput(event.text);
 		if (command === undefined) return false;
-		return pi.getCommands().some((info) => info.name === command.commandName && info.source !== "extension");
+		return pi.getCommands().some((info) => info.name === command.commandName && info.source !== COMMAND_SOURCE_EXTENSION);
 	};
 
 	/**

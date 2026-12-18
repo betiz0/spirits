@@ -21,7 +21,7 @@ import {
 	type ExtensionAPI,
 	type ResourcesDiscoverResult,
 } from "@earendil-works/pi-coding-agent";
-import { BUNDLED_SKILLS_STALE_AFTER_DAYS } from "../../constants.ts";
+import { BUNDLED_SKILLS_STALE_AFTER_DAYS, MS_PER_DAY } from "../../constants.ts";
 import { loadConfig, type EnvLike } from "../../config.ts";
 import { resolveSpiritsVersion } from "../../version.ts";
 import { bundledSkillsDir, bundledSkillsVersionDir } from "../paths.ts";
@@ -42,9 +42,6 @@ const SAFE_VERSION_PATTERN = /^(?!\.\.?$)[A-Za-z0-9._+-]+$/;
 
 /** Suffix for the temporary file renamed over the destination. */
 const TEMP_FILE_SUFFIX = ".tmp";
-
-/** Milliseconds in one day, for the stale-version grace period. */
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /** One file of a bundled skill. */
 export interface BundledSkillFile {

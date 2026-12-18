@@ -58,8 +58,8 @@ export interface SettingsWriteOptions {
 }
 
 /**
- * A nested settings location, spelled the way the settings file nests: `["models", "steps",
- * "opsx-propose", "role"]`. At least one element.
+ * A nested settings location, spelled the way the settings file nests:
+ * `[SETTINGS_KEY_MODELS, SETTINGS_KEY_STEPS, "opsx-propose", "role"]`. At least one element.
  */
 export type SettingsPath = readonly string[];
 

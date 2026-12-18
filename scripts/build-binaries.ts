@@ -18,7 +18,12 @@
 
 import { copyFile, mkdir, rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { THEME_ASSET_NAMES, THEME_ASSETS_DIR_NAME } from "../packages/spirits/src/constants.ts";
+import {
+	RELEASE_ARTIFACT_NAME,
+	RELEASE_TAG_PREFIX,
+	THEME_ASSET_NAMES,
+	THEME_ASSETS_DIR_NAME,
+} from "../packages/spirits/src/constants.ts";
 
 /** Repository root. */
 const ROOT = resolve(import.meta.dir, "..");
@@ -28,7 +33,7 @@ const COMPILE_TARGET = "bun-linux-x64";
 
 /** Output directory and file name. `.gitignore` excludes dist/. */
 const DIST_DIR = resolve(ROOT, "dist");
-const OUTFILE = resolve(DIST_DIR, "spirits-linux-x64");
+const OUTFILE = resolve(DIST_DIR, RELEASE_ARTIFACT_NAME);
 
 /**
  * The only entrypoint. The launcher imports neither the host package nor a worker: pi runs the
@@ -45,9 +50,8 @@ const ENTRYPOINTS = [resolve(ROOT, "packages/spirits/bin/spirits.ts")];
 const THEME_SOURCE_DIR = resolve(ROOT, "scripts/compat-theme");
 const THEME_DIST_DIR = resolve(DIST_DIR, THEME_ASSETS_DIR_NAME);
 
-/** Git tag prefix for spirits releases. */
-const GIT_TAG_PREFIX = "spirits-v";
-const GIT_TAG_PATTERN = `${GIT_TAG_PREFIX}*`;
+/** Release tag pattern the launcher's own version is read from. */
+const GIT_TAG_PATTERN = `${RELEASE_TAG_PREFIX}*`;
 
 /** Trailing `-<commits>-g<sha>` appended by `git describe` for non-tag commits. */
 const GIT_DESCRIBE_DISTANCE_SUFFIX = /-\d+-g[0-9a-f]+$/;
@@ -76,10 +80,10 @@ function describeFromGit(): string {
 		throw new Error("Cannot determine version: pass --version, set SPIRITS_VERSION, or create a spirits-v* tag");
 	}
 	const described = proc.stdout.toString().trim();
-	if (!described.startsWith(GIT_TAG_PREFIX)) {
+	if (!described.startsWith(RELEASE_TAG_PREFIX)) {
 		throw new Error(`Unexpected git describe output: ${described}`);
 	}
-	return described.slice(GIT_TAG_PREFIX.length).replace(GIT_DESCRIBE_DISTANCE_SUFFIX, "");
+	return described.slice(RELEASE_TAG_PREFIX.length).replace(GIT_DESCRIBE_DISTANCE_SUFFIX, "");
 }
 
 function resolveVersion(): string {
