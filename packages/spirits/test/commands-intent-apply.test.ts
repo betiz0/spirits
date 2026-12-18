@@ -56,20 +56,20 @@ const DISK_INTENT = [
 	"",
 	"- A1: 意図をブラウザで編集できるようにする",
 	"",
-	"## やること・やらないこと",
+	"## In and Out of Scope",
 	"",
-	"- やること: intent.html を書く",
-	"- やらないこと: localhost 配信は作らない",
+	"- In scope: intent.html を書く",
+	"- Out of scope: localhost 配信は作らない",
 	"",
-	"## 完了条件",
+	"## Completion Criteria",
 	"",
 	"- 生成した intent.html が開ける",
 	"",
-	"## 未決事項",
+	"## Open Questions",
 	"",
 	"- git に置くか",
 	"",
-	"## 依頼の原文",
+	"## Original Request",
 	"",
 	"```text",
 	"依頼: 範囲の基準をレビュー前に直せるようにして",
@@ -587,7 +587,7 @@ test("a page made from an older intent.md writes nothing", async () => {
 test("a payload with a heading missing or out of order writes nothing", async () => {
 	// A section whose heading was renamed is a section that is not there: four headings do not make an
 	// `intent.md`, and writing three of them from a page that showed five would drop the fifth.
-	const missing = payload(DISK_INTENT, { extra: "足し文" }).replace("## 未決事項", "## その他");
+	const missing = payload(DISK_INTENT, { extra: "足し文" }).replace("## Open Questions", "## その他");
 	await rejected({ args: missing, reason: INTENT_APPLY_HEADINGS_REASON });
 
 	// A reordered pair, which the page cannot build: a hand-edited payload is the only way to arrive here,

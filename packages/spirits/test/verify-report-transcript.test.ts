@@ -506,17 +506,17 @@ function bareLayer(pi: FakePi = new FakePi()): FakePi {
 // building the digest from a report is `verify-report-digest.test.ts`, and deciding which run appends one
 // is the flow above.
 const DIGESTED_FULL_TAIL = "末尾の行です（全文専用）。";
-const DIGESTED_FULL_BODY = `# Report\n\n## 判定\n\n- PASS\n\n${DIGESTED_FULL_TAIL}\n`;
+const DIGESTED_FULL_BODY = `# Report\n\n## Verdict\n\n- PASS\n\n${DIGESTED_FULL_TAIL}\n`;
 const DIGESTED_SUMMARY_TAIL = "要点の行のみ（digest 専用）。";
-const DIGESTED_SUMMARY = `### 判定\n\n- FAIL — synthetic.\n\n- C-1 something broken here.\n\n${DIGESTED_SUMMARY_TAIL}`;
+const DIGESTED_SUMMARY = `### Verdict\n\n- FAIL — synthetic.\n\n- C-1 something broken here.\n\n${DIGESTED_SUMMARY_TAIL}`;
 const expandedRenderOptions: EntryRenderOptions = { ...renderOptions, expanded: true };
 
 /** A saved report a digest can be built from: the two required sections and one listed item. */
 const REPORT_WITH_SECTIONS = [
-	"### 判定",
+	"### Verdict",
 	"**FAIL — synthetic.** the report a digest can be built from.",
 	"",
-	"### 指摘",
+	"### Findings",
 	"",
 	"#### CRITICAL",
 	"- **[C-1] sample finding。**",
@@ -592,7 +592,7 @@ test("the default verification is under the same rule whatever the expansion sta
 	}
 });
 
-// A deep-series entry without a digest: the report had no readable 判定 or 指摘 section, or the record was
+// A deep-series entry without a digest: the report had no readable Verdict or Findings section, or the record was
 // stored by a version before digests existed. Both keep the whole text, as they did before this change.
 test("digest-less records keep the whole body, closed included", () => {
 	initTheme(undefined, false);
@@ -635,7 +635,7 @@ test("the renderer neutralizes control characters in a digest body too", () => {
 		{
 			path: "/work/a/d-verify3.md",
 			content: `# Report\n\nplain file。\n\n${DIGESTED_FULL_TAIL}\n`,
-			digest: "### 判定\n\n- C-1 \u001b[31mred\u001b[0m。\n",
+			digest: "### Verdict\n\n- C-1 \u001b[31mred\u001b[0m。\n",
 		},
 		nextEntryId(),
 	);
@@ -670,13 +670,13 @@ test("the heading neutralizes a control character in the saved path, folded and 
 	}
 });
 
-// A CRLF report keeps its sections, and the paste material under `### 修正指示` has to stay pasterable: the
+// A CRLF report keeps its sections, and the paste material under `### Fix Instructions` has to stay pasterable: the
 // folded body normalizes CRLF before the neutralizing, so no visible `\x0d` rides any of its lines while the
 // entry and the file keep what they hold (d-verify1 C-4).
 test("a folded digest of a CRLF report shows no carriage-return escapes", () => {
 	initTheme(undefined, false);
 	const renderer = rendererOf(bareLayer());
-	const crlfDigest = "### 判定\r\n\r\n- FAIL — synthetic.\r\n\r\n### 修正指示\r\n~~~text\r\n  paste line\r\n~~~";
+	const crlfDigest = "### Verdict\r\n\r\n- FAIL — synthetic.\r\n\r\n### Fix Instructions\r\n~~~text\r\n  paste line\r\n~~~";
 	const entry = customEntry(
 		VERIFY_REPORT_TRANSCRIPT_ENTRY_TYPE,
 		{ path: "/work/a/d-verify5.md", content: `# Report\r\n\r\n${DIGESTED_FULL_TAIL}\r\n`, digest: crlfDigest },

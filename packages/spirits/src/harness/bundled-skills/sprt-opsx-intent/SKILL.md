@@ -1,6 +1,6 @@
 ---
 name: sprt-opsx-intent
-description: propose の run で、依頼の原文から対象 change の intent.md を作り、範囲の基準を固定する。新しく作った change にだけ書き、既存の change と手動起動では読むだけにする計画専用のスキル。
+description: In a propose run, build the target change's intent.md from the original request and fix the scope basis. A planning-only skill that writes only into a newly created change and only reads for an existing change or a manual start.
 disable-model-invocation: true
 metadata:
   version: "1.1"
@@ -9,55 +9,57 @@ metadata:
 
 # OpenSpec Intent
 
-## 役割
+## Role
 
-propose の run で、proposal より先に対象 change の `intent.md` を作る。`intent.md` は依頼の原文を写し、範囲の基準を 5 項目に固定する。実装はしない。
+In a propose run, create the target change's `intent.md` before the proposal. `intent.md` copies the original request and fixes the scope basis into the five items. Do not implement.
 
-- 計画アーティファクトだけを扱う。実装コード、テスト、設定は編集しない。
-- change は作らない。change のディレクトリが無ければ何も書かず、理由を報告する。
-- 書くのは、その run で propose が新しく作った change だけとする。
-- 既存の change と `/skill:sprt-opsx-intent` の手動起動では、`intent.md` を読むだけで書かない。
-- 既存の `intent.md` はこの手順では書き換えない。改訂は利用者がファイルを直接編集し、または `intent.md` と同じディレクトリの意図編集 HTML (`intent.html`) で編集した全文を `/spirits-intent-apply` で書き込んで行う。どちらの改訂の後も、レビューまたは深い検証を実行する。
-- 利用者に質問しない。コードを読んでも決まらない範囲の境目は「未決事項」に書く。propose 自身が change の作成前に行う確認は変えない。
+- Work on planning artifacts only. Do not edit implementation code, tests, or settings.
+- Do not create a change. If the change directory does not exist, write nothing and report the reason.
+- Write only into the change that propose created newly in that run.
+- For an existing change and for a manual `/skill:sprt-opsx-intent` start, only read `intent.md` and write nothing.
+- Never rewrite an existing `intent.md` in this procedure. A revision happens when the user edits the file directly, or edits it in the intent edit HTML (`intent.html`) beside `intent.md` and hands the whole text back through `/spirits-intent-apply`. After either revision, run a review or a deep verification.
+- Do not ask the user questions. A scope boundary that reading the code cannot settle goes under `Open Questions`. Do not change the confirmation propose itself performs before creating a change.
 
-本文中の相対パスは、読み込まれたこの `SKILL.md` の場所を基準に解決する。
+Resolve relative paths in this text against the location of this `SKILL.md` as it was loaded.
 
-## 書く項目と順
+## Sections and Order
 
-`intent.md` は次の 5 項目だけを持つ。原文はフェンスで囲み、最後に置く。
+Write the text under every heading you produce in the language named by the `spirits_output_language` section when the system prompt carries one, and in the language of the change's documents otherwise (`intent.md` in the language of the original request).
+
+`intent.md` holds exactly these five items. The original request is enclosed in a fence and placed last.
 
 1. `## Anchor`
-2. `## やること・やらないこと`
-3. `## 完了条件`
-4. `## 未決事項`
-5. `## 依頼の原文`
+2. `## In and Out of Scope`
+3. `## Completion Criteria`
+4. `## Open Questions`
+5. `## Original Request`
 
-原文を最後に置くのは、原文が見出しを含んでも他の項目の構造が壊れないようにするため。
+The original request goes last so that a heading inside it cannot break the structure of the other items.
 
-### 依頼の原文
+### Original Request
 
-利用者が依頼として送った本文をモデルが写す。厳密な一致は保証しない。変更名だけの入力では変更名を書き、依頼文が無いことを明記する。依頼の原文を参照できないとき(会話の圧縮などで本文が残っていない場合を含む)は、推定で埋めず、参照できないことをこの節に明記する。添付は有無だけを書き、内容は保存しない。機密情報の伏せ字は対象外とし、判断は利用者に委ねる。
+The model copies the text the user sent as the request. Exact equality is not guaranteed. For an input that is only a change name, write the change name and state that there is no request text. When the original request cannot be referenced (including a text lost to conversation compaction), do not fill the section by guessing; state in this section that it cannot be referenced. For attachments, write only whether there were any and never store their content. Redacting secrets is out of scope and the decision is left to the user.
 
-原文は、原文中の最長のバッククォート連より長いフェンスで囲む。
+Enclose the original request in a fence longer than the longest run of backticks inside it.
 
 ### Anchor
 
-依頼の原文から辿れる、範囲を決める短い文を書く。番号を付け、proposal の変更項目から参照できるようにする。
+Write the short sentences that decide the scope, each traceable from the original request. Number them so proposal change items can reference them.
 
-### やること・やらないこと
+### In and Out of Scope
 
-やることを箇条書きにし、依頼の原文から辿れる形で書く。依頼が明示する範囲外、変えない既存の挙動、今回扱わない機能を「やらないこと」に書く。「やらないこと」は Anchor、やること、完了条件のすべてに優先する。
+Write the in-scope work as bullet points, traceable from the original request. Put under `Out of scope` the scope the request excludes explicitly, the existing behaviour that stays unchanged, and the features this change does not handle. `Out of scope` takes precedence over the Anchor, `In scope`, and Completion Criteria.
 
-### 完了条件
+### Completion Criteria
 
-外から観測できる形で書く。コマンド、テスト名、観測できる結果のいずれかで確かめられる項目にする。
+Write what an outside observer can see. Every item must be checkable by a command, a test name, or an observable result.
 
-### 未決事項
+### Open Questions
 
-コードを読んでも決まらない範囲の境目を書き出す。埋めない。判断は利用者に委ねる。
+Write out the scope boundaries that reading the code cannot settle. Do not answer them. The decision is left to the user.
 
-## 行数上限
+## Line Limit
 
-数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。
+The count is the total number of body lines of the four items other than `## Original Request`, excluding heading lines and blank lines, and the limit is 60 lines.
 
-原文の節の行は数えない。超過している場合は、レビューと深い検証が指摘する。
+Lines of the Original Request section are not counted. When the intent is over the limit, the review and the deep verification report it.

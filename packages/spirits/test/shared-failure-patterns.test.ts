@@ -5,10 +5,10 @@
  * drops without stopping its neighbours, an existing row of the same name keeps its avoidance and its
  * stages while only the change set and the date move, the same change never raises the count, every
  * other line stays byte-identical, and the supply picks the newest ten of a stage before taking at most
- * five of those by count. The report reading is gated twice before it parses anything: the `- モード:`
- * value in the header alone decides re-verification, and only the real `### 失敗の型` section outside a
- * fence carries lines — a template copy of that heading and its rows quotes nothing (spec 模板引用の
- * 見出しと行は記録しない).
+ * five of those by count. The report reading is gated twice before it parses anything: the `- Mode:`
+ * value in the header alone decides re-verification, and only the real `### Failure Patterns` section
+ * outside a fence carries lines — a template copy of that heading and its rows quotes nothing (spec
+ * 模板引用の見出しと行は記録しない).
  */
 
 import { afterAll, expect, test } from "bun:test";
@@ -176,22 +176,22 @@ test("this repository's own store holds the three seed patterns in readable form
 const HEAD = [
 	"## Deep Verification Report: add-example",
 	"",
-	"- 検証対象: abc..def（未コミット変更: なし）",
+	"- Verification target: abc..def (uncommitted changes: no)",
 ];
 
-/** A re-verification report with `body` as the content of its real `### 失敗の型` section. */
-function reverify(body: string, mode = "- モード: 再検証（前回レポート: d-verify1.md）"): string {
+/** A re-verification report with `body` as the content of its real `### Failure Patterns` section. */
+function reverify(body: string, mode = "- Mode: reverification (previous report: d-verify1.md)"): string {
 	return [
 		...HEAD,
 		mode,
 		"",
-		"### 判定",
+		"### Verdict",
 		"FAIL",
 		"",
-		"### 失敗の型",
+		"### Failure Patterns",
 		body,
 		"",
-		"### 次の手順",
+		"### Next Steps",
 		"- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する",
 	].join("\n");
 }
@@ -201,7 +201,7 @@ const REPORTED_CRLF_LINE = "CRLF の改行 | propose, review, apply | 本文を�
 test("a real line is read and a fenced template copy of it is not", () => {
 	const templateCopy = [
 		"~~~markdown",
-		"### 失敗の型",
+		"### Failure Patterns",
 		"<型の名前> | <工程> | <次に避ける 1 文> | <前回レポート ID>",
 		REPORTED_CRLF_LINE,
 		"~~~",
@@ -213,52 +213,52 @@ test("a real line is read and a fenced template copy of it is not", () => {
 });
 
 test("a report holding only quoted headings and lines records nothing", () => {
-	const quote = ["## 総評の引用", "", "```markdown", "### 失敗の型", REPORTED_CRLF_LINE, "```"].join("\n");
+	const quote = ["## Quoted Summary", "", "```markdown", "### Failure Patterns", REPORTED_CRLF_LINE, "```"].join("\n");
 	// The same heading and line also appear as a plain mention under another real section.
-	const report = [...HEAD, "- モード: 再検証（前回レポート: d-verify1.md）", "", "### verify1 との突き合わせ", quote, "本文の中に `### 失敗の型` と " + REPORTED_CRLF_LINE + " を書いた引用。"].join("\n");
+	const report = [...HEAD, "- Mode: reverification (previous report: d-verify1.md)", "", "### Comparison with verify1", quote, "本文の中に `### Failure Patterns` と " + REPORTED_CRLF_LINE + " を書いた引用。"].join("\n");
 	expect(readReportedFailurePatterns(report)).toEqual([]);
 });
 
 test("lines outside the failure section and broken lines inside it carry nothing", () => {
-	// The same-shaped rows sit under `### verify1 との突き合わせ` and a `#### 失敗の型`.
+	// The same-shaped rows sit under `### Comparison with verify1` and a `#### Failure Patterns`.
 	const report = [
 		...HEAD,
-		"- モード: 再検証（前回レポート: d-verify1.md）",
+		"- Mode: reverification (previous report: d-verify1.md)",
 		"",
-		"### verify1 との突き合わせ",
+		"### Comparison with verify1",
 		REPORTED_CRLF_LINE,
 		"",
-		"### 判定に数えない指摘",
-		"#### 失敗の型",
+		"### Findings Not Counted",
+		"#### Failure Patterns",
 		REPORTED_CRLF_LINE,
 	].join("\n");
 	expect(readReportedFailurePatterns(report)).toEqual([]);
 
-	// Inside the real section: a bullet is accepted, a three-field row and a「なし」are not patterns.
-	const inside = reverify(["- 名前a | propose | 避け方の文 | d-verify1.md", "項目数不足 | propose | 避け方", "なし"].join("\n"));
+	// Inside the real section: a bullet is accepted, a three-field row and a `None` are not patterns.
+	const inside = reverify(["- 名前a | propose | 避け方の文 | d-verify1.md", "項目数不足 | propose | 避け方", "None"].join("\n"));
 	const found = readReportedFailurePatterns(inside);
 	expect(found.map((entry) => entry.name)).toEqual(["名前a"]);
 });
 
-test("no failure section and a「なし」-only section both record nothing", () => {
-	const without = [...HEAD, "- モード: 再検証（前回レポート: d-verify1.md）", "", "### 判定", "PASS"].join("\n");
+test("no failure section and a None-only section both record nothing", () => {
+	const without = [...HEAD, "- Mode: reverification (previous report: d-verify1.md)", "", "### Verdict", "PASS"].join("\n");
 	expect(readReportedFailurePatterns(without)).toEqual([]);
-	expect(readReportedFailurePatterns(reverify("なし"))).toEqual([]);
+	expect(readReportedFailurePatterns(reverify("None"))).toEqual([]);
 });
 
 test("the mode gate reads the header value alone", () => {
 	const withEntries = reverify(REPORTED_CRLF_LINE);
-	// 通常 mode.
-	expect(readReportedFailurePatterns(reverify(REPORTED_CRLF_LINE, "- モード: 通常"))).toEqual([]);
-	// No `- モード:` in the header at all — a re-verification value written under a later section is not
+	// normal mode.
+	expect(readReportedFailurePatterns(reverify(REPORTED_CRLF_LINE, "- Mode: normal"))).toEqual([]);
+	// No `- Mode:` in the header at all — a re-verification value written under a later section is not
 	// the head's value, and the real failure section next to it stays unread.
 	const noMode = [
 		...HEAD,
 		"",
-		"### verify1 との突き合わせ",
-		"- モード: 再検証（前回レポート: d-verify1.md）",
+		"### Comparison with verify1",
+		"- Mode: reverification (previous report: d-verify1.md)",
 		"",
-		"### 失敗の型",
+		"### Failure Patterns",
 		REPORTED_CRLF_LINE,
 	].join("\n");
 	expect(readReportedFailurePatterns(noMode)).toEqual([]);

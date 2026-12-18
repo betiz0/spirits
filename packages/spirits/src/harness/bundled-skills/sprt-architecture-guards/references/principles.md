@@ -1,44 +1,44 @@
-# 規約をどう考えるか
+# How to Think About Conventions
 
-手順の背後にある考え方。判断に迷ったときに読む。
+The thinking behind the steps. Read it when a judgement is unclear.
 
-## 1. 統制対象は抽象化の追加と重複の蓄積の両方向
+## 1. Control Both Added Abstraction and Accumulated Duplication
 
-規約が防ぐべき失敗は 2 種類ある。
+The conventions should prevent two kinds of failure.
 
-- 抽象化の追加: 実測にない層・interface・基底クラス・パターンを持ち込み、依存が読みにくくなる。
-- 重複の蓄積: 同じ知識が複数の場所に写され、片方だけ直る。
+- Added abstraction: bringing in layers, interfaces, base classes, or patterns that the measurements do not show, making the dependencies hard to read.
+- Accumulated duplication: the same knowledge copied into several places, so that only one copy gets fixed.
 
-片方だけを規約にすると、もう片方が増える。たとえば「継承を禁止」だけを置くとコピペが増え、「共通化を必須」だけを置くと過剰な抽象化が増える。
+Controlling only one side in the conventions makes the other grow. For example, with only "inheritance forbidden" copy-paste grows, and with only "sharing mandatory" over-abstraction grows.
 
-計測では両方を数える。抽象化の側は層の数・依存辺の数・新しい継ぎ目の数、重複の側は同一コード片と重複した設定値の数を見る。規約は、実測で確認した方向にだけ置く。
+The measurements count both sides. On the abstraction side look at the number of layers, the number of dependency edges, and the number of new seams; on the duplication side look at identical code fragments and duplicated configuration values. Place a convention only in a direction confirmed by the measurements.
 
-## 2. 機械判定できる規約は CI で強制し、人間のレビューは新しい継ぎ目に絞る
+## 2. Enforce Machine-checkable Conventions in CI and Limit Human Review to New Seams
 
-規約の強度は、次の順で決める。
+Decide the convention strength in the following order.
 
-1. 判定方法が機械的で、例外が少ない → 検査を生成し、利用者のテストランナーと CI で強制する。
-2. 機械的に判定しにくい、または例外が多い → レビュー項目にし、判断の材料(規約 ID と例)を正本に置く。
+1. The check method is mechanical and exceptions are few → generate a check and enforce it with the user's test runner and in CI.
+2. Hard to judge mechanically, or many exceptions → make it a review item and put the material for the judgement (the convention ID and examples) in the registry.
 
-人間のレビューは、新しい継ぎ目を増やす変更に絞る。具体的には、新しい層・新しい interface・新しい外部依存・新しいディレクトリ境界を追加する変更である。この種の変更は、規約の許可表そのものを変えるため、CI では検出できない。
+Limit human review to changes that add new seams. Concretely, changes that add a new layer, a new interface, a new external dependency, or a new directory boundary. This kind of change alters the convention allowlist itself, so CI cannot detect it.
 
-すべてをレビューに回すと、形骸化して通りやすい変更だけが指摘される。まず機械化できるものを検査に落とし、残りをレビューに残す。
+Sending everything to review makes it a formality that points only at changes that are easy to pass. First move what can be mechanized into checks, and leave the rest to review.
 
-## 3. 規約本文は正本 1 か所
+## 3. Keep Convention Text in One Registry
 
-規約本文(何を守るか、例外は何か、なぜか)を書く場所は 1 つに決める。`references/convention-registry.md` の書式で作った正本だけが本文を持つ。
+Fix one place for writing the convention text (what it protects, what the exceptions are, and why). Only the registry built with the format of `references/convention-registry.md` holds the text.
 
-検査、OpenSpec rules、AGENTS.md、README は正本の規約 ID を参照する。参照だけにしておくと、規約の変更は正本の編集 1 か所で完結し、写しの取り違えが起きない。
+Checks, OpenSpec rules, AGENTS.md, and README reference the registry's convention IDs. Keeping them references only, a convention change completes with one edit to the registry and no copy gets mixed up.
 
-検査コードに規約文をコピーしない。検査が出力するのは規約 ID と違反箇所にする。
+Do not copy convention text into check code. What a check outputs is the convention ID and the violating location.
 
-## 4. 導入前後で成果指標を比較する
+## 4. Compare Outcome Measures Before and After Adoption
 
-規約の導入時に、比較できるベースラインを残す。
+When adopting a convention, leave a baseline that can be compared.
 
-- 導入前に計測した値(重複数、依存辺数、継承の深さ、新しい継ぎ目を増やす変更のレビュー時間など)。
-- 導入後に同じ手順で計測した値。
+- The values measured before adoption (duplication count, dependency edge count, inheritance depth, review time for changes that add new seams, and so on).
+- The values measured after adoption with the same procedure.
 
-導入後しばらくして指標が悪化していたら、規約の強度か対象が合っていない可能性がある。規約自体を見直す材料にする。指標が動かない規約は、検査かレビューのどちらかに無駄があるシグナルとして扱う。
+If the outcome measures have worsened some time after adoption, the convention's strength or its target may not fit. Use that as material to reconsider the convention itself. Treat a convention whose measures do not move as a signal that either its check or its review carries waste.
 
-ベースラインの値は正本の各規約の根拠に記録する。
+Record the baseline values in the rationale of each convention in the registry.

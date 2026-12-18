@@ -288,8 +288,9 @@ LLM は `manage_todos` ツールで、現在のセッションの現在のブラ
 | `todo.toggleKey`(設定ファイル) | `ctrl+alt+p` | 開閉キー。決定順は `todo.toggleKey` → `SPIRITS_TODO_TOGGLE_KEY` → 既定値で、採用できない候補は飛ばして次へ進む |
 | `SPIRITS_TODO_TOGGLE_KEY`(環境変数) | 無し | 開閉キー。設定ファイルに妥当な値があるときは設定ファイルが優先される |
 | `todo.startCollapsed`(設定ファイル) | 展開 | 真偽値 `true` のときだけ折りたたみで開始する。`"true"`、`1`、未設定、読めない設定ファイルは展開で開始する |
+| `output.language`(設定ファイル) | 無し | LLM の最終回答と `intent.md` の本文を書く言語(`ja_JP` のようなロケール形式)。設定するとその言語で書く節をシステムプロンプトに 1 つ足す。未設定と `en` / `en_*` と形式に合わない値は節を足さず、不正値の通知もしない。見出し・項目名・ID・パス・コマンド・コードは英語のまま残る |
 
-`todo.*` は spirits のグローバル設定ファイル(`<agentDir>/settings.json`。既定で `~/.spirits/agent/settings.json`)のキーで、Pi は知らないキーでもそのまま保持する。
+`todo.*` と `output.language` は spirits のグローバル設定ファイル(`<agentDir>/settings.json`。既定で `~/.spirits/agent/settings.json`)のキーで、Pi は知らないキーでもそのまま保持する。`output.language` はこのファイルだけを読み、プロジェクト側の `.spirits/settings.json` と環境変数は候補にしない。
 
 開閉キーの構文は、前後の空白を除いて小文字にしたとき、修飾キー `ctrl` `shift` `alt` `super` を 0 個以上 `+` を付けて並べ、基底キー 1 つで終えるもの。基底キーは英数字の並び、または `+` と空白を除く ASCII 記号 1 文字(`alt+,` など)。Pi が `+` で分割するため `ctrl++` は解釈できず、無効な値として飛ばす。構文として正しいが存在しないキー名は既定値に戻さずそのまま採用するため、そのキーでは開閉できない(例 `ctrl+foo`)。修飾キーの無い 1 文字キー(`l` など)も構文としては受け付ける。その場合は Pi が拡張ショートカットを文字入力より先に判定するため、エディタでその文字を入力できなくなる。
 

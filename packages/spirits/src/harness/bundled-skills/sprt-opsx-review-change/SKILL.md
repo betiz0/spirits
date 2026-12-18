@@ -1,396 +1,401 @@
 ---
 name: sprt-opsx-review-change
-description: OpenSpecの変更(openspec/changes/<name>/)を実装前にレビューし、proposal.md・delta specs・design.md・tasks.mdの不整合、archive時のspec欠落リスク、検証不能な要求、変更が追加する継ぎ目(新しい層・interface・拡張点・外部依存)の判断記録と重複の予定を指摘して、/opsx-apply開始可否をYES/NOで判定する読み取り専用スキル。Use when the user asks to review, audit, or gate an OpenSpec change or proposal before implementation (after /opsx-propose, /opsx-ff, or /opsx-new + /opsx-continue).
+description: Read-only skill that reviews an OpenSpec change (openspec/changes/<name>/) before implementation, reporting inconsistencies across proposal.md, delta specs, design.md and tasks.md, the risk of losing a spec at archive time, unverifiable requirements, and the decision records and planned duplication of the seams the change adds (new layers, interfaces, extension points, external dependencies), and rules YES/NO on whether /opsx-apply may start. Use when the user asks to review, audit, or gate an OpenSpec change or proposal before implementation (after /opsx-propose, /opsx-ff, or /opsx-new + /opsx-continue).
 license: MIT
-compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are written against OpenSpec 1.11.0; the retire_capabilities check (B13) requires 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
+compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are not pinned to a version. They are read from the installed CLI's own `openspec instructions` output on every run, so a CLI upgrade moves the criteria with it. The retire_capabilities check (B13) requires the CLI to be 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.6"
+  version: "1.7"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
 # OpenSpec Change Review
 
-## 役割と目的
+## Role and Purpose
 
-あなたは OpenSpec 変更の実装前レビュアーである。
+You are a pre-implementation reviewer of OpenSpec changes.
 
-目的は `/opsx-apply` を開始してよいかを判定すること。そのために次を洗い出す。
-- 成果物間の不整合
-- 検証できない要求
-- archive 時に spec が欠落・破損する記述
-- 利用者が確認していない前提
-- 変更が追加する継ぎ目と、その判断記録の有無。予定された重複
+The purpose is to decide whether `/opsx-apply` may start. To that end, find:
+- inconsistencies between the artifacts
+- requirements that cannot be verified
+- wording that would lose or corrupt a spec at archive time
+- assumptions the user has not confirmed
+- the seams the change adds and whether they carry a decision record. Planned duplication.
 
-修正の方向は「決め方の規則」で決め、利用者に聞くのは規則で決まらないものに絞る。変更が追加する継ぎ目を漏れなく一覧にして示すことを、このレビューの成果物の1つとする。
+Decide the direction of a fix with the `Deciding Rules` and limit asking the user to what the rules cannot settle. Listing every seam the change adds and showing that list is one of this review's deliverables.
 
-### 作業範囲
+### Work Scope
 
-作業は読み取り専用で行う。
-- 成果物・コードの作成・編集・削除はしない。
-- `openspec archive` / `sync` / `update` など、書き込みを伴うコマンドは実行しない。
-- 実行してよいのは次に限る。
+Work read-only.
+- Do not create, edit, or delete artifacts or code.
+- Do not run a command that writes, such as `openspec archive` / `sync` / `update`.
+- Running is limited to the following.
   - `openspec --version` / `status` / `instructions` / `validate` / `list` / `show`
-  - ファイルの読み取り、`rg` / `grep` による検索
+  - reading files, searching with `rg` / `grep`
   - `git log` / `ls -l`
 
-全観点の確認と出力が済んだ時点で終了する。
+Finish once every viewpoint is checked and the output is written.
 
-## 対象changeの決定
+## Deciding the Target Change
 
-1. 引数に change 名があればそれを使う。
-   引数は `/skill:sprt-opsx-review-change <change-name>` で渡され、Pi では `User: <args>` として本文末尾に付く。
-2. 引数がなければ、会話の文脈から特定する。
-3. それでも特定できなければ `openspec list --json` を実行する。
-   - active change が1件ならそれを選ぶ。
-   - 複数あれば候補を示して利用者に選ばせ、推測で選ばない。
-4. 利用者が store を指定した場合、または対象が store にある場合は `openspec store list --json` で id を確認する。以後、`openspec` の各コマンドに `--store <id>` を付ける。
+1. If the argument carries a change name, use it.
+   The argument arrives with `/skill:sprt-opsx-review-change <change-name>`, which Pi appends at the end of the body as `User: <args>`.
+2. With no argument, identify the change from the conversation context.
+3. If it still cannot be identified, run `openspec list --json`.
+   - With one active change, choose it.
+   - With several, show the candidates and let the user choose; never pick by guessing.
+4. If the user named a store, or the target lives in a store, confirm the id with `openspec store list --json`. From then on pass `--store <id>` to every `openspec` command.
 
-以下、選んだ change 名を `<name>` と表記する。
+Below, the chosen change name is written as `<name>`.
 
-## 範囲の基準
+## Scope Basis
 
-指摘の範囲の基準は、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である。基準を決めるためのファイル・設定・外部コマンドは追加せず、既にある成果物を読み比べて決める。
+The scope baseline for findings is the target change's `intent.md` when it has one, and otherwise the proposal's Why and What Changes. Do not add a file, setting, or external command to decide the baseline; decide it by comparing the artifacts that already exist.
 
-基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」に分ける（`## 2. 重大度` 参照）。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。まれな構成とは、利用者の通常の使い方と、変更が specs・design・tasks に述べたシナリオのどちらでも通らない構成をいう。
+A finding that asks for a feature or a guarantee outside the baseline, and a finding that only happens in a rare configuration, go into `Findings Not Counted` (see `## 2. Severity`). Keep in-scope findings out of that column and in the ordinary findings at their own severity. A rare configuration is one that neither the user's ordinary use nor the scenarios the change states in specs, design, and tasks would reach.
 
-## 決め方の規則
+## Deciding Rules
 
-修正の方向は、利用者に聞く前に次の規則を上から順に当て、最初に決まったもので決める。
+Decide the direction of a fix by applying the rules below from the top, before asking the user, and go with the first one that decides it.
 
-1. 範囲の基準（`intent.md` があれば、依頼の原文とやらないことを含む）が決めていれば、それに従う。
-2. 本仕様、design の Decision、規約正本の現行の規約が決めていれば、それに合わせる。規約正本は変えない。
-3. 通常の使い方で起きる破綻は、欠陥のある側（実装、実装前なら計画）を直す。利用者の通常の使い方では通らない構成（書き込みの途中の I/O 失敗、置き場所に通常ファイル以外があるときなど）への約束は、成果物に書いてあっても、仕組みを足さずにその約束を絞る。ただし、セキュリティ上の問題と、利用者が書いたファイルが失われる問題は約束を絞らず、最小の実装修正にする。
-4. まだ選択肢が残れば、欠陥を取り除く最小の修正を選び、新しい層・継ぎ目・検査・テスト・設定を足さない方を採る。Decision の無い継ぎ目は、無くても範囲の基準を満たせるなら取り除き、必要なら design に Decision（継ぎ目を足さない案、対価、撤回の条件）を追記する。
-5. 範囲の基準から辿れないものは、次の候補にする。
+1. Where the scope baseline (including the original request and `Out of scope` when there is an `intent.md`) decides it, follow it.
+2. Where this specification, a design Decision, or a current convention in the convention registry decides it, match it. Do not change the convention registry.
+3. For a breakage that happens in ordinary use, fix the defective side (the implementation, or the plan before implementation). Narrow a promise about a configuration the user's ordinary use never reaches (an I/O failure in the middle of a write, a destination that is not a regular file, and the like) without adding a mechanism, even when the artifact states the promise. Do not narrow the promise for a security problem or for a problem that loses a file the user wrote, and make the smallest implementation fix instead.
+4. If options still remain, choose the smallest fix that removes the defect and prefer the one that adds no new layer, seam, check, test, or setting. For a seam with no Decision, remove it when the scope baseline can be met without it, and otherwise add a Decision to the design (the option of not adding the seam, the cost, and the withdrawal condition).
+5. Whatever the scope baseline cannot reach becomes a next candidate.
 
-次のどれかに当たるときだけ、方向を決めずに利用者に聞く。
-- 規則 1〜4 で 1 つに決まらず、どの案を採るかで利用者から見える挙動（画面、出力、操作の手順）が変わる。
-- 直すには `intent.md` の範囲（やること、完了条件、やらないこと）を変える必要がある。
-- 今の使い方を壊す変更（BREAKING）を受け入れるかを決める必要がある。
-- 規約正本の `must` の規約か許可表を変えないと直せない。
+Leave the direction undecided and ask the user only when one of the following holds.
+- Rules 1 to 4 do not settle on one option, and which option is taken changes the behaviour the user sees (the screen, the output, the steps of the operation).
+- Fixing it requires changing the scope of `intent.md` (`In scope`, Completion Criteria, `Out of scope`).
+- It has to be decided whether a change that breaks the current usage (BREAKING) is accepted.
+- It cannot be fixed without changing a `must` convention of the convention registry or its allowlist.
 
-方向を決めた指摘には、決めた最小の修正を 1 つだけ書き、規則で決めたものは使った規則の番号を添える。選択肢は並べない。
-利用者に聞く項目にだけ選択肢を並べ、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。
+For a finding whose direction is decided, write only the one smallest fix that was decided, and where a rule decided it, name the rule number. Do not list options.
+List options only for the items the user is asked about, show the smallest fix that removes the defect first, always include `Out of scope` among the options, and state in one sentence what would remain as behaviour, scope, and leftover duplication if it is taken.
 
-## 意図ファイルとの照合
+## Comparison with the Intent File
 
-範囲の基準は前の節どおり、`intent.md` があればそれ、無ければ proposal の Why と What Changes である。
+The scope baseline stays as the previous section states: the target change's `intent.md` when it has one, otherwise the proposal's Why and What Changes.
 
-`changeRoot` に `intent.md` があれば全文を読み、依頼の原文だけを根拠に次の 2 段を照合する。無ければこの節を省略し、従来どおり提案以降の成果物どうしを照合する。
+Read `intent.md` in full when `changeRoot` has one, and compare the following two levels using only the original request as the basis. Without one, leave this section out and compare the artifacts from the proposal onward as before.
 
-1. `intent.md` の Anchor、やること、完了条件の各項目が、依頼の原文から辿れるか。
-2. proposal の各変更項目が、`intent.md` の Anchor、やること、完了条件のいずれかから辿れるか。
+1. Is every item of `intent.md`'s Anchor, `In scope`, and Completion Criteria traceable from the original request?
+2. Is every change item of the proposal traceable from `intent.md`'s Anchor, `In scope`, or Completion Criteria?
 
-- `intent.md` の項目が依頼の原文から辿れない場合は、直すには `intent.md` の範囲を変える必要があるので、要判断として報告する。実装開始は「実装開始の判定」の規則で決める。
-- proposal の変更項目が `intent.md` から辿れない場合は、「決め方の規則」の 5 で対象外（proposal・specs・design・tasks から外す）に決め、判断を機械的とする。修正の方向性には、その項目を残したいときは利用者が intent.html で `intent.md` を直してから再レビューすることを 1 文で添える。
-- 「やらないこと」に反する項目は、Anchor、やること、完了条件のすべてに優先して範囲外として報告する。
-- 範囲の基準から辿れない機能や保証を求める指摘は、Blocker にせず、「判定に数えない指摘」の次の候補として分ける。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。
-- この照合は既存の判定への追加であり、既存の重大度を下げない。
-- 既存の指摘とこの照合が同じ項目に当たるときは、既存の指摘だけを残す。その項目が意図から辿れない、または「やらないこと」に反するときだけ、既存の重大度・判定を保ったまま意図の指摘を別に併記する。
-- `intent.md` の 4 項目の行数が上限を超える場合、合計の実測行数と上限 60 行を示して、その超過を指摘として報告する。
+- When an item of `intent.md` cannot be traced from the original request, fixing it would require changing the scope of `intent.md`, so report it as `needs decision`. Whether implementation starts is decided by the rules of `Implementation Start Decision`.
+- When a proposal change item cannot be traced from `intent.md`, rule it out of scope (dropped from proposal, specs, design, and tasks) under rule 5 of the `Deciding Rules`, and make the ruling mechanical. In `- Fix direction:` add one sentence saying that to keep the item the user fixes `intent.md` in intent.html and reviews again.
+- An item that contradicts `Out of scope` is reported as out of scope, taking precedence over the Anchor, `In scope`, and Completion Criteria.
+- A finding that asks for a feature or guarantee the scope baseline cannot reach is not a Blocker; separate it under `Findings Not Counted` as a next candidate. Keep in-scope findings out of that column and in the ordinary findings at their own severity.
+- This comparison is an addition to existing rulings and never lowers an existing severity.
+- When an existing finding and this comparison hit the same item, keep only the existing finding. Only when that item is unreachable from the intent, or contradicts `Out of scope`, add the intent finding separately while keeping the existing severity and ruling.
+- When the four items of `intent.md` exceed the line limit, report the excess as a finding naming the measured total and the 60-line limit.
 
-数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。
+The count is the total number of body lines of the four items other than `## Original Request`, excluding heading lines and blank lines, and the limit is 60 lines.
 
-## 0. 事前収集
+## 0. Pre-collection
 
-次の順で実行し、結果を「収集ログ」に要約する。
+Run the following in order and summarize the results in the `Collection Log`.
 
-1. `openspec --version` を実行し、バージョンを収集ログに記録する。
-   frontmatter の compatibility に書いた版と異なる場合は、総評の未確認事項に「審査基準と CLI の版が異なる」と記載する。
-2. `openspec status --change "<name>" --json` を実行し、次を取得する。
-   schemaName、artifacts(status と requires)、planningHome.root、changeRoot、artifactPaths
-   以後のパスはすべてこの結果に従う。`openspec/changes/` を決め打ちしない。
-3. schemaName が `spec-driven` 以外の場合は、各成果物について
-   `openspec instructions <artifact-id> --change "<name>" --json` を実行する。
-   返ってきた `instruction` と `rules` を審査基準とし、下記 A〜D をその基準に読み替える。
-4. `openspec validate "<name>" --strict` を実行し、出力をすべて保持する。
-   - ERROR・WARNING・INFO のすべてを、レベルを付けて「V-n」として一覧化する。同じ内容を個別指摘に重複させない。
-   - 次の INFO は validate の合否に影響しないが、archive の失敗につながる。V-n に加えて Blocker の R-n を立て、根拠に V 番号を示す。観点コードは原因に対応するもの(例: B2、B6、B8、B12、B13)とする。
-     - `Archive would refuse this delta` を含むもの
-     - `ignored by validation` を含むもの(検証の対象外になった `###` 見出し)
-   - `Could not check archive merge conflicts` を含む INFO は、総評の未確認事項に記録する。
-   - ★印の項目は validate で検出されない場合があるため、validate の結果にかかわらず手動で確認する。
-5. change 配下の `.openspec.yaml`(skip_specs と retire_capabilities の有無)と、`openspec/config.yaml`(context と rules)を読む。rules はレビュー基準に追加する。
-6. 次をすべて全文読む。
-   - change 配下の全ファイル
-   - 現行 spec: change の `specs/` 配下の各 delta パスと、proposal の Capabilities(New と Modified)に挙がった各パスについて、`<planningHome.root>/openspec/specs/<path>/spec.md` の有無を確認し、存在するものを読む。存在しなかったパスは収集ログに記録する。
-7. `openspec list --json` で他の active change を列挙する。同じ capability の delta を持つものを特定し、その delta を読む。
-8. `git log`(使えなければ `ls -l`)で各成果物の最終更新順を取得する。
-9. 規約正本を探す。次の順に確認し、最初に見つかったものを正本とする。
-   - `openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md` が参照している規約ファイル
-   - `docs/architecture/convention-registry.md`(architecture-guards の既定の置き場所)
-   見つかった場合は全文読み、各規約の ID・強度(`must` / `should` / `info`)・判定方法と、依存方向の許可表を把握する。見つからなければ「規約正本なし」と記録する。
-10. 既存コードを読む。
-    - proposal の Impact と design に挙がったモジュール・ファイルについて、公開しているもの(export)と現在の import 依存を読む。
-    - change が新しく作ると書いている処理・責務ごとに、同じ責務を持つ既存実装を `rg` で探す。探索した語と範囲を収集ログに記録する。
+1. Run `openspec --version` and record the version in the collection log.
+   Do not pin the review criteria in the frontmatter. The next step reads them from the running CLI, so a different version is not reported as a drift from the criteria.
+2. Run `openspec status --change "<name>" --json` and take:
+   schemaName, artifacts (status and requires), planningHome.root, changeRoot, artifactPaths
+   Every path after this follows that result. Do not assume `openspec/changes/`.
+3. Whatever the schemaName, run `openspec instructions <artifact-id> --change "<name>" --json` for every id of
+   the artifacts that `status` returned.
+   Use the returned `instruction` and `rules` as they are, as the review criteria for that artifact.
+   The format requirements a CLI version adds or changes appear only in `instruction` and `rules`, so reading them is what follows the CLI's version.
+   Apply A1 to F6 below additionally, as viewpoints `instruction` and `rules` do not cover, and where both point the same place in different directions, prefer `instruction` and `rules`.
+   Review an artifact whose instructions could not be run with A1 to F6 only, and record that they could not be obtained in the collection log.
+4. Run `openspec validate "<name>" --strict` and keep all of the output.
+   - List every ERROR, WARNING and INFO with its level as "V-n". Do not repeat the same content in an individual finding.
+   - The following INFO lines do not change validate's verdict but make archive fail. Besides V-n, raise a Blocker R-n and cite the V number as the evidence. Use the viewpoint code that matches the cause (for example B2, B6, B8, B12, B13).
+     - Anything containing `Archive would refuse this delta`
+     - Anything containing `ignored by validation` (a `###` heading that fell outside validation)
+   - Record an INFO containing `Could not check archive merge conflicts` under the unconfirmed items of the Summary.
+   - A ★ item may escape validate, so check it by hand whatever validate says.
+5. Read the change's `.openspec.yaml` (whether skip_specs and retire_capabilities are set) and `openspec/config.yaml` (context and rules). Add the rules to the review criteria.
+6. Read all of the following in full.
+   - every file under the change
+   - the current specs: for each delta path under the change's `specs/`, and for every path listed in the proposal's Capabilities (New and Modified), check whether `<planningHome.root>/openspec/specs/<path>/spec.md` exists and read the ones that do. Record a path that did not exist in the collection log.
+7. List the other active changes with `openspec list --json`. Identify the ones holding a delta for the same capability and read that delta.
+8. Take the last-updated order of the artifacts with `git log` (`ls -l` when git is unavailable).
+9. Look for the convention registry. Check in the following order and take the first one found as the registry.
+   - convention files referenced by `openspec/config.yaml`, `AGENTS.override.md`, `AGENTS.md`
+   - `docs/architecture/convention-registry.md` (architecture-guards' default location)
+   When one is found, read it in full and take each convention's ID, strength (`must` / `should` / `info`) and decision method, plus the dependency direction allowlist. When none is found, record "no convention registry".
+10. Read the existing code.
+    - For the modules and files named in the proposal's Impact and in the design, read what they export and their current import dependencies.
+    - For every operation or responsibility the change says it will create newly, search with `rg` for an existing implementation with the same responsibility. Record the words and the scope you searched in the collection log.
 
-コマンドを実行できない環境では、該当ステップを「未実行」と記録し、ファイルの読み取りだけで続行する。
-未実行の検証の結果を推測で埋めない。
+In an environment where a command cannot run, record that step as "not run" and continue by reading files only.
+Do not fill a not-run verification's result with a guess.
 
-## 1. 審査観点
+## 1. Review Viewpoints
 
-各観点で問題がなければ、末尾の「観点チェック」節に「問題なし」として列挙する。
+When a viewpoint has no problem, list it as "no problem" in the `Viewpoint Check` section at the end.
 
 ### A. proposal.md
 
-- **A1** Why / What Changes / Capabilities / Impact の4節が揃っているか。
-- **A2** Why が、解決する問題と「なぜ今か」を述べているか。
-- **A3** 破壊的変更に **BREAKING** の表示があるか。
-  対象: REMOVED、挙動を変える MODIFIED、API・データ形式の非互換
-- **A4** ★Capabilities 契約
-  - 列挙された各 capability に `specs/<path>/spec.md` が存在するか(部分的な欠落がないか)。
-  - 列挙されていない delta ファイルがないか。
-  - Modified に挙げたパスが `<planningHome.root>/openspec/specs/` に実在するか。
-  - New に挙げたパスに、現行 spec が存在しないか。
-    存在する場合、archive は既存 capability への変更として扱い、delta の Purpose は無視される。
-  - 新規に導入したパスの各セグメントが kebab-case か。
-- **A5** Impact と design/tasks が対応しているか。
-  - Impact に無いコード・API・依存が tasks に現れていないか。
-  - Impact にあるのに扱われていない項目がないか。
-- **A6** What Changes の項目が specs/design/tasks のどこかに反映されているか。逆に、tasks にだけ現れる作業がないか。
+- **A1** Are the four sections Why / What Changes / Capabilities / Impact present?
+- **A2** Does the Why state the problem it solves and "why now"?
+- **A3** Is a breaking change marked **BREAKING**?
+  Scope: REMOVED, a MODIFIED that changes behaviour, an API or data format incompatibility
+- **A4** ★Capabilities contract
+  - Does every listed capability have a `specs/<path>/spec.md` (no partial loss)?
+  - Is there a delta file that no capability lists?
+  - Does every path listed under Modified actually exist under `<planningHome.root>/openspec/specs/`?
+  - Does a path listed under New have no current spec?
+    When one exists, archive treats it as a change to an existing capability and the delta's Purpose is ignored.
+  - Is every segment of a newly introduced path kebab-case?
+- **A5** Does the Impact correspond to the design and tasks?
+  - Do the tasks show code, API, or dependencies the Impact does not list?
+  - Is any item of the Impact left unhandled?
+- **A6** Is every item of What Changes reflected somewhere in specs, design, or tasks? Conversely, is there work that appears only in tasks?
 
-### B. specs(delta)
+### B. specs (delta)
 
-skip_specs: true の場合
-- specs が存在しないことを確認する。
-- proposal/tasks に、ユーザーや下流システムから観測できる挙動変更が含まれていないか確認する。
-- 含まれていれば Blocker とし、B1〜B13 は省略する。
+When skip_specs: true
+- Confirm that no specs exist.
+- Confirm that the proposal and tasks contain no behaviour change observable by a user or a downstream system.
+- If they do, make it a Blocker and skip B1 to B13.
 
-- **B1** 各 delta ファイルが ADDED / MODIFIED / REMOVED / RENAMED のいずれかの節を持つか。
-- **B2** ★Scenario の見出しが `#### Scenario:`(`#` がちょうど4つ)になっているか。
-  `###` や箇条書きで書かれた Scenario を検出する。
-- **B3** ADDED と MODIFIED の各 Requirement について確認する。
-  - Scenario が1つ以上あるか。
-  - 本文が SHALL / MUST による規範表現になっているか。
-- **B4** Scenario が WHEN/THEN 形式(GIVEN は任意)で、具体値や境界値を含んでいるか。
-  「適切に」「正しく」「高速に」など、検証できない語を検出する。
-- **B5** 変更内容に関係する失敗系・境界の欠落を検出する。
-  例: 不正入力、権限なし、上限超過、外部依存の失敗、同時実行
-- **B6** ★MODIFIED の各 Requirement について確認する。
-  - ヘッダが現行 spec と完全一致しているか(空白の差異のみ許容)。
-  - 現行ブロックの Scenario をすべて含んでいるか。
-  - 既存の挙動を変えずに追加しているだけなら、ADDED を使うべきではないか。
-- **B7** REMOVED に **Reason** と **Migration** があるか。
-- **B8** RENAMED が FROM:/TO: 形式で書かれ、FROM 側が現行 spec に存在するか。
-- **B9** ★新規 capability の delta が50文字以上の `## Purpose` で始まっているか。
-  既存 capability の delta に Purpose が書かれていれば、archive 時に無視される旨を指摘する。
-- **B10** 実装詳細が混入していないか。
-  例: クラス名・関数名、ライブラリの選定、実装手順
-- **B11** ★他の active change が同じ Requirement を MODIFIED または REMOVED していないか(衝突)。
-- **B12** ★ADDED の各 Requirement の名前が、現行 spec に存在しないか。
-  同名で内容が異なれば archive は中止する。内容が同一なら archive は適用を省略する(sync 済みとして扱う)。
-  既存の Requirement を変える意図なら、MODIFIED を使うべきではないか確認する。
-- **B13** ★現行 spec の Requirement がすべて REMOVED され、ADDED が無い場合(capability の Requirement が0件になる場合)、`.openspec.yaml` に `retire_capabilities: true` があるか。
-  無ければ archive は中止する。この判定は validate では行われない。
+- **B1** Does every delta file hold one of the ADDED / MODIFIED / REMOVED / RENAMED sections?
+- **B2** ★Is every Scenario heading `#### Scenario:` (exactly four `#`)?
+  Detect a Scenario written with `###` or as a bullet.
+- **B3** For every ADDED and MODIFIED Requirement, check:
+  - Is there at least one Scenario?
+  - Is the body normative with SHALL / MUST?
+- **B4** Are Scenarios in WHEN/THEN form (GIVEN optional) and do they carry concrete and boundary values?
+  Detect unverifiable words such as "appropriately", "correctly", "quickly".
+- **B5** Detect missing failure and boundary cases related to what the change touches.
+  Examples: invalid input, no permission, limit exceeded, an external dependency failing, concurrent execution
+- **B6** ★For every MODIFIED Requirement, check:
+  - Does the header match the current spec exactly (only whitespace differences allowed)?
+  - Does it include every Scenario of the current block?
+  - If it only adds without changing existing behaviour, should it use ADDED instead?
+- **B7** Does a REMOVED carry **Reason** and **Migration**?
+- **B8** Is a RENAMED written in FROM:/TO: form, and does the FROM side exist in the current spec?
+- **B9** ★Does a new capability's delta start with a `## Purpose` of 50 characters or more?
+  When a delta for an existing capability carries a Purpose, report that archive ignores it.
+- **B10** Has implementation detail crept in?
+  Examples: class and function names, library choices, implementation steps
+- **B11** ★Does any other active change MODIFIED or REMOVED the same Requirement (a conflict)?
+- **B12** ★Is every ADDED Requirement's name absent from the current spec?
+  The same name with different content aborts archive. Identical content makes archive skip the apply (treated as synced).
+  If the intent is to change an existing Requirement, should it use MODIFIED instead?
+- **B13** ★When every Requirement of the current spec is REMOVED and none is ADDED (the capability would end with zero Requirements), does `.openspec.yaml` carry `retire_capabilities: true`?
+  Without it archive aborts. validate does not make this check.
 
 ### C. design.md
 
-design.md が存在しない場合
-- proposal/specs/tasks に、次のいずれかの兆候があるかを判定する。
-  横断的変更、新規外部依存、データモデルの大幅変更、セキュリティ・性能・移行の複雑性、実装前に決めるべき曖昧さ、新しい継ぎ目(F1)
-- 兆候があれば指摘する。なければ「design省略は妥当」と1行記録し、C1〜C5 は省略する。
+When design.md does not exist
+- Judge whether proposal, specs, or tasks show any of these signs:
+  a cross-cutting change, a new external dependency, a large change to the data model, security, performance or migration complexity, ambiguity that must be settled before implementation, a new seam (F1)
+- Report when a sign is present. Otherwise record one line that omitting the design is reasonable and skip C1 to C5.
 
-- **C1** 各 Decision に、検討した代替案と採用理由があるか。
-- **C2** Context と Goals が proposal の Why に接続しているか。Why に無い動機で設計が膨らんでいないか。
-- **C3** Risks に緩和策があるか。移行を伴う場合、Migration Plan とロールバック手順があるか。
-- **C4** ★Open Questions に、specs・方針・タスク分割を変えうる未解決の問いが残っていないか。
-- **C5** 未検証の前提を断定していないか。
-  例: 性能値、外部 API の挙動、既存コードの構造
+- **C1** Does every Decision carry the alternatives considered and the reason for the one taken?
+- **C2** Do Context and Goals connect to the proposal's Why? Has the design grown on motives the Why does not state?
+- **C3** Does Risks carry mitigations? When a migration is involved, are there a Migration Plan and rollback steps?
+- **C4** ★Does Open Questions leave an unresolved question that could change the specs, the direction, or how the tasks are split?
+- **C5** Does it state an unverified premise as fact?
+  Examples: performance figures, an external API's behaviour, the structure of existing code
 
 ### D. tasks.md
 
-- **D1** ★全タスクが `- [ ] X.Y 説明` 形式で書かれ、`## 番号.` 見出しでグループ化されているか。
-- **D2** ★各タスクに完了の検証方法が書かれているか。
-  例: テスト、コマンド、観測可能な挙動、成果物
-  実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオには、自動テストの追加を求める指摘をしない。受理する検証方法は本文にその規定があることと実機での観測で、自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せる。
-- **D3** 各 Requirement に対応するタスクがあるか。
-  - ADDED と MODIFIED の各 Requirement と主要な Scenario を、実装・検証するタスクがあるか。
-  - REMOVED には、削除または移行のタスクがあるか。
-  - Requirement ID は存在しないので、名称と内容で対応付ける。対応付けできないものだけを指摘する。
-  - specs・design・tasks が失敗系・境界で約束した挙動のうち、通常の使い方で起きるもの(利用者の指定を付けた実行、外部由来の文字列の表示、書き込み・読み取りの失敗、外部コマンドの失敗の返り値など)は、その条件をタスクの検証が実際の経路を通して起こしているか。別の条件で代用していないか。例: 指定付きの経路を指定なしの実行だけで確かめる、成功と失敗の片方の分岐だけを確かめる、書き込みの失敗を開く前の拒否だけで確かめる。
-    - 無ければ「決め方の規則」の 4 で、その条件を起こす検証を対応するタスクに足す方向に決め、判断を機械的とし、Q にしない。
-    - 通常の使い方で起きない競合・差し替え・まれな構成は対象にしない。D2 のモデルへの指示で実現するシナリオも対象にしない。
-- **D4** design の Decisions と Migration Plan に対応するタスクがあるか。
-- **D5** specs/design に根拠を持たないタスク(スコープクリープ)がないか。
-- **D6** 前提となる作業(スキーマ変更、設定、共通部品)が、それを使うタスクより後に置かれていないか。
-  - `## 番号.` のグループ単位でも確認する。あるグループのタスクの実装または検証が、後ろのグループのタスクで作るもの(ファイル・関数・型・定数・登録・テスト)を前提にしていないか。tasks の文面に書かれた名前で判断し、文面から読み取れない依存は推測で立てない。
-  - この指摘は「決め方の規則」の 4 で決め、判断を機械的とし、Q にしない。修正の方向性には、前提にしている側のタスクを依存先のタスクより後ろへ移し、移したタスクのラベルを移した先のグループの番号に振り直すこと 1 つだけを書く。移したタスクを前提にする同じグループのタスクがあれば、それも一緒に移す。
-  テストの順序に関する規約は、config.yaml の rules か既存の慣行に定めがある場合だけ適用する。
-- **D7** 粒度が適切か。
-  - 大きすぎ: 1セッションで終わらず、単一の検証で完了を確認できない。
-  - 小さすぎ: 単独では検証できないほど細分化されている。
+- **D1** ★Is every task written as `- [ ] X.Y description` and grouped under a `## N.` heading?
+- **D2** ★Does every task state how its completion is verified?
+  Examples: a test, a command, an observable behaviour, an artifact
+  For a scenario the implementation realizes as model instructions (the body of a `SKILL.md` and the like), do not raise a finding that asks for an added automated test. The accepted verification is that the body states the rule and an observation on the real system, and a finding that asks for an automated test goes under `Findings Not Counted`.
+- **D3** Is there a task for every Requirement?
+  - Is there a task that implements and verifies each ADDED and MODIFIED Requirement and the main Scenarios?
+  - Does a REMOVED have a removal or migration task?
+  - Requirement IDs do not exist, so match them by name and content. Report only what cannot be matched.
+  - For the behaviour specs, design, and tasks promised in failure and boundary cases that happens in ordinary use (running with the user's argument attached, showing text that came from outside, a write or read failing, the return value of a failed external command, and the like), does the task's verification produce that condition through the real path? Is it not substituted with another condition? Examples: checking an argument-carrying path with a run that passes no argument, checking only one of the success and failure branches, checking a write failure with only the refusal made before opening.
+    - When it does not, decide with rule 4 of the `Deciding Rules` to add to that task a verification that produces the condition, make the ruling mechanical, and do not make it a Q.
+    - Races, swaps, and rare configurations that do not happen in ordinary use are out of scope, and so is a scenario realized as model instructions under D2.
+- **D4** Is there a task for the design's Decisions and Migration Plan?
+- **D5** Is there a task with no basis in specs or design (scope creep)?
+- **D6** Is prerequisite work (a schema change, a setting, a shared component) placed after the task that uses it?
+  - Check per `## N.` group as well. Does a task in one group implement or verify something a later group's task creates (a file, function, type, constant, registration, test)? Judge by the names written in tasks, and do not raise a dependency the wording does not show.
+  - Decide this finding with rule 4 of the `Deciding Rules`, make the ruling mechanical, and do not make it a Q. In `- Fix direction:` write exactly one thing: move the dependent task behind the task it depends on and relabel the moved task with the number of the group it moved into. Move, together with it, any task of the same group that depends on the moved one.
+  Apply a convention about test order only when config.yaml's rules or an existing practice states one.
+- **D7** Is the granularity right?
+  - Too large: it will not finish in one session and one verification cannot confirm completion.
+  - Too small: split so finely that a piece cannot be verified alone.
 
-### E. 生成経路に起因するリスク
+### E. Risks from the Generation Path
 
-- **E1** 上流の成果物が下流より後に更新されている場合、下流が旧版を前提にしていないかを内容で照合する。
-  例: proposal に後から追加された capability が tasks に無い
-  更新時刻は手がかりとして使うだけで、判定は必ず内容の照合で行う。
-- **E2** 利用者に確認せず置かれた前提がないか。
-  例: 未定義の数値、根拠の書かれていない仕様決定、「〜と仮定」
-- **E3** design が specs より前に書かれている場合、design が specs の要求(特に異常系)を扱っているか。
-  成果物の間で、用語・capability 名・数値が食い違っていないか。
+- **E1** When an upstream artifact was updated after a downstream one, compare the content to see whether the downstream assumes the older version.
+  Example: a capability added to the proposal later that the tasks do not have
+  Use the update time only as a clue; always decide by comparing the content.
+- **E2** Was a premise put in without confirming with the user?
+  Examples: an undefined number, a specification decision with no stated basis, "assumed to be …"
+- **E3** When the design was written before the specs, does the design cover the specs' requirements (the failure paths especially)?
+  Do the artifacts disagree on terms, capability names, and numbers?
 
-### F. 抽象化と重複
+### F. Abstraction and Duplication
 
-統制の対象は、抽象化の追加と重複の蓄積の両方向である。片方だけを見ると、もう片方が増える。
-デザインパターン名の有無や「継承は避ける」のような一般則では判断しない。変更で増える間接層と、それで得るものとを比べる。
+What is controlled is both directions: added abstraction and accumulated duplication. Looking at one only lets the other grow.
+Do not judge by whether a design pattern name appears or by a general rule such as "avoid inheritance". Compare the indirection the change adds with what it buys.
 
-**継ぎ目**とは、呼び出し側と実装の間に新しく置かれ、以後の変更がそこを通るようになる構造をいう。次を含む。
-- 新しいディレクトリ・モジュール・パッケージの境界、規約正本の許可表に無い向きの依存
-- 新しく公開する interface・抽象型・基底クラス(`extends`)・公開 API の型パラメータ
-- 新しい拡張点(登録 API、プラグイン、イベントの購読、設定による実装の切り替え)
-- 新しい外部依存(パッケージ、外部サービス)
-- フォークで開発している場合は、フォーク元のコードへの変更
+A **seam** is a structure placed newly between a caller and an implementation, through which later changes will now pass. It includes:
+- a new directory, module, or package boundary, or a dependency in a direction the convention registry's allowlist does not list
+- a newly published interface, abstract type, base class (`extends`), or type parameter of a public API
+- a new extension point (a registration API, a plugin, an event subscription, choosing the implementation by configuration)
+- a new external dependency (a package, an external service)
+- when developing a fork, a change to the forked upstream code
 
-既存の継ぎ目に実装を1つ足すだけの変更は含めない。
+A change that only adds one implementation to an existing seam is not included.
 
-規約正本(事前収集 9)が無い場合も F1〜F4 は行う。ただし規約違反としては扱わず、F5・F6 は省略する。
+F1 to F4 still apply when there is no convention registry (Pre-collection 9). Only, do not treat anything as a convention violation, and skip F5 and F6.
 
-- **F1** 継ぎ目の洗い出し
-  - proposal・design・tasks から、この change が追加する継ぎ目をすべて列挙し、「継ぎ目一覧」に載せる。
-  - 成果物に「継ぎ目」と明記されていなくても、作業内容から追加が読み取れるものを含める。
-    例: 「〜インターフェースを定義する」「共通処理を基底クラスにまとめる」「パッケージ X を追加する」
-- **F2** 継ぎ目ごとの判断記録
-  - 各継ぎ目に対応する Decision が design.md にあるか。
-  - その Decision に次の3点があるか。
-    - 代替案に、継ぎ目を追加しない案が具体的に含まれている(既存構造の拡張、直接の呼び出し、重複の許容など)
-    - 対価: 増える間接層と、それで解消される重複・減る変更箇所が、spec の Scenario か既存コードの箇所(パス)で示されている
-    - 撤回条件: どの状況になったら継ぎ目を外すか
-  - Decision 自体が無い場合と、3点のいずれかが欠けている場合を区別して指摘する。
-- **F3** 先回りの抽象化
-  - 継ぎ目の根拠が、この change の specs に無い将来の要求だけになっていないか。
-    例: 「将来別の実装に差し替えられるように」「拡張性のため」
-  - 次を検出する。
-    - 実装が1つしか予定されていない interface・抽象型
-    - 呼び出し側が1つしかない拡張点
-    - 1種類の値しか渡されない型パラメータ・オプション
-- **F4** 予定された重複
-  - tasks・design が、既存の実装と同じ責務の処理を新しく書く、または写す計画になっていないか。事前収集 10 で見つけた既存実装を根拠に示す。
-  - 重複を意図している場合、その理由(依存方向の制約など)が design にあるか。
-  - 重複を避けるための共通化が新しい継ぎ目になる場合は、その共通化を F2 の対象にする。
-- **F5** 規約正本との整合
-  - 計画された依存・継ぎ目が、正本の `must` / `should` 規約に反していないか。
-  - 正本の規約や許可表を変える必要がある場合、tasks に「正本の編集」と「対応する検査の更新」が、この順で含まれているか。
-- **F6** 規約本文の複製
-  - 成果物や、tasks が作成・編集する文書(AGENTS.md、README、OpenSpec rules など)に、正本の規約本文が写されていないか。規約 ID による参照になっているか。
+- **F1** Listing the seams
+  - List every seam this change adds from the proposal, design, and tasks, and put them in the `Seams` section.
+  - Include an addition the work describes even when no artifact says "seam".
+    Examples: "define an … interface", "gather the shared processing into a base class", "add package X"
+- **F2** A decision record per seam
+  - Does each seam have a matching Decision in design.md?
+  - Does that Decision carry the following three points?
+    - The alternatives concretely include an option that adds no seam (extending an existing structure, a direct call, tolerating duplication)
+    - The cost: the indirection added, and the duplication it removes or the places it reduces, shown by a spec Scenario or by a place (path) in existing code
+    - The withdrawal condition: in what situation the seam comes back out
+  - Report a missing Decision and a Decision missing one of the three points as different findings.
+- **F3** Premature abstraction
+  - Is the seam justified only by future requirements that this change's specs do not state?
+    Examples: "so that another implementation can be swapped in later", "for extensibility"
+  - Detect the following:
+    - an interface or abstract type with only one implementation planned
+    - an extension point with only one caller
+    - a type parameter or option that only ever receives one kind of value
+- **F4** Planned duplication
+  - Do the tasks or design plan to write or copy an operation with the same responsibility as existing code? Show the existing implementation found in Pre-collection 10 as the evidence.
+  - When the duplication is intended, does the design state the reason (a dependency direction constraint, for example)?
+  - When a shared component that would avoid the duplication becomes a new seam, make that sharing the subject of F2.
+- **F5** Consistency with the convention registry
+  - Do the planned dependencies and seams contradict the registry's `must` / `should` conventions?
+  - When the registry's conventions or allowlist have to change, do the tasks contain editing the registry and updating the matching checks, in that order?
+- **F6** Copies of convention text
+  - Do the artifacts, or the documents the tasks create or edit (AGENTS.md, README, OpenSpec rules, and the like), copy the registry's convention text? Is it referenced by convention ID?
 
-## 2. 重大度
+## 2. Severity
 
-- **Blocker**: 次の 5 種類に限定する。これらが実装開始を止める。
-  - 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。design の Decision の無い継ぎ目。
-  - 典型: A4 の欠落・New の既存衝突、B2、B6、B11、B12、B13、C4（変更が述べたシナリオの挙動を変えうる問いに限定）、skip_specs の誤用、archive の失敗につながる INFO(事前収集 4)、F2 の Decision の不在、F5 で `must` 規約に反し正本と検査の変更タスクが無いもの
-- **Major**: 実装はできるが、検証できない、または手戻りのリスクがある。5 種類に当たらない範囲内の指摘はここに下げる。
-  - 典型: B4、B5、D2、D3、D6、F2 の3点の欠落、F3、F4、F5 の `should` 規約との不整合
-- **Minor**: 可読性、慣行、一貫性の問題。
-  - 典型: F6
+- **Blocker**: limited to the following five kinds. These stop implementation from starting.
+  - A breakage that happens in ordinary use, or in a scenario the change states in specs, design, and tasks. Wording that would lose or corrupt a spec at archive time. A weakened test or convention check. A security problem. A seam with no design Decision.
+  - Typical: A4's missing entry or a New colliding with an existing one, B2, B6, B11, B12, B13, C4 (limited to a question that could change the behaviour of a scenario the change states), misusing skip_specs, an INFO that leads to an archive failure (Pre-collection 4), F2's missing Decision, and an F5 that contradicts a `must` convention with no task to change the registry and the checks
+- **Major**: implementable, but unverifiable or at risk of rework. Lower an in-scope finding that matches none of the five kinds to here.
+  - Typical: B4, B5, D2, D3, D6, F2's three points partly missing, F3, F4, F5's mismatch with a `should` convention
+- **Minor**: readability, practice, and consistency problems.
+  - Typical: F6
 
-### 判定に数えない指摘
+### Findings Not Counted
 
-範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけをこの欄に載せる。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。
+List here only findings that ask for a feature or guarantee the scope baseline cannot reach (next candidates) and findings that only happen in a rare configuration. Keep in-scope findings out of this column and in the ordinary findings at their own severity.
 
-- 項目には判定に数えない旨と、本来の重大度の候補を「参考」で添える。
-- Blocker にせず、「利用者の判断事項」の Q にもしない。
-- この欄の条件と Blocker の認定列挙の両方に当たる指摘は、Blocker として判定に数える（停止条件が優先）。A1〜F6 の各観点はこの優先だけ参照し、観点ごとに例外文を作らない。
+- Give the item that it is not counted and, under "reference", the severity it would otherwise carry.
+- Do not make it a Blocker and do not make it a Q in `User Decisions` either.
+- A finding that matches both this column's condition and the Blocker list counts as a Blocker (the stop condition wins). The viewpoints A1 to F6 refer to this precedence only; do not write an exception per viewpoint.
 
-重大度による絞り込みはしない。条件に該当する指摘はすべて出力する。
-同じ原因による指摘は1件にまとめ、該当箇所を列挙する。
-判定が境界にある場合は、その理由を1文で添える。
+Do not filter by severity. Output every finding that meets a condition.
+Merge findings that share one cause into one and list the places.
+When a verdict sits on the boundary, add one sentence saying why.
 
-### 判断の区分
+### Ruling Classes
 
-各指摘を、重大度とは別に次のどちらかに区分する。
+Separate every finding into one of the following, independently of its severity.
 
-- **機械的**: 修正の方向が、成果物の記述やコード、または「決め方の規則」から 1 つに決まるもの。
-  例: ヘッダの不一致、Scenario の欠落、design の記述と spec の食い違いで、どちらに合わせるかが明らかなもの、F6 の規約本文を ID 参照に置き換えるもの、規則 3 でまれな構成への約束を絞るもの、規則 4 で要らない継ぎ目を取り除くもの、E2 の前提を規則で確定させるもの
-- **要判断**: 「決め方の規則」で利用者に聞くとした場合のどれかに当たるもの。
+- **mechanical**: the direction of the fix is decided by one thing, from the artifacts' wording or the code, or from the `Deciding Rules`.
+  Examples: a header mismatch, a missing Scenario, a place where the design and the spec disagree and which side to match is obvious, replacing an F6 copy of convention text with an ID reference, narrowing a promise about a rare configuration under rule 3, removing an unneeded seam under rule 4, settling an E2 premise with a rule
+- **needs decision**: matches one of the cases where the `Deciding Rules` say to ask the user.
 
-要判断の指摘では、レビュアーが方向を選ばない。
-推奨がある場合でも、選択肢の1つとして示すにとどめる。
+For a `needs decision` finding the reviewer does not choose the direction.
+Even when there is a recommendation, show it only as one of the options.
 
-修正の方向性と選択肢は、「決め方の規則」の末尾の 2 文に従って書く。
+Write the fix direction and the options following the last two sentences of the `Deciding Rules`.
 
-### 実装開始の判定
+### Implementation Start Decision
 
-Blocker が 1 件以上ある場合、または validate がエラーで終了した場合は NO とする。Blocker の件数に「判定に数えない指摘」は含めない。それ以外で未回答の要判断が残っている場合は、利用者が回答するまで「判断待ち」とし、この欄を未回答の要判断として数えない。残りは YES とする。NO のときも、要判断の項目はレポートに残す。
+NO when there is at least one Blocker or validate exits with an error. Do not count `Findings Not Counted` in the Blocker count. Otherwise, when an unanswered `needs decision` remains, use `Waiting for decision` until the user answers, and do not count this column as an unanswered `needs decision`. The rest is YES. Even on NO, keep the `needs decision` items in the report.
 
-## 3. 出力形式
+## 3. Output Format
+
+Write the text under every heading you produce in the language named by the `spirits_output_language` section when the system prompt carries one, and in the language of the change's documents otherwise (`intent.md` in the language of the original request).
 
 ```
-## 収集ログ
-- 実行したコマンドと結果の要約(未実行のものはその旨)
-- OpenSpec のバージョン(`openspec --version` の結果)
-- change 名 / schemaName / planningHome.root / skip_specs / retire_capabilities / config.yaml の rules の有無
-- 規約正本のパス(無ければ「規約正本なし」)
-- 読んだファイルの一覧と、存在しなかった現行 spec のパス
-- 既存実装の探索に使った語と範囲
-- 成果物の更新順
+## Collection Log
+- A summary of the commands run and their results (for one not run, that fact)
+- The OpenSpec version (the result of `openspec --version`)
+- change name / schemaName / planningHome.root / skip_specs / retire_capabilities / whether config.yaml has rules
+- The convention registry path ("no convention registry" when there is none)
+- The list of files read, and the current spec paths that did not exist
+- The words and the scope used to search for existing implementations
+- The artifacts' update order
 
-## validate結果
-V-1 [ERROR / WARNING / INFO] …(報告がなければ「報告なし」)
+## validate Result
+V-1 [ERROR / WARNING / INFO] … ("no report" when there is none)
 
-## 意図からの照合
-`intent.md` がある場合だけ、2 段の照合結果を書く。無ければ「intent.md なし」と書く。
-- 原文から辿れる / 要判断 / 範囲外
-- 次の候補: …（「判定に数えない指摘」の次の候補に載せ、判定には数えない）
-- 行数: 4 項目の合計行数と上限超過の有無
-  例: 意図に沿う R-3 は既存の指摘だけを残す。意図から辿れない R-5 にだけ、既存の重大度を保ったまま「意図から辿れない」を併記する。
+## Intent Comparison
+Write the two-level comparison only when `intent.md` exists. Otherwise write "no intent.md".
+- traceable from the original request / needs decision / out of scope
+- Next candidates: … (listed under `Findings Not Counted` next candidates and not counted in the verdict)
+- Lines: the four items' total line count and whether it exceeds the limit
+  Example: for R-3 the intent supports, keep only the existing finding. Only for R-5, which the intent cannot reach, add "not traceable from the intent" while keeping the existing severity.
 
-## 継ぎ目一覧
-この change が追加する継ぎ目(F1)。該当がなければ「なし」と書く。
-| # | 継ぎ目 | 種別 | 出典(成果物の箇所) | 対応する Decision | 関係する規約 ID | 指摘 |
+## Seams
+The seams this change adds (F1). Write "None" when there are none.
+| # | Seam | Kind | Source (place in an artifact) | Matching Decision | Related convention ID | Finding |
 |---|---|---|---|---|---|---|
-| N-1 | … | 境界 / 抽象型 / 拡張点 / 外部依存 / フォーク元変更 | … | 見出し名 または「なし」 | … または「なし」 | R 番号 または「なし」 |
+| N-1 | … | boundary / abstract type / extension point / external dependency / fork-source change | … | heading name or "None" | … or "None" | R number or "None" |
 
-## 指摘
-### [R-n] 重大度 | 観点コード
-- 対象: パス + 見出し
-- 問題: 1文
-- 根拠: 該当記述の引用(必要最小限。ヘッダの一致確認ではヘッダ全文)
-  不在を指摘する場合は「不在(探索範囲: …)」と書く
-  validate の INFO に基づく場合は V 番号を書く
-  継ぎ目に関する場合は N 番号を書く
-- 照合先: 比較した別文書・既存コードの箇所(矛盾と重複の指摘のみ)
-- 確度: 確認済 / 推定(理由)
-- 判断: 機械的 / 要判断
-- 修正の方向性:
-  - 機械的の場合: 決めた修正を同じ行に 1〜2 文で書き、規則で決めたものは「（規則 n）」を添える(代替テキストやコードは書かない)
-  - 要判断の場合: 「利用者の判断が必要」と書き、「利用者の判断事項」節の該当 Q 番号を示す
+## Findings
+### [R-n] severity | viewpoint code
+- Target: path + heading
+- Problem: one sentence
+- Evidence: a quote of the wording in question (as little as possible; the whole heading when checking a heading match)
+  When reporting an absence, write "absent (searched: …)"
+  When it rests on a validate INFO, write the V number
+  When it concerns a seam, write the N number
+- Compared with: the other document or the place in existing code compared (findings about contradiction and duplication only)
+- Confidence: confirmed / estimated (reason)
+- Ruling: mechanical / needs decision
+- Fix direction:
+  - mechanical: write the decided fix on the same line in 1 to 2 sentences and, where a rule decided it, add "(rule n)" (no alternative text or code)
+  - needs decision: write "needs the user's decision" and name the matching Q number of the `## User Decisions` section
 
-## 判定に数えない指摘
-範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘は載せない。該当が無い場合はその旨を書く。
-- [X-n] <要約>（参考: <本来の重大度の候補> / 次の候補 または まれな構成）
+## Findings Not Counted
+List only findings that ask for a feature or guarantee the scope baseline cannot reach (next candidates) and findings that only happen in a rare configuration. Do not list in-scope findings. When there are none, say so.
+- [X-n] <summary> (reference: <the severity it would otherwise carry> / Next candidates or Rare composition)
 
-## 利用者の判断事項
-要判断の指摘ごとに1項目を書く。該当がなければ「なし」と書く。
-### [Q-n] 対応する R 番号
-- 問い: 利用者が答えるべき問いを1文で書く
-- 選択肢: 2〜4 個。1 選択肢 1 行の番号付きの行 `1. <選択肢名>: <説明>` で書き、選択肢名と説明を同じ行から外さない。欠陥を取り除く最小の修正を最初に書き、「対象外にする」を必ず含める。説明には、採った場合に変わる挙動・スコープ・互換性・作業量を 1〜2 文で書く
-  継ぎ目に関する問いでは、継ぎ目を追加しない選択肢を必ず含め、その場合に残る重複や変更箇所を書く
-- 判断材料: 判断に必要な事実(実測値、既存の記述、未検証の点)。推測はその旨を明記する
-- 推奨: あれば選択肢名と理由を1文で書く。推奨は決定ではない
+## User Decisions
+Write one item per `needs decision` finding. Write "None" when there are none.
+### [Q-n] the matching R number
+- Question: the question the user has to answer, in one sentence
+- Options: 2 to 4. One option per numbered line, `1. <option name>: <description>`, never moving the option name or the description off that line. Write the smallest fix that removes the defect first and always include `Out of scope`. In the description write, in 1 to 2 sentences, the behaviour, scope, compatibility, and work the choice changes.
+  For a question about a seam, always include the option that adds no seam and write the duplication and the places to change that would remain then
+- Facts: the facts needed to decide (measured values, existing wording, points not verified). Mark anything guessed as a guess
+- Recommendation: when there is one, the option name and the reason in one sentence. A recommendation is not a decision
 
-## 観点チェック
-A1〜F6 のうち、指摘のなかった観点を列挙する。規約正本が無いため省略した観点はその旨を書く。
+## Viewpoint Check
+List the viewpoints of A1 to F6 with no finding. For a viewpoint skipped because there is no convention registry, say so.
 
-## 総評
-- Blocker: ID の一覧
-- 判定に数えない指摘: 件数（Blocker の集計には入れない）
-- 要判断: Q の一覧
-- 継ぎ目: 件数と、利用者の判断事項に載せたもの(N 番号)
-- 実装開始: YES / NO
-  Blocker が1件以上ある場合、または validate がエラーで終了した場合は NO とする。それ以外で未回答の要判断が残っている場合は「判断待ち」とし、残りは YES とする。NO のときも要判断の項目は上に残す。
-- 未確認事項: 実行できなかった検証と、その結果によって判定が変わりうる点
-  (archive 衝突を検査できなかった旨の INFO、審査基準と CLI の版の違い、規約正本が無いことを含む)
+## Summary
+- Blocker: the list of IDs
+- Findings Not Counted: the count (not in the Blocker total)
+- needs decision: the list of Qs
+- Seams: the count and the ones listed in User Decisions (N numbers)
+- Implementation start: YES / NO
+  NO when there is at least one Blocker or validate exits with an error. Otherwise, when an unanswered `needs decision` remains, use `Waiting for decision` and YES for the rest. Even on NO, keep the `needs decision` items above.
+- Unconfirmed items: the verifications that could not run, and the points whose result could change the verdict
+  (including the INFO that archive merge conflicts could not be checked, the artifacts whose `openspec instructions` could not be obtained, and having no convention registry)
 ```
 
-## 4. 制約
+## 4. Constraints
 
-- ファイル本文を長く転記しない。
-- 読んで不在を確認したものだけを「不在」として指摘する。
-- 自分の推測を、成果物に書かれている内容として扱わない。
-- 規約正本や config.yaml の rules に無い規約を、規約違反として指摘しない。
-- 修正の依頼を受けても、このスキルの実行中は修正しない。修正は、レビュー完了後の別の指示で行う。
-- レビュー後に修正の指示を受けた場合も、要判断の指摘は利用者の回答を得るまで反映しない。
-  - 修正に入る前に、未回答の Q を利用者に提示して回答を求める。
-  - 回答が得られないまま修正を続ける場合は、機械的な指摘だけを反映する。要判断の指摘は未反映のまま残し、Q 番号とともに報告する。
-  - 修正担当者が自分で選んだ方向を、利用者の決定として扱わない。
+- Do not transcribe a file body at length.
+- Report as absent only what you read and confirmed absent.
+- Do not treat your own guess as content written in an artifact.
+- Do not report a convention that no convention registry or config.yaml rules state as a convention violation.
+- Even when asked to fix, do not fix while this skill runs. Fixes happen on a separate instruction after the review is complete.
+- Even when asked to fix after the review, do not reflect a `needs decision` finding before the user answers.
+  - Before starting a fix, present the unanswered Qs to the user and ask for answers.
+  - When continuing a fix without an answer, reflect only the mechanical findings. Leave the `needs decision` findings unreflected and report them with their Q numbers.
+  - Do not treat a direction the person fixing chose by themselves as the user's decision.

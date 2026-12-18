@@ -47,9 +47,9 @@ test("the d-verify1 digest holds all 23 finding IDs under the budget without the
 test("the d-verify1 digest counts SUGGESTION and not-counted instead of listing them", () => {
 	const digest = sampleDigest ?? "";
 	expect(digest).toContain("- SUGGESTION: 0 件");
-	expect(digest).toContain("- 判定に数えない指摘: 2 件");
+	expect(digest).toContain("- Findings Not Counted: 2 件");
 	// Checked on the budget part: the X items do appear inside the quoted fix instructions, which list
-	// them under 直さないもの exactly as the report does.
+	// them under `Not Fixing` exactly as the report does.
 	const base = digest.slice(0, digest.indexOf(VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS));
 	expect(base).not.toContain("X-1");
 	expect(base).not.toContain("X-2");
@@ -64,8 +64,8 @@ test("the d-verify1 digest ends with the fix instructions' fence exactly as writ
 	expect(digest.endsWith(fence)).toBe(true);
 });
 
-// spec シナリオ「構成の順序」: verdict, the asking SPEC quoted whole, the one-line items (CRITICAL before
-// the decided SPEC), the counts, then 次の手順.
+// spec シナリオ「構成の順序」: verdict, the asking SPECs quoted whole, the one-line items (CRITICAL before
+// the decided SPEC), the counts, then Next Steps.
 test("the parts come in the fixed order, the quoted SPEC between verdict and the plain lines", () => {
 	const digest = buildVerifyDigest(USER_DECISION_SPEC_SAMPLE) ?? "";
 	const at = (needle: string): number => digest.indexOf(needle);
@@ -78,7 +78,7 @@ test("the parts come in the fixed order, the quoted SPEC between verdict and the
 });
 
 // spec シナリオ「判断が要る SPEC は省略しない」: the entry is quoted with its own question and option
-// lines — not the review report's numbered `- 選択肢:` shape — and appears exactly once.
+// lines — not the review report's numbered `- Options:` shape — and appears exactly once.
 test("an asking SPEC is quoted whole, in its own shape, never also as a plain line", () => {
 	const digest = buildVerifyDigest(USER_DECISION_SPEC_SAMPLE) ?? "";
 	for (const line of ASKING_SPEC_LINES) {
@@ -89,6 +89,56 @@ test("an asking SPEC is quoted whole, in its own shape, never also as a plain li
 	expect(occurrences).toBe(2);
 	// The decided SPEC keeps its one-line form; the asking entry's fields are not flattened into it.
 	expect(digest).toContain("- S-1 decided spec issue.");
+});
+
+// spec `output-language` シナリオ「句点でも読む」: the ruling value is cut at `。` and `.` alike, so the
+// SPEC closed with either one is quoted whole rather than listed as a plain line.
+test("a ruling closed with either sentence end still asks", () => {
+	const digest = buildVerifyDigest(USER_DECISION_SPEC_SAMPLE) ?? "";
+	for (const id of ["S-10", "S-11"]) {
+		expect(digest, `not quoted whole: ${id}`).toContain(`- **[${id}]`);
+		expect(digest, `listed as a plain line: ${id}`).not.toMatch(new RegExp(`^- ${id} `, "mu"));
+	}
+});
+
+// spec `output-language` シナリオ「旧い日本語の見出しは読まない」: a report written with the old Japanese
+// section headings is a document without this structure, so the block keeps the full text.
+test("the old Japanese section headings build no digest", () => {
+	const legacy = [
+		"## Deep Verification Report: legacy",
+		"",
+		"### 判定",
+		"**FAIL — legacy.** archive 不可。",
+		"",
+		"### 指摘",
+		"",
+		"#### CRITICAL",
+		"- **[C-1] 旧見出しの指摘。**",
+		"",
+		"### 次の手順",
+		"再検証する。",
+	].join("\n");
+	expect(buildVerifyDigest(legacy)).toBeUndefined();
+});
+
+// spec `output-language` シナリオ「本文の言語と値の区切りによらず読む」: an all-English report reads the
+// same way the Japanese-bodied fixtures above do.
+test("an English-bodied report reads the same", () => {
+	const digest =
+		buildVerifyDigest([
+			"### Verdict",
+			"**PASS WITH WARNINGS — english body.** nothing blocking.",
+			"",
+			"### Findings",
+			"",
+			"#### SPEC",
+			"- **[S-1] one option per line.**",
+			"  - Question: keep both names or drop the old one.",
+			"  - Options: 1. keep both: cheap. 2. drop: risky",
+			"  - Ruling: needs user decision.",
+		].join("\n")) ?? "";
+	expect(digest).toContain("- **[S-1] one option per line.**");
+	expect(digest).toContain("1. keep both: cheap. 2. drop: risky");
 });
 
 // spec シナリオ「超過の統合」, first branch: over budget, and collapsing the WARNING group to one merged
@@ -126,11 +176,11 @@ test("inside the budget nothing is merged", () => {
 // spec シナリオ「節が見つからなければ全文」: no verdict or no findings section, and the caller keeps the
 // plain full-text block.
 test("a report without the verdict or the findings section gets no digest", () => {
-	// A findings section with real groups, but no 判定 at all.
-	const noVerdict = "## Deep Verification Report: x\n\n### 指摘\n\n#### CRITICAL\n- **[C-1] x。**\n";
+	// A findings section with real groups, but no Verdict at all.
+	const noVerdict = "## Deep Verification Report: x\n\n### Findings\n\n#### CRITICAL\n- **[C-1] x。**\n";
 	expect(buildVerifyDigest(noVerdict)).toBeUndefined();
 	// A verdict, but nothing under it that is a findings section.
-	const noFindings = "### 判定\n**PASS — fine.** nothing to list.\n";
+	const noFindings = "### Verdict\n**PASS — fine.** nothing to list.\n";
 	expect(buildVerifyDigest(noFindings)).toBeUndefined();
 	// The shape of the transcript tests' ordinary saved reports: neither anchor exists.
 	expect(buildVerifyDigest("# Report\n\n- verdict: PASS\n\nlast line")).toBeUndefined();
@@ -143,10 +193,10 @@ test("a report without the verdict or the findings section gets no digest", () =
 // Markdown link in one of an entry's own lines opened a phantom item that split the entry (d-verify1 C-2).
 test("a code span holding an asterisk does not cut an item's summary", () => {
 	const report = [
-		"### 判定",
+		"### Verdict",
 		"**FAIL — synthetic.** reason.",
 		"",
-		"### 指摘",
+		"### Findings",
 		"",
 		"#### CRITICAL",
 		"- **[C-1] `path/*` の glob が効かない。**",
@@ -161,12 +211,12 @@ test("a code span holding an asterisk does not cut an item's summary", () => {
 test("an indented field line never starts an item and an emphasized verdict still asks", () => {
 	const asking = [
 		"- **[S-9] 旧環境変数を残すか落とすか。**",
-		"  - 場所: `scripts/install.sh:10`",
+		"  - Location: `scripts/install.sh:10`",
 		"  - [参考資料](https://example.invalid/doc) を見る。",
-		"  - 選択肢: 一年保持 / 今すぐ落とす",
-		"  - 判断: **利用者の判断が要る**",
+		"  - Options: 一年保持 / 今すぐ落とす",
+		"  - Ruling: **needs user decision**",
 	];
-	const report = [`### 判定`, "**BLOCKED — synthetic.** one asking entry.", "", "### 指摘", "", "#### SPEC", ...asking].join("\n");
+	const report = [`### Verdict`, "**BLOCKED — synthetic.** one asking entry.", "", "### Findings", "", "#### SPEC", ...asking].join("\n");
 	const digest = buildVerifyDigest(report) ?? "";
 	// Quoted whole, between the verdict and the SUGGESTION count that closes the listed part.
 	expect(digest).toContain(asking.join("\n"));
@@ -181,10 +231,10 @@ test("an indented field line never starts an item and an emphasized verdict stil
 // with no closed bold at all still reads as ID-only rather than failing (d-verify1 C-2).
 test("a summary is cut at its own bold close, not a later emphasis pair on the line", () => {
 	const report = [
-		"### 判定",
+		"### Verdict",
 		"**FAIL — synthetic.** reason.",
 		"",
-		"### 指摘",
+		"### Findings",
 		"",
 		"#### CRITICAL",
 		"- **[C-1] 既存の設定を見る。** (ref: **README.md**)",
@@ -201,10 +251,10 @@ test("a summary is cut at its own bold close, not a later emphasis pair on the l
 
 test("an item without a readable summary still gets its ID line", () => {
 	const report = [
-		"### 判定",
+		"### Verdict",
 		"**FAIL — synthetic.** reason.",
 		"",
-		"### 指摘",
+		"### Findings",
 		"",
 		"#### CRITICAL",
 		"- **[C-1] has a summary。**",

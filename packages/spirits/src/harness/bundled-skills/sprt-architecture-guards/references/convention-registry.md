@@ -1,40 +1,40 @@
-# 規約正本の書式
+# Convention Registry Format
 
-規約の本文を持つ唯一のファイルの書式。手順 6 で作る。
+The format of the single file that holds the convention text. Build it in step 6.
 
-## 置き場所
+## Location
 
-対象リポジトリの 1 ファイルに固定する。既定は `docs/architecture/convention-registry.md` とし、既存のドキュメント構成に合わせて変更してよい。決めたパスは OpenSpec rules と検査から参照する。
+Fix one file in the target repository. The default is `docs/architecture/convention-registry.md`, and you may change it to fit the existing document layout. Reference the path you decided from the OpenSpec rules and from the checks.
 
-## 各規約のフィールド
+## Fields of Each Convention
 
-各規約は次の 6 つを持つ。すべて必須。
+Each convention carries the following 6 items. All are required.
 
-| フィールド | 内容 |
+| Field | Content |
 |---|---|
-| 規約 ID | 安定した識別子。`AG-` と連番(`AG-001`)。並べ替えや削除で再利用しない |
-| 強度 | `must`(違反は CI で失敗) / `should`(レビューで指摘) / `info`(記録のみ) のいずれか |
-| 内容 | 守ることを 1〜2 文で。実測した対象と依存の向きを具体的に書く |
-| 例外 | 適用しない条件と、その理由。無い場合は「無し」 |
-| 判定方法 | 検査コマンドまたはレビュー時の確認手順。`must` は実行可能なコマンドを持つ |
-| 根拠 | 導入前の計測値、実測で見つかった問題、決定の経緯 |
+| Convention ID | A stable identifier. `AG-` and a sequence number (`AG-001`). Never reuse one after reordering or deletion |
+| Strength | one of `must` (a violation fails in CI) / `should` (pointed out in review) / `info` (record only) |
+| Content | What must be kept, in 1–2 sentences. Write the measured target and the dependency directions concretely |
+| Exceptions | The conditions where it does not apply, and the reason. Write "None" when there are none |
+| Check method | A check command or the confirmation procedure during review. A `must` carries an executable command |
+| Rationale | The measurement values before adoption, the problems found in the measurements, and how the decision came about |
 
-## 書式の例
+## Format Example
 
 ```markdown
-### AG-001: repl は harness を import しない
+### AG-001: repl does not import harness
 
-- 強度: must
-- 内容: `src/repl/` から `src/harness/` への値の依存を禁止する。型のみの import も含む。
-- 例外: 無し。
-- 判定方法: `bun test test/architecture/dependency-direction.test.ts`
-- 根拠: 導入前の計測で `src/repl/` → `src/harness/` の値依存が 2 件。フェーズ分離の担保が目的。
+- Strength: must
+- Content: Forbid value dependencies from `src/repl/` to `src/harness/`. Type-only imports are included.
+- Exceptions: None.
+- Check method: `bun test test/architecture/dependency-direction.test.ts`
+- Rationale: The measurement before adoption found 2 value dependencies from `src/repl/` → `src/harness/`. The purpose is guaranteeing the phase separation.
 ```
 
-## 運用規則
+## Operating Rules
 
-- 規約本文(内容・例外・根拠)を書くのは本ファイルだけ。検査、OpenSpec rules、AGENTS.md、README は規約 ID で参照する。
-- 規約の追加・変更・削除は本ファイルを編集してから検査を合わせる。検査を先に変えない。
-- `must` の規約は対応する検査コマンドを持ち、CI で実行される。
-- 強度を `should` に下げるときは、機械判定できない理由を判定方法に書く。
-- 導入前のベースラインと導入後の計測手順を根拠に書き、`references/principles.md` の考え方に沿って比較する。
+- Write the convention text (content, exceptions, rationale) in this file only. Checks, OpenSpec rules, AGENTS.md, and README reference conventions by their IDs.
+- To add, change, or delete a convention, edit this file first and then align the checks. Do not change the checks first.
+- A `must` convention carries a matching check command, and CI runs it.
+- When lowering a strength to `should`, write the reason it cannot be judged mechanically in the check method.
+- Write the pre-adoption baseline and the post-adoption measurement procedure in the rationale, and compare them following the thinking in `references/principles.md`.

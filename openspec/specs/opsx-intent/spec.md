@@ -42,27 +42,27 @@ propose の前に依頼の意図を短い文書へ固定し、propose・レビ�
 
 ### Requirement: 意図ファイルの内容
 
-`intent.md` は依頼の原文、Anchor、やること・やらないこと、完了条件、未決事項の 5 項目だけを含まなければならない。(SHALL)
-依頼の原文は、利用者が依頼として送った本文をモデルが写したものでなければならない。(SHALL)
+`intent.md` は Anchor、In and Out of Scope、Completion Criteria、Open Questions、Original Request の 5 項目だけを含まなければならない。(SHALL)
+Original Request は、利用者が依頼として送った本文をモデルが写したものでなければならない。(SHALL)
 変更名だけの入力では、変更名を書き、依頼文が無いことを明記しなければならない。(MUST)
-依頼文を参照できないときは、参照できないことを依頼の原文の節に明記しなければならない。(MUST)
+依頼文を参照できないときは、参照できないことを Original Request の節に明記しなければならない。(MUST)
 引数を本文に含めない利用者テンプレートは、propose 自体が依頼を受け取れないため対象外とする。
 厳密な一致を要求してはならない。(MUST NOT)
 機密情報の伏せ字は対象外とする。
 添付は有無だけを書き、内容を保存してはならない。(MUST)
-完了条件は外から観測できる形で書き、未決事項は書き出すだけで埋めてはならない。(MUST)
+Completion Criteria は外から観測できる形で書き、Open Questions は書き出すだけで埋めてはならない。(MUST)
 
 #### Scenario: 5 項目だけの意図ファイル
 - **WHEN** 意図の手順が `intent.md` を書く
-- **THEN** 見出しは依頼の原文、Anchor、やること・やらないこと、完了条件、未決事項の 5 つだけで、完了条件の各項目がコマンドまたは観測可能な結果で書かれている
+- **THEN** 見出しは Anchor、In and Out of Scope、Completion Criteria、Open Questions、Original Request の 5 つだけで、Completion Criteria の各項目がコマンドまたは観測可能な結果で書かれている
 
 #### Scenario: 依頼の原文を残す
 - **WHEN** `/opsx-propose ユーザー認証を追加する` の依頼から意図を書く
-- **THEN** 依頼の原文の節に `ユーザー認証を追加する` が現れる
+- **THEN** Original Request の節に `ユーザー認証を追加する` が現れる
 
 #### Scenario: 変更名だけの依頼
 - **WHEN** `/opsx-propose add-foo` の依頼から意図を書く
-- **THEN** 依頼の原文の節に `add-foo` が現れ、依頼文が無いことが明記される
+- **THEN** Original Request の節に `add-foo` が現れ、依頼文が無いことが明記される
 
 #### Scenario: 添付は有無だけを残す
 - **GIVEN** 依頼に画像が添付されている
@@ -71,8 +71,8 @@ propose の前に依頼の意図を短い文書へ固定し、propose・レビ�
 
 ### Requirement: 意図ファイルの行数上限
 
-`## 依頼の原文` 以外の 4 項目について、見出し行と空行を除いた本文の行数の合計は 60 行以下でなければならない。(MUST)
-依頼の原文の節の行は数えてはならない。(MUST NOT)
+`## Original Request` 以外の 4 項目について、見出し行と空行を除いた本文の行数の合計は 60 行以下でなければならない。(MUST)
+Original Request の節の行は数えてはならない。(MUST NOT)
 `sprt-opsx-review-change` と `sprt-opsx-verify-deep` は、対象 change の合計が 60 行を超える場合、その超過を指摘として報告しなければならない。(SHALL)
 数え方はスキル、レビュー、深い検証で同じ文を使わなければならない。(MUST)
 
@@ -401,10 +401,10 @@ run の途中の境界 (settle 前) だけでは書いてはならない。(MUST
 
 ### Requirement: 意図編集 HTML の編集欄
 
-意図編集 HTML は、Anchor・やること・やらないこと (ファイルと同じく 1 欄)・完了条件・未決事項の 4 つの編集欄を持ち、それぞれに現在の `intent.md` の内容を初期値として置かなければならない。(MUST)
+意図編集 HTML は、Anchor・In and Out of Scope (ファイルと同じく 1 欄)・Completion Criteria・Open Questions の 4 つの編集欄を持ち、それぞれに現在の `intent.md` の内容を初期値として置かなければならない。(MUST)
 初期値は HTML に埋め込んだデータから復元し、本文に `</script>` やバッククォートを含む場合もそのまま復元しなければならない。(MUST)
-依頼の原文は表示だけものとし、編集欄にしてはならない。(MUST NOT)
-依頼の原文の下に「追加の依頼」の入力欄を置かなければならない。(MUST)
+Original Request は表示だけものとし、編集欄にしてはならない。(MUST NOT)
+Original Request の下に「追加の依頼」の入力欄を置かなければならない。(MUST)
 
 #### Scenario: 4 つの編集欄が現在の内容を映す
 - **GIVEN** 5 項目を持つ `intent.md` のフィクスチャから `intent.html` を生成した
@@ -412,8 +412,8 @@ run の途中の境界 (settle 前) だけでは書いてはならない。(MUST
 - **THEN** 編集欄は 4 つで、それぞれの初期値が `intent.md` の対応する節の本文と一致する
 
 #### Scenario: 原文は編集できない
-- **WHEN** 生成した `intent.html` の依頼の原文の欄と「追加の依頼」の欄を見る
-- **THEN** 依頼の原文は編集欄ではなく、その下に「追加の依頼」の編集欄がある
+- **WHEN** 生成した `intent.html` の Original Request の欄と「追加の依頼」の欄を見る
+- **THEN** Original Request は編集欄ではなく、その下に「追加の依頼」の編集欄がある
 
 ### Requirement: 意図編集 HTML の行数の警告
 
@@ -512,13 +512,13 @@ change のディレクトリは `openspec` CLI の解決結果で決める。(MU
 
 ### Requirement: `/spirits-intent-apply` の改訂の判定
 
-システムは、現在の `intent.md` の SHA-256 が受け取った改版標識と違うときに何も書かず、HTML が古いことを通知しなければならない。(MUST)
-受け取った全文が見出し 5 つをこの順で持つことを確かめ、見出しの走査はバッククォート 3 つ以上のフェンスの中を見てはならない。(MUST)
-依頼の原文の節は、disk のその節と一致するか、その内容を前方に保ち後ろに有効なフェンスブロック 1 個だけを続ける形なければならない。(MUST)
-一致の判定では空白・タブ・行末の正規化をしてはならない。(MUST NOT)
-上のどれかを満たさない受け取りには、`intent.md` にも `intent.html` にも書いてはならない。(MUST NOT)
-受け取った依頼の原文の既存部分が disk のその節と一致しないとき (エディタがタブや CR を変えた場合を含む) は、何も書かず `intent.md` の直接編集を案内する。有効な追記 1 個は不一致にしない。(MUST)
-disk の原文にタブや CR があることだけを理由には拒否しない。(MUST NOT)
+現在の `intent.md` の SHA-256 が改版標識と違えば何も書かず、HTML が古いことを通知する。(MUST)
+全文の見出しが Anchor、In and Out of Scope、Completion Criteria、Open Questions、Original Request の順であることを確かめ、バッククォート 3 つ以上のフェンスの中は見出しに数えない。(MUST)
+Original Request は disk の節と一致するか、その内容を前に保ち後ろへ有効なフェンス 1 個だけを続ける。(MUST)
+一致では空白・タブ・行末を正規化しない。(MUST NOT)
+上を満たさない受け取りは `intent.md` にも `intent.html` にも書かない。(MUST NOT)
+Original Request の既存部分が disk と違うとき (タブや CR の変更を含む) は何も書かず、直接編集を案内する。有効な追記 1 個は不一致にしない。(MUST)
+disk の原文のタブや CR だけを理由に拒否しない。(MUST NOT)
 
 #### Scenario: 古い HTML では書かない
 - **GIVEN** HTML を作った後に `intent.md` が直接編集されている
@@ -530,11 +530,11 @@ disk の原文にタブや CR があることだけを理由には拒否しな�
 - **THEN** `intent.md` は変わらず、理由が通知される
 
 #### Scenario: 原文の既存部分を変えたら書かない
-- **WHEN** 依頼の原文の既存の行を消したり変えたりした全文を載せた文を送る
+- **WHEN** Original Request の既存の行を消したり変えたりした全文を載せた文を送る
 - **THEN** `intent.md` は変わらず、`intent.md` を直接編集するよう案内が通知される
 
 #### Scenario: エディタがタブを変えただけでも書かない
-- **GIVEN** 依頼の原文の節の内容が、タブ 1 個を空白に置き換えられただけの文がある
+- **GIVEN** Original Request の節の内容が、タブ 1 個を空白に置き換えられただけの文がある
 - **WHEN** その文を `/spirits-intent-apply` に送る
 - **THEN** `intent.md` は変わらず、正規化は行われず、`intent.md` を直接編集するよう案内が通知される
 

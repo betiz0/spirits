@@ -27,7 +27,7 @@ import {
 
 /** The four editable sections of a generated page, with the bodies the page was built from. */
 const ANCHOR = "\n- A1: 意図編集 HTML を作ること\n";
-const SCOPE = "\n- やること: HTML を書く\n- やらないこと: localhost 配信は作らない\n";
+const SCOPE = "\n- In scope: HTML を書く\n- Out of scope: localhost 配信は作らない\n";
 const DONE = "\n- intent.html が開ける\n";
 const OPEN = "\n- git に置くか未決\n";
 /** The request section as it stands on disk, fence and all. */
@@ -88,8 +88,8 @@ test("editing one field carries the whole five-section intent", () => {
 	// All five headings, in the template's order, once each.
 	const found = INTENT_SECTION_HEADINGS.map((heading) => text.split(`\n${heading}\n`).length - 1);
 	expect(found).toEqual([1, 1, 1, 1, 1]);
-	expect(text.indexOf("## Anchor")).toBeLessThan(text.indexOf("## やること・やらないこと"));
-	expect(text.indexOf("## 未決事項")).toBeLessThan(text.indexOf("## 依頼の原文"));
+	expect(text.indexOf("## Anchor")).toBeLessThan(text.indexOf("## In and Out of Scope"));
+	expect(text.indexOf("## Open Questions")).toBeLessThan(text.indexOf("## Original Request"));
 
 	// The edited body is in, and the bodies nobody touched are in beside it.
 	expect(text).toContain("- 編集欄が 4 つある");
@@ -101,7 +101,7 @@ test("a value with no trailing newline does not leave the next heading on its li
 	const text = (build({ sections: editable({ 3: "- 決まっていることは無い" }) }) as { text: string }).text;
 
 	// Only the newline the heading needs is supplied — no blank line the file did not have (d-verify1 C-3).
-	expect(text).toContain("- 決まっていることは無い\n## 依頼の原文");
+	expect(text).toContain("- 決まっていることは無い\n## Original Request");
 	expect(text).not.toContain("- 決まっていることは無い## ");
 	// Every heading starts a line, whatever the value before it looked like.
 	for (const line of text.split("\n")) {
@@ -185,7 +185,7 @@ test("intentLineCount counts every non-blank line of the four fields, and splits
 		over: true,
 	});
 	// A heading-shaped line a person typed into a field is body on the same rule.
-	expect(intentLineCount(["## 完了条件\n- 1 つ\n#123\n"], INTENT_LINE_LIMIT)).toEqual({ lines: 3, over: false });
+	expect(intentLineCount(["## Completion Criteria\n- 1 つ\n#123\n"], INTENT_LINE_LIMIT)).toEqual({ lines: 3, over: false });
 
 	// The ceiling is a warning on a screen, never a brake: the same 61 lines under somebody's fingers still
 	// build a payload (spec 超過でも組み立てられる).
@@ -218,7 +218,7 @@ test("an extra request alone keeps the title and every body nobody edited byte f
 	const title = "# Intent\n\nこの change の意図です。\n\n";
 	const bodies = [
 		"\n- A1: 意図をブラウザで編集できるようにする\n\n    command --flag  \n",
-		"\n- やること: 行数をフェンスの中で数える\n",
+		"\n- In scope: 行数をフェンスの中で数える\n",
 		"\n- 61 行で警告が出る\n",
 		"\n  インデントで空いた見出しの無い行も本文\n",
 	];
@@ -281,6 +281,6 @@ test("the text cut the way the host cuts a command line is the payload the comma
 	expect(lines[2]).toMatch(/^`{3,}$/u);
 	expect(lines.at(-2)).toBe(lines[2]);
 	// Every newline of the intent is still there, which a prompt template cannot carry.
-	expect(args).toContain("\n## 完了条件\n");
+	expect(args).toContain("\n## Completion Criteria\n");
 	expect(args.split("\n").length).toBeGreaterThan(10);
 });

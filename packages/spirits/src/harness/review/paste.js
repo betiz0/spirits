@@ -112,11 +112,11 @@ function ownChosen(question) {
 function questionSection(question, form) {
 	const lines = [`### ${question.id}`];
 	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
-	if (trimmed(question.ask) !== "") lines.push(`- 問い: ${trimmed(question.ask)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
 	const option = pickedOption(question);
 	if (option !== undefined) {
 		const description = trimmed(option.description);
-		lines.push(description === "" ? `- 選んだ選択肢: ${trimmed(option.name)}` : `- 選んだ選択肢: ${trimmed(option.name)} — ${description}`);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
 	}
 	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
 	// the update step choosing between them (spec 修正用の文の形).
@@ -133,8 +133,8 @@ function mechanicalSection(findings) {
 	for (const finding of findings) {
 		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
 		const parts = [head];
-		if (trimmed(finding.target) !== "") parts.push(`  - 対象: ${trimmed(finding.target)}`);
-		if (trimmed(finding.direction) !== "") parts.push(`  - 修正の方向性: ${trimmed(finding.direction)}`);
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
 		lines.push(parts.join("\n"));
 	}
 	return lines.join("\n");

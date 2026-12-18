@@ -1,88 +1,90 @@
 ---
 name: sprt-architecture-guards
-description: 対象の TypeScript リポジトリを実測し、アーキテクチャ規約の正本と、そのリポジトリのテストランナーで動く検査を、差分の承認を得てから生成する。`/skill:sprt-architecture-guards` で明示起動して使う。スタック検出、依存方向の許可表、重複と継承の計測、OpenSpec rules への追記案、承認後の書き込みまでを行う。
+description: Measure the target TypeScript repository and generate its single architecture convention registry and checks that run on that repository's own test runner, after approval of a diff. Start it explicitly with `/skill:sprt-architecture-guards`. It performs stack detection, a dependency-direction allowlist, measuring duplication and inheritance, a proposed addition to the OpenSpec rules, and writing only after approval.
 disable-model-invocation: true
 ---
 
 # sprt-architecture-guards
 
-利用者が `/skill:sprt-architecture-guards` で明示起動したときだけ実行する。モデルの自動選択では使わない。
+Run only when the user starts it explicitly with `/skill:sprt-architecture-guards`. Never use it on the model's automatic choice.
 
-対象は TypeScript を使うリポジトリ。規約はリポジトリの実測から導き、一般論やパターン名を外部から持ち込まない。生成物はすべて差分として提示し、利用者が承認するまでファイルを書き込まない。
+The target is a repository that uses TypeScript. Derive conventions from measurements of the repository; do not bring in general theory or pattern names from outside. Present every generated artifact as a diff and write no file until the user approves.
 
-詳細は起動時に全部読まず、必要な段階で `references/` を読む。paths はこのスキルのディレクトリ(SKILL.md の親)基準で解決する。
+Write the text under every heading you produce in the language named by the `spirits_output_language` section when the system prompt carries one, and in the language of the change's documents otherwise (`intent.md` in the language of the original request).
 
-- 規約をどう考えるか: `references/principles.md`
-- 規約正本の書式: `references/convention-registry.md`
-- 検査の生成方法: `references/check-generation.md`
+Do not read all the detail at launch; read `references/` at the stage that needs it. Resolve paths against this skill's directory (the parent of SKILL.md).
 
-## 0. 対象判定(手順の前に必ず行う)
+- How to think about conventions: `references/principles.md`
+- Convention registry format: `references/convention-registry.md`
+- How to generate checks: `references/check-generation.md`
 
-1. カレントリポジトリに `tsconfig.json` があるか、`.ts` / `.tsx` のソースがあるかを確認する。
-2. どちらも無い場合: 対象外である旨と、TypeScript を使うリポジトリでのみ動くことを伝え、**いかなるファイルも作成・変更せずに終了する**。
-3. 判断できない場合(例: `tsconfig.json` は無いが `.ts` が vendored ディレクトリにだけある、対象ディレクトリが複数ありどれを規約の対象にするか決められない): 利用者に質問する。回答が得られないまま終了する場合も、いかなるファイルも作成・変更しない。
+## 0. Target Decision (always before the other steps)
 
-## 1. スタック検出
+1. Check whether the current repository has a `tsconfig.json` or has `.ts` / `.tsx` sources.
+2. If it has neither: state that the repository is out of scope and that this skill only works in repositories that use TypeScript, and **exit without creating or changing any file**.
+3. When you cannot decide (for example: there is no `tsconfig.json` but `.ts` files exist only in a vendored directory; there are several target directories and you cannot decide which one the conventions cover): ask the user. When you end without an answer, still create and change no file.
 
-次の項目を検出し、結果を提示する。未検出の項目は「無し」と明示する。推測で補わない。
+## 1. Stack Detection
 
-- 言語とソースの範囲(`tsconfig.json` の `include`、`.ts` / `.tsx` の位置)
-- テストランナー(`package.json` の `scripts.test` と依存、設定ファイル)
-- linter / formatter(設定ファイルと依存)
-- CI(ワークフロー定義の有無と、テストを実行しているジョブ)
-- OpenSpec の有無(`openspec/` ディレクトリと `openspec/config.yaml`)
-- AGENTS.md の有無(ルートと対象ディレクトリ)
+Detect the following items and present the results. State "None" explicitly for an item not detected. Do not fill gaps by guessing.
 
-検出結果は以降の原案と生成物に反映する。とくに、検査は検出したテストランナーで実行できる形式にする。
+- Language and source scope (`tsconfig.json`'s `include`, the positions of `.ts` / `.tsx`)
+- Test runner (`package.json`'s `scripts.test` with its dependencies, and configuration files)
+- linter / formatter (configuration files and dependencies)
+- CI (whether workflow definitions exist, and the jobs that run the tests)
+- Whether OpenSpec is used (the `openspec/` directory and `openspec/config.yaml`)
+- Whether AGENTS.md exists (the root and the target directories)
 
-## 2. import 依存の実測と許可表原案の確認
+Reflect the detection results in the later drafts and generated artifacts. In particular, make the checks a form that the detected test runner can execute.
 
-実際の import 依存を、型のみの import(`import type`)を含めて列挙する。ディレクトリまたはモジュールの層にまとめ、依存方向の許可表の原案を作る。
+## 2. Measuring Import Dependencies and the Allowlist Draft
 
-- 実測に現れない依存を許可表に追加しない。
-- 循環依存が実測にある場合は、規約で禁止する前に利用者へ確認する。
-- 型のみの import は「値の依存」と区別して記録する。判定は TypeScript の AST を使う(`references/check-generation.md` に理由と方法)。
+List the actual import dependencies, including type-only imports (`import type`). Group them into directory or module layers and draft the dependency-direction allowlist.
 
-原案を提示し、層の分け方と許可する向きについて利用者の確認を得る。確認が取れるまで次の手順に進まない。
+- Do not add a dependency to the allowlist that does not appear in the measurements.
+- If the measurements contain a dependency cycle, confirm with the user before forbidding it by convention.
+- Record type-only imports separately from "value dependencies". Classify them with the TypeScript AST (`references/check-generation.md` has the reason and the method).
 
-## 3. 重複と継承の計測
+Present the draft and get the user's confirmation on the layer split and the allowed directions. Do not proceed to the next step before that confirmation.
 
-規約原案に反映するため、現状を計測して提示する。
+## 3. Measuring Duplication and Inheritance
 
-- 重複: 同一または酷似したコード片の数と位置、重複した設定値。
-- 継承: 継承関係の辺の数、深さ、多段継承の有無。
+To reflect the current state in the convention draft, measure it and present it.
 
-数値はベースラインとして記録する。規約の強度(CI で強制するか、レビューで見るか)は計測結果と利用者の判断で決める。実測に現れない GoF パターン名や「継承は○段まで」のような一般則を原案に含めない。
+- Duplication: the number and positions of identical or near-identical code fragments, and duplicated configuration values.
+- Inheritance: the number of inheritance edges, the depth, and whether multi-level inheritance exists.
 
-## 4. 利用者のテストランナーで動く検査の生成
+Record the numbers as the baseline. Decide the convention strength (enforced in CI, or watched in review) from the measurement results and the user's judgement. Do not put GoF pattern names that do not appear in the measurements, or general rules such as "inheritance up to N levels", into the draft.
 
-手順 1 で検出したテストランナーで実行できる検査を生成する。検査は次を満たすこと。
+## 4. Generating Checks That Run on the User's Test Runner
 
-- 利用者の `package.json` の test スクリプト、または同じランナーのコマンドから実行できる。
-- 規約違反があれば非ゼロ終了し、違反した規約 ID と場所を出力する。
-- 検査の実行に spirits のバイナリ、インストール、spirits 固有のコマンドを必要としない。
-- 規約本文を持たず、正本の規約 ID を参照する。
+Generate checks that the test runner detected in step 1 can execute. The checks must satisfy the following.
 
-生成方法の詳細は `references/check-generation.md` に従う。
+- They are runnable from the user's `package.json` test script, or from a command of the same runner.
+- On a convention violation they exit non-zero and output the violated convention ID and location.
+- Running the checks requires no spirits binary, no installation, and no spirits-specific command.
+- They hold no convention text; they reference the convention IDs of the registry.
 
-## 5. OpenSpec rules への追記案
+Follow `references/check-generation.md` for the details of generation.
 
-対象リポジトリが OpenSpec を使っている場合(`openspec/config.yaml` がある場合)、その rules への追記案を差分として提示する。
+## 5. Proposed Addition to OpenSpec Rules
 
-OpenSpec を使っていない場合は、`openspec/config.yaml` を作成しない。使っていない旨を伝え、この手順を飛ばす。
+If the target repository uses OpenSpec (if `openspec/config.yaml` exists), present a proposed addition to its rules as a diff.
 
-## 6. 規約正本
+If the repository does not use OpenSpec, do not create `openspec/config.yaml`. State that it is not used and skip this step.
 
-確定した規約を 1 か所の正本にまとめる。各規約は規約 ID、強度、内容、例外、判定方法、根拠を持つ。書式は `references/convention-registry.md` に従う。
+## 6. Convention Registry
 
-規約本文を正本以外のファイル(検査、README、OpenSpec rules、AGENTS.md など)へ重複して書かない。他のファイルは正本の規約 ID を参照する。
+Collect the settled conventions into a single registry. Each convention carries a convention ID, strength, content, exceptions, check method, and rationale. Follow `references/convention-registry.md` for the format.
 
-## 7. 差分提示と承認後の書き込み
+Do not duplicate the convention text into files other than the registry (checks, README, OpenSpec rules, AGENTS.md, and so on). The other files reference the registry's convention IDs.
 
-生成物をすべて差分として提示する。提示段階ではまだ書き込まない。
+## 7. Presenting the Diff and Writing After Approval
 
-- 承認前に `git status --porcelain` を確認し、リポジトリが変わっていないことを示す。
-- 利用者が承認したら、提示した差分と同じ内容だけを書き込む。
-- 承認しない場合は何も書き込まず、中止した旨を伝える。
-- 承認後に検査を一度実行し、ベースラインで通ることを確認する。違反が出た場合は規約と実測のどちらが誤っているかを確認する。
-- 再生成する場合(生成物を削除した後の再実行など)も、git 履歴や以前の生成物を参照せず、手順 2・3 の実測と確定した規約から書き起こす。
+Present every generated artifact as a diff. At the presentation stage nothing is written yet.
+
+- Before approval, check `git status --porcelain` and show that the repository has not changed.
+- When the user approves, write only the content identical to the presented diff.
+- When the user does not approve, write nothing and state that you aborted.
+- After approval, run the checks once and confirm they pass at the baseline. If violations appear, confirm whether the convention or the measurements are the wrong one.
+- When regenerating (for example a re-run after deleting the generated artifacts), do not consult git history or earlier artifacts; write from the step 2 and 3 measurements and the settled conventions.

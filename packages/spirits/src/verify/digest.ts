@@ -7,17 +7,17 @@
  * extraction, never a model's retelling — the report already exists in full on disk, and anything a model
  * wrote about it could name items the report does not (intent 決めたこと 1).
  *
- * The composition order is fixed by the spec: the verdict, then every SPEC entry whose `判断:` is
- * `利用者の判断が要る` quoted whole (a person answers those before anything else, so no shortening), then one
+ * The composition order is fixed by the spec: the verdict, then every SPEC entry whose `Ruling:` is
+ * `needs user decision` quoted whole (a person answers those before anything else, so no shortening), then one
  * line per CRITICAL, SPEC, WARNING and unverified item, then the counts of SUGGESTION and of the items not
- * counted in the verdict, then 次の手順 as it stands — and finally `### 修正指示`, whole with its fence, which
- * is paste material and therefore outside the character budget (design Decision 6).
+ * counted in the verdict, then Next Steps as it stands — and finally `### Fix Instructions`, whole with its
+ * fence, which is paste material and therefore outside the character budget (design Decision 6).
  *
  * The reading is the shared one (`shared/markdown-sections.ts`): headings are found outside fences only,
- * and ranges are over the original string, which is what lets the `~~~text` under `### 修正指示` be quoted
- * verbatim while a `#### CRITICAL` written inside a quote stays content (design Decision 1).
+ * and ranges are over the original string, which is what lets the `~~~text` under `### Fix Instructions` be
+ * quoted verbatim while a `#### CRITICAL` written inside a quote stays content (design Decision 1).
  *
- * Nothing here invents structure the skill does not write: a report without `### 判定` or `### 指摘` gets no
+ * Nothing here invents structure the skill does not write: a report without `### Verdict` or `### Findings` gets no
  * digest at all — the caller then shows the full text as it did before this file existed (spec
  * 節が見つからなければ全文) — and an item whose summary cannot be read still appears, by its ID alone, so a
  * format deviation never silently deletes a finding.
@@ -42,7 +42,7 @@ import {
 } from "../constants.ts";
 
 /**
- * One item of a severity group or of 未検証の項目, in the document's own offsets.
+ * One item of a severity group or of Unverified Items, in the document's own offsets.
  *
  * `summary` is the bold heading text after the ID; it is empty for an item whose summary cannot be read,
  * which still earns its line, with the ID alone (spec 要約を取れない指摘は ID だけ). `entryEnd` is where the
@@ -72,8 +72,8 @@ const ITEM_HEAD = /^-\s*\*\*\[([^\]]+)\]/u;
 /** The fallback for an item that is not written bold: enough to read the ID, so it is never dropped. */
 const ITEM_ID = /^-\s*\[([^\]]+)\]/u;
 
-/** The verdict a SPEC entry states after its recommendation: `… 判断: 決定。` / `判断: 利用者の判断が要る`. */
-const DECISION_FIELD = /判断\s*[:：]\s*([^。\r\n]+)/u;
+/** The verdict a SPEC entry states after its recommendation: `… Ruling: decided.` / `Ruling: needs user decision`. */
+const DECISION_FIELD = /Ruling\s*[:：]\s*([^。.\r\n]+)/u;
 
 /** The heading of one severity group, as the report writes it. */
 function severityHeading(name: string): string {
@@ -110,14 +110,14 @@ function itemsInRange(lines: readonly MarkdownLine[], from: number, to: number):
 	return found.map((item, index): ReportItem => ({ ...item, end: found[index + 1]?.start ?? to }));
 }
 
-/** Whether this SPEC entry asks a person: its own lines state `判断: 利用者の判断が要る` whole, emphasis aside. */
+/** Whether this SPEC entry asks a person: its own lines state `Ruling: needs user decision` whole, emphasis aside. */
 function asksUser(markdown: string, lines: readonly MarkdownLine[], item: ReportItem): boolean {
 	for (const line of lines) {
 		if (line.start >= item.end) break;
 		if (line.start < item.start) continue;
 		const value = DECISION_FIELD.exec(line.line)?.[1];
 		// The verdict is compared with its Markdown emphasis removed, so a report that writes
-		// `判断: **利用者の判断が要る**` asks exactly like one that writes it bare (d-verify1 C-1).
+		// `Ruling: **needs user decision**` asks exactly like one that writes it bare (d-verify1 C-1).
 		if (value !== undefined && value.replace(/[*_]/gu, "").trim() === SPEC_VERDICT_USER_DECISION) return true;
 	}
 	return false;
@@ -144,7 +144,7 @@ function quoted(markdown: string, section: MarkdownSection): string {
  *
  * Undefined means "no digest": the block stays what it was before this file — the whole text in every
  * expansion state (spec 節が見つからなければ全文). Otherwise the composed summary is returned, its length
- * measured with `String.length` against {@link DIGEST_CHAR_BUDGET} without the `### 修正指示` body; over the
+ * measured with `String.length` against {@link DIGEST_CHAR_BUDGET} without the `### Fix Instructions` body; over the
  * budget, the WARNING item lines collapse into one merged line naming every ID and the result goes out as
  * it then stands, cut or not (design Decision 6: merging is the single collapsing stage).
  */
@@ -173,8 +173,8 @@ export function buildVerifyDigest(markdown: string): string | undefined {
 	const unverifiedItems =
 		unverified === undefined ? [] : itemsInRange(outsideFence, unverified.bodyStart, unverified.bodyEnd);
 
-	// The SPEC entries split in two: a `利用者の判断が要る` one is quoted whole — its own question and option
-	// lines as written, not the review report's `- 選択肢:` shape (spec 判断が要る SPEC は省略しない) — and the
+	// The SPEC entries split in two: a `needs user decision` one is quoted whole — its own question and option
+	// lines as written, not the review report's `- Options:` shape (spec 判断が要る SPEC は省略しない) — and the
 	// rest join the plain list.
 	const specSection = group(VERIFY_REPORT_SEVERITY_SPEC);
 	const specItems = specSection === undefined ? [] : itemsInRange(outsideFence, specSection.bodyStart, specSection.bodyEnd);

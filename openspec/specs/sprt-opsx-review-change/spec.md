@@ -59,10 +59,10 @@ MODIFIED の Requirement ヘッダが現行 spec と一致していること、R
 
 ### Requirement: YES/NO 判定
 スキルは、`/opsx-apply` 開始可否を YES/NO で判定しなければならない。(SHALL)
-Blocker が 1 件以上ある場合、または `openspec validate` がエラーで終了した場合は NO としなければならない。(MUST) 「判定に数えない指摘」の項目は Blocker の件数に含めない。(MUST)
-Blocker も validate のエラーも無く、未回答の要判断が残っている場合は、利用者が回答するまでは「判断待ち」としなければならない。(MUST) 「判定に数えない指摘」を未回答の要判断として数えてはならない。(MUST NOT)
-Blocker も validate のエラーも無く、未回答の要判断も無い場合は YES とする。(MUST)
-NO のときも、要判断の項目はレポートに残さなければならない。(MUST)
+Blocker が 1 件以上ある場合、または `openspec validate` がエラーで終了した場合は NO としなければならない。(MUST) `Findings Not Counted` の項目は Blocker の件数に含めない。(MUST)
+Blocker も validate のエラーも無く、未回答の `needs decision` が残っている場合は、利用者が回答するまでは `Waiting for decision` としなければならない。(MUST) `Findings Not Counted` を未回答の `needs decision` として数えてはならない。(MUST NOT)
+Blocker も validate のエラーも無く、未回答の `needs decision` も無い場合は YES とする。(MUST)
+NO のときも、`needs decision` の項目はレポートに残さなければならない。(MUST)
 
 #### Scenario: Blocker があれば NO
 - **WHEN** Blocker が 1 件以上報告される
@@ -73,83 +73,83 @@ NO のときも、要判断の項目はレポートに残さなければなら�
 - **THEN** 実装開始判定は NO となる
 
 #### Scenario: 未回答の要判断があれば判断待ち
-- **WHEN** Blocker も validate のエラーも無く、未回答の要判断が残っている
-- **THEN** 実装開始判定は、利用者が回答するまで「判断待ち」となる
+- **WHEN** Blocker も validate のエラーも無く、未回答の `needs decision` が残っている
+- **THEN** 実装開始判定は、利用者が回答するまで `Waiting for decision` となる
 
 #### Scenario: 問題なければ YES
-- **WHEN** Blocker も validate のエラーも無く、未回答の要判断も無い
+- **WHEN** Blocker も validate のエラーも無く、未回答の `needs decision` も無い
 - **THEN** 実装開始判定は YES となる
 
 #### Scenario: NO でも要判断を残す
-- **WHEN** Blocker が 1 件以上あり、未回答の要判断も残っている
-- **THEN** 実装開始判定は NO となり、要判断の項目はレポートに残る
+- **WHEN** Blocker が 1 件以上あり、未回答の `needs decision` も残っている
+- **THEN** 実装開始判定は NO となり、`needs decision` の項目はレポートに残る
 
 #### Scenario: 判定に数えない指摘だけでは NO にしない
-- **GIVEN** Blocker も validate のエラーも無く、未回答の要判断も無い
-- **WHEN** 「判定に数えない指摘」に複数の項目が載る
+- **GIVEN** Blocker も validate のエラーも無く、未回答の `needs decision` も無い
+- **WHEN** `## Findings Not Counted` に複数の項目が載る
 - **THEN** 実装開始判定は YES となり、その項目は判定に数えないままレポートに残る
 
 #### Scenario: 判定に数えない指摘があっても未回答の要判断が優先する
 - **GIVEN** Blocker も validate のエラーも無い
-- **WHEN** 「判定に数えない指摘」に項目が載り、別に未回答の要判断が残っている
-- **THEN** 実装開始判定は利用者が回答するまで「判断待ち」となり、「判定に数えない指摘」をその要判断として数えない
+- **WHEN** `## Findings Not Counted` に項目が載り、別に未回答の `needs decision` が残っている
+- **THEN** 実装開始判定は利用者が回答するまで `Waiting for decision` となり、`## Findings Not Counted` をその `needs decision` として数えない
 
 ### Requirement: レビューレポートの出力
 スキルは、レビュー結果をレポートとして出力しなければならない。(SHALL)
-レポートには、収集ログ、validate 結果、継ぎ目一覧、指摘（重大度・観点コード・判断区分）、判定に数えない指摘、利用者の判断事項、観点チェック、総評を含めなければならない。(MUST)
-「判定に数えない指摘」の節は常備し、該当が無い場合はその旨を書く。(MUST)
-各指摘を「機械的」または「要判断」のいずれかに区分しなければならない。(MUST)
-要判断の指摘では、レビュアーが方向を選ばず、選択肢を提示しなければならない。(MUST)
+レポートには、`## Collection Log`、`## validate Result`、`## Seams`、`## Findings`（重大度・観点コード・`- Ruling:`）、`## Findings Not Counted`、`## User Decisions`、`## Viewpoint Check`、`## Summary` を含めなければならない。(MUST)
+`## Findings Not Counted` の節は常備し、該当が無い場合はその旨を書く。(MUST)
+各指摘を `- Ruling: mechanical` または `- Ruling: needs decision` のいずれかに区分しなければならない。(MUST)
+`needs decision` の指摘では、レビュアーが方向を選ばず、`- Options:` を提示しなければならない。(MUST)
 
 #### Scenario: レポートの出力
 - **WHEN** スキルがレビューを完了する
-- **THEN** 収集ログ・validate 結果・継ぎ目一覧・指摘・総評を含むレポートが出力される
+- **THEN** `## Collection Log`・`## validate Result`・`## Seams`・`## Findings`・`## Summary` を含むレポートが出力される
 
 #### Scenario: 判定に数えない指摘の節
 - **WHEN** 範囲外の要求とまれな構成の反例がそれぞれ 1 件以上ある
-- **THEN** レポートの「判定に数えない指摘」の節に、次の候補とまれな構成を分けて載せ、総評の Blocker の一覧には載らない
+- **THEN** レポートの `## Findings Not Counted` に、`Next candidates` と `Rare composition` を分けて載せ、`## Summary` の Blocker の一覧には載らない
 
 #### Scenario: 該当が無いことも書く
-- **WHEN** 判定に数えない指摘が 0 件である
+- **WHEN** `Findings Not Counted` が 0 件である
 - **THEN** その節に該当が無い旨が書かれる
 
 ### Requirement: 意図からの変更項目の照合
 
-スキルは、`changeRoot` に `intent.md` があるとき、依頼の原文だけを根拠に次を照合する。(SHALL)
-- `intent.md` の Anchor・やること・完了条件の各項目が依頼の原文から辿れるか。
+スキルは、`changeRoot` に `intent.md` があれば `## Original Request` だけを根拠に次を照合する。(SHALL)
+- `## Anchor`・`In scope`・`## Completion Criteria` が `## Original Request` から辿れるか。
 - proposal の各変更項目が `intent.md` の項目から辿れるか。
 
-原文から辿れない `intent.md` の項目は要判断とする。(MUST)
-「やらないこと」は Anchor・やること・完了条件に優先し、反する項目を範囲外とする。(MUST)
-範囲外の要求の重大度と置き場は「範囲の基準と判定に数えない指摘」の要件に従う。(MUST)
-この照合は既存の判定への追加であり、既存の重大度を下げない。(MUST NOT)
-同じ項目に既存の判定と意図の照合が当たるときは既存の指摘だけを残し、意図から辿れない、または「やらないこと」に反する場合だけ、重大度・判定を保ったまま意図の指摘を併記する。(MUST)
+原文から辿れない項目は `needs decision` とする。(MUST)
+`Out of scope` は上の 3 節に優先し、反する項目を範囲外とする。(MUST)
+範囲外の要求の扱いは `範囲の基準と判定に数えない指摘` に従う。(MUST)
+この照合は既存の判定を弱めない。(MUST NOT)
+既存の判定と重なる項目は既存の指摘だけを残し、意図から辿れないか `Out of scope` に反する場合だけ併記する。(MUST)
 `intent.md` が無い change では照合しない。(MUST NOT)
-4 項目が 60 行を超える場合は超過を指摘する。(SHALL)
+4 項目が 60 行を超えれば指摘する。(SHALL)
 
 #### Scenario: 2 段とも辿れる
-- **WHEN** `intent.md` の Anchor・やること・完了条件のすべてが依頼の原文から辿れ、proposal の変更項目がすべて `intent.md` の項目から辿れ、「やらないこと」に反しない
+- **WHEN** `intent.md` の `## Anchor`・`In scope`・`## Completion Criteria` のすべてが `## Original Request` から辿れ、proposal の変更項目がすべて `intent.md` の項目から辿れ、`Out of scope` に反しない
 - **THEN** 意図からの照合を理由にした指摘は出ない
 
 #### Scenario: 原文から辿れない項目
-- **WHEN** `intent.md` の Anchor、やること、完了条件のいずれかに、依頼の原文のどの項目からも辿れない項目がある
-- **THEN** その項目が要判断として報告される
+- **WHEN** `intent.md` の `## Anchor`、`In scope`、`## Completion Criteria` のいずれかに、`## Original Request` のどの項目からも辿れない項目がある
+- **THEN** その項目が `needs decision` として報告される
 
 #### Scenario: やらないことに反する項目は範囲外
-- **WHEN** proposal の変更項目が `intent.md` の「やらないこと」に反し、Anchor・やること・完了条件には沿っている
+- **WHEN** proposal の変更項目が `intent.md` の `Out of scope` に反し、`## Anchor`・`In scope`・`## Completion Criteria` には沿っている
 - **THEN** その項目が範囲外として報告される。既存の規則も同じ項目を指摘しているときは、既存の重大度・判定を保ったまま、意図の指摘が別に併記される
 
 #### Scenario: 意図に沿う項目は既存の指摘だけを残す
-- **WHEN** 実装前レビューで既存の規則が Blocker と判定した項目が、`intent.md` の項目から辿れ、`intent.md` の「やらないこと」に反しない
+- **WHEN** 実装前レビューで既存の規則が Blocker と判定した項目が、`intent.md` の項目から辿れ、`intent.md` の `Out of scope` に反しない
 - **THEN** その項目は Blocker のまま報告され、意図の照合を理由に重大度が下がらず、意図の指摘は併記されない
 
 #### Scenario: 意図の側にも独立した指摘があるときだけ併記する
-- **WHEN** 実装前レビューで既存の規則が Blocker と判定した項目が、`intent.md` のどの項目からも辿れない、または「やらないこと」に反する
+- **WHEN** 実装前レビューで既存の規則が Blocker と判定した項目が、`intent.md` のどの項目からも辿れない、または `Out of scope` に反する
 - **THEN** その項目は Blocker のまま報告され、既存の重大度・判定を保ったまま、意図の指摘が別に併記される
 
 #### Scenario: 範囲外の要求は次の候補
 - **WHEN** 指摘が `intent.md` の範囲外の機能または保証を求める
-- **THEN** その指摘は Blocker にされず、「判定に数えない指摘」の次の候補として報告され、実装開始判定を変えない
+- **THEN** その指摘は Blocker にされず、`## Findings Not Counted` の `Next candidates` として報告され、実装開始判定を変えない
 
 #### Scenario: 意図の無い change では照合しない
 - **WHEN** 対象 change に `intent.md` が無い
@@ -169,7 +169,7 @@ NO のときも、要判断の項目はレポートに残さなければなら�
 
 ### Requirement: 意図の照合の数え方
 
-スキルは、`intent.md` の行数を、`## 依頼の原文` 以外の 4 項目について見出し行と空行を除いた本文の行数の合計として数えなければならない。(MUST)
+スキルは、`intent.md` の行数を、`## Original Request` 以外の 4 項目について見出し行と空行を除いた本文の行数の合計として数えなければならない。(MUST)
 この数え方は `sprt-opsx-intent` と `sprt-opsx-verify-deep` が使う数え方と同じでなければならない。(MUST)
 
 #### Scenario: 見出しと空行を数えない
@@ -178,33 +178,33 @@ NO のときも、要判断の項目はレポートに残さなければなら�
 - **THEN** 合計は 60 行で、上限内と判定される
 
 #### Scenario: 原文の節を数えない
-- **GIVEN** 依頼の原文の節が 200 行で、他の 4 項目の本文が 40 行である
+- **GIVEN** `## Original Request` の節が 200 行で、他の 4 項目の本文が 40 行である
 - **WHEN** `intent.md` の行数を数える
 - **THEN** 合計は 40 行で、上限内と判定される
 
 ### Requirement: 範囲の基準と判定に数えない指摘
 
 スキルは、指摘の範囲の基準を、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes と定めなければならない。(SHALL) 基準は既にある成果物から決め、基準を決めるためのファイル・設定・外部コマンドを追加してはならない。(MUST)
-基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」の欄に分け、次の候補とまれな構成を区別して残さなければならない。(MUST) 範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。(MUST NOT) この欄の項目は実装開始判定と「利用者の判断事項」の Q に数えてはならない。(MUST)
+基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は `## Findings Not Counted` に分け、`Next candidates` と `Rare composition` を区別して残さなければならない。(MUST) 範囲内の指摘はこの欄に載せず、`## Findings` にその重大度のまま残す。(MUST NOT) この欄の項目は実装開始判定と `## User Decisions` の Q に数えてはならない。(MUST)
 この欄の条件と Blocker の認定列挙の両方に当たる指摘は、Blocker として判定に数える。(MUST) その優先規則は「2. 重大度」の 1 か所に書き、各観点はその規定を参照する。(MUST)
 
 #### Scenario: intent.md が基準になる
 - **GIVEN** 対象 change に `intent.md` がある
-- **WHEN** `intent.md` の Anchor、やること、完了条件のいずれからも辿れない保証を求める指摘を立てる
-- **THEN** その指摘は「判定に数えない指摘」の次の候補に載り、Blocker にならず、実装開始判定を変えない
+- **WHEN** `intent.md` の `## Anchor`、`In scope`、`## Completion Criteria` のいずれからも辿れない保証を求める指摘を立てる
+- **THEN** その指摘は `## Findings Not Counted` の `Next candidates` に載り、Blocker にならず、実装開始判定を変えない
 
 #### Scenario: intent.md が無い change の基準
 - **GIVEN** 対象 change に `intent.md` が無い
 - **WHEN** proposal の Why と What Changes のいずれからも辿れない機能を求める指摘を立てる
-- **THEN** その指摘は「判定に数えない指摘」の次の候補に載り、Blocker にならず、実装開始判定を変えない
+- **THEN** その指摘は `## Findings Not Counted` の `Next candidates` に載り、Blocker にならず、実装開始判定を変えない
 
 #### Scenario: まれな構成の反例
 - **WHEN** 利用者の通常の使い方と変更が述べたシナリオのどちらでも起きず、まれな構成でのみ起きる反例を見つける
-- **THEN** その指摘は「判定に数えない指摘」のまれな構成に載り、Blocker にならず、実装開始判定を変えない
+- **THEN** その指摘は `## Findings Not Counted` の `Rare composition` に載り、Blocker にならず、実装開始判定を変えない
 
 #### Scenario: 停止条件と重なったら停止条件を優先する
 - **WHEN** まれな構成でしか起きないセキュリティ上の問題を、範囲の基準から辿れる変更に見つける
-- **THEN** その指摘は Blocker として報告され、「判定に数えない指摘」には載らない
+- **THEN** その指摘は Blocker として報告され、`## Findings Not Counted` には載らない
 
 #### Scenario: 基準内の本当の欠陥は数える
 - **WHEN** 範囲の基準から辿れる変更の実装に、通常の使い方で誤った挙動が現れる
@@ -225,37 +225,37 @@ NO のときも、要判断の項目はレポートに残さなければなら�
 
 #### Scenario: Decision の欠如は Blocker に残す
 - **WHEN** design に Decision の無い継ぎ目を発見する
-- **THEN** その指摘は Blocker として報告され、「決め方の規則」の 4 に従い、無くても範囲の基準を満たせるなら取り除く方向、必要なら design への Decision の追記を、機械的な修正の方向性として示し、実装開始判定は NO になる
+- **THEN** その指摘は Blocker として報告され、「決め方の規則」の 4 に従い、無くても範囲の基準を満たせるなら取り除く方向、必要なら design への Decision の追記を、`mechanical` の `- Fix direction:` として示し、実装開始判定は NO になる
 
 #### Scenario: 5 種類に当たらない範囲内の欠陥は止めない
 - **WHEN** 範囲の基準から辿れる箇所の記述の不一貫を発見し、5 種類のどれにも当たらない
-- **THEN** その指摘は Major または Minor として通常の指摘に載り、「判定に数えない指摘」には載らず、Blocker が無ければ実装開始判定は NO にならない
+- **THEN** その指摘は Major または Minor として `## Findings` に載り、`## Findings Not Counted` には載らず、Blocker が無ければ実装開始判定は NO にならない
 
 ### Requirement: 推奨と選択肢の形
 
-スキルは、機械的の指摘の修正の方向性に、決めた最小の修正を 1 つだけ書かなければならない。(MUST) 要判断の指摘の選択肢には、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で示さなければならない。(MUST)
-「利用者の判断事項」の各 Q の選択肢は、番号付きの行 (`1. <選択肢名>: <説明>`) で書かなければならない。(MUST)
-下の「指摘」と「利用者の判断事項」の節の見出しが、後段のレビュー結果 HTML の取り出し場所になる。引用や他の節に同じ形の見出しを書いても、その箇所は Q・R として扱わない。
+スキルは、`mechanical` の指摘の `- Fix direction:` に、決めた最小の修正を 1 つだけ書かなければならない。(MUST) `needs decision` の指摘の `- Options:` には、欠陥を取り除く最小の修正を最初に示し、`Out of scope` を必ず含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で示さなければならない。(MUST)
+`## User Decisions` の各 Q の選択肢は、番号付きの行 (`1. <option name>: <description>`) で書かなければならない。(MUST)
+`## Findings` と `## User Decisions` の節の見出しが、後段のレビュー結果 HTML の取り出し場所になる。引用や他の節に同じ形の見出しを書いても、その箇所は Q・R として扱わない。
 
 #### Scenario: 選択肢に「対象外にする」を含める
-- **WHEN** 要判断の指摘を「利用者の判断事項」に載せる
-- **THEN** 選択肢に「対象外にする」が含まれ、採った場合に残る挙動・スコープ・重複が 1 文で書かれている
+- **WHEN** `needs decision` の指摘を `## User Decisions` に載せる
+- **THEN** `- Options:` に `Out of scope` が含まれ、採った場合に残る挙動・スコープ・重複が 1 文で書かれている
 
 #### Scenario: 機械的の方向は 1 つ
-- **WHEN** 機械的の指摘の修正の方向性を書く
-- **THEN** 決めた修正が 1 つだけ書かれ、選択肢と「対象外にする」は並ばない
+- **WHEN** `mechanical` の指摘の `- Fix direction:` を書く
+- **THEN** 決めた修正が 1 つだけ書かれ、選択肢と `Out of scope` は並ばない
 
 #### Scenario: 最小の修正を先に示す
-- **WHEN** 要判断の指摘の選択肢を書く
+- **WHEN** `needs decision` の指摘の選択肢を書く
 - **THEN** 欠陥を取り除く最小の修正が最初に書かれ、より広い修正はその後ろに置かれる
 
 #### Scenario: 選択肢は番号付きの行
-- **WHEN** 「利用者の判断事項」の Q の選択肢を読む
-- **THEN** 各選択肢は `1. <選択肢名>: <説明>` の形の番号付きの行に載る
+- **WHEN** `## User Decisions` の Q の選択肢を読む
+- **THEN** 各選択肢は `1. <option name>: <description>` の形の番号付きの行に載る
 
 #### Scenario: 引用した同形の見出しは取り出さない
-- **GIVEN** レビュー結果の本文や判断材料が `### [Q-9]` や `### [R-9]` を引用している
-- **WHEN** 後段が「指摘」と「利用者の判断事項」から Q と R を取り出す
+- **GIVEN** レビュー結果の本文や `- Facts:` が `### [Q-9]` や `### [R-9]` を引用している
+- **WHEN** 後段が `## Findings` と `## User Decisions` から Q と R を取り出す
 - **THEN** 引用中の見出しは選択肢・指摘の項目として現れない
 
 ### Requirement: 決め方の規則
@@ -267,53 +267,74 @@ NO のときも、要判断の項目はレポートに残さなければなら�
 4. 残れば、新しい層・継ぎ目・検査・テスト・設定を足さない最小の修正を採る。Decision の無い継ぎ目は、無くても範囲の基準を満たせるなら取り除き、必要なら design に Decision を追記する。
 5. 範囲の基準から辿れないものは次の候補にする。
 
-規則で方向を決めた指摘は機械的とし、修正の方向性に使った規則の番号を添えなければならない。(MUST)
+規則で方向を決めた指摘は `mechanical` とし、`- Fix direction:` に規則の番号を添える。(MUST)
+この規則の本文は `sprt-opsx-verify-deep` と同じ文でなければならない。(MUST)
 
 #### Scenario: まれな構成への約束は絞る方向に決める
 - **WHEN** design が、書き込みの途中の I/O 失敗でも生成し直せる出力ファイルを保つと約束し、tasks にそれを実現する仕組みが無い
-- **THEN** その指摘は機械的として、仕組みを足さずに約束を絞る修正の方向性が規則 3 の番号とともに書かれ、利用者の判断事項に Q は作られない
+- **THEN** その指摘は `mechanical` として、仕組みを足さずに約束を絞る `- Fix direction:` が規則 3 の番号とともに書かれ、`## User Decisions` に Q は作られない
 
 #### Scenario: 利用者が書いたファイルの消失は絞らない
 - **WHEN** 同じ約束が、利用者が書いた `intent.md` の正本についてのものである
-- **THEN** 修正の方向性は約束を絞る修正にならず、最小の実装修正になる
+- **THEN** `- Fix direction:` は約束を絞る修正にならず、最小の実装修正になる
 
 #### Scenario: 要らない継ぎ目は取り除く方向に決める
 - **WHEN** design が Decision の無い注入口を計画し、その注入口が無くても範囲の基準を満たせる
-- **THEN** その指摘は Blocker のまま機械的として、注入口を取り除く修正の方向性が規則 4 の番号とともに書かれ、Q は作られない
+- **THEN** その指摘は Blocker のまま `mechanical` として、注入口を取り除く `- Fix direction:` が規則 4 の番号とともに書かれ、Q は作られない
 
 #### Scenario: 根拠の無い数値も規則で決まれば聞かない
 - **WHEN** 計画に根拠の無い上限値があり、本仕様の同じ機能に既存の上限値が書かれている
-- **THEN** その指摘は機械的として、既存の上限値に合わせる修正の方向性が規則 2 の番号とともに書かれ、Q は作られない
+- **THEN** その指摘は `mechanical` として、既存の上限値に合わせる `- Fix direction:` が規則 2 の番号とともに書かれ、Q は作られない
 
 #### Scenario: 後ろのグループを前提にするタスクは移す方向に決める
 - **WHEN** tasks のグループ 5 のタスクが、グループ 6 のタスクで作る関数を前提にしていることが tasks の文面から読み取れる
-- **THEN** その指摘は Major・機械的として、前提にしている側のタスクを依存先より後ろへ移してラベルを振り直す修正の方向性が規則 4 の番号とともに書かれ、Q は作られない
+- **THEN** その指摘は Major・`mechanical` として、前提にしている側のタスクを依存先より後ろへ移してラベルを振り直す `- Fix direction:` が規則 4 の番号とともに書かれ、Q は作られない
 
 #### Scenario: 約束した失敗の条件を代わりの条件で確かめるタスクには実経路の検証を足す方向に決める
 - **WHEN** design が「利用者が store を指定したときは保存先にも同じ store を使う」と決めており、tasks の検証が store を指定しない実行だけである
-- **THEN** その指摘は Major・機械的として、store を指定した実行で保存先を確かめる検証を対応するタスクに足す修正の方向性が規則 4 の番号とともに書かれ、Q は作られない
+- **THEN** その指摘は Major・`mechanical` として、store を指定した実行で保存先を確かめる検証を対応するタスクに足す `- Fix direction:` が規則 4 の番号とともに書かれ、Q は作られない
 
 ### Requirement: 利用者に聞く場合
 
-スキルは、次のどれかに当たる指摘だけを要判断とし、方向を決めずに「利用者の判断事項」の Q にしなければならない。(MUST) 規則 1〜4 で 1 つに決まらず、どの案を採るかで利用者から見える挙動（画面、出力、操作の手順）が変わる場合。直すには `intent.md` の範囲を変える必要がある場合。BREAKING を受け入れるかを決める必要がある場合。規約正本の `must` の規約か許可表を変えないと直せない場合。
+スキルは、次のどれかに当たる指摘だけを `needs decision` とし、方向を決めずに `## User Decisions` の Q にしなければならない。(MUST) 規則 1〜4 で 1 つに決まらず、どの案を採るかで利用者から見える挙動（画面、出力、操作の手順）が変わる場合。直すには `intent.md` の範囲を変える必要がある場合。BREAKING を受け入れるかを決める必要がある場合。規約正本の `must` の規約か許可表を変えないと直せない場合。
 これらに当たらない指摘を Q にしてはならない。(MUST NOT)
 
 #### Scenario: 規則で決まらない表示の違いは聞く
 - **WHEN** 指摘を直す案が 2 つあり、範囲の基準・本仕様・Decision・規約のどれも一方を決めず、案によって利用者が見る表示が変わる
-- **THEN** その指摘は要判断となり、Q に最小の修正を最初にした選択肢と「対象外にする」が並ぶ
+- **THEN** その指摘は `needs decision` となり、Q に最小の修正を最初にした `- Options:` と `Out of scope` が並ぶ
 
 #### Scenario: must 規約を変えないと直せないときは聞く
 - **WHEN** 指摘を直すには規約正本の `must` の規約を変える必要がある
-- **THEN** その指摘は要判断となり、Q として報告される
+- **THEN** その指摘は `needs decision` となり、Q として報告される
 
 ### Requirement: モデルへの指示で実現するシナリオに自動テストを求めない
 
-実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオについて、スキルは、その挙動を確かめる自動テストの追加を求める指摘をしてはならない。(MUST NOT) 受理する検証方法は、本文にその規定があることと実機での観測に限る。(MUST) 自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せなければならない。(MUST)
+実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオについて、スキルは、その挙動を確かめる自動テストの追加を求める指摘をしてはならない。(MUST NOT) 受理する検証方法は、本文にその規定があることと実機での観測に限る。(MUST) 自動テストを求める指摘を立てた場合は `## Findings Not Counted` に載せなければならない。(MUST)
 
 #### Scenario: 自動テスト要求は判定に数えない
 - **WHEN** 本文で実現するシナリオの挙動を確かめる自動テストの欠落を発見する
-- **THEN** その指摘は Blocker・Major ではなく「判定に数えない指摘」に載り、実装開始判定を変えない
+- **THEN** その指摘は Blocker・Major ではなく `## Findings Not Counted` に載り、実装開始判定を変えない
 
 #### Scenario: 本文の確認と実機での観測を受理する
 - **WHEN** 本文にその規定があり、実機で観測した結果が記録されている
 - **THEN** そのシナリオは検証済みとして扱い、テストの欠落を指摘しない
+
+### Requirement: 審査基準は実行中の CLI から読む
+
+スキルは、schemaName を問わず、`openspec status` が返した各成果物について `openspec instructions <artifact-id> --change "<name>" --json` を実行し、返された `instruction` と `rules` をその成果物の審査基準として使わなければならない。(MUST) 実行前に審査基準の版を固定してはならない。(MUST NOT)
+本文が持つ静的観点(A1〜F6)は `instruction` と `rules` が網羅しない観点として追加で適用し、同じ箇所を別の方向へ導く場合は `instruction` と `rules` を優先する。(MUST)
+
+#### Scenario: spec-driven でも各成果物の指示を読む
+- **GIVEN** schemaName が `spec-driven` の変更をレビューしている
+- **WHEN** 事前収集の 3 を実行する
+- **THEN** proposal・specs・design・tasks の 4 成果物それぞれで `openspec instructions` が実行され、返された `instruction` と `rules` が審査基準として収集ログに記録される
+
+#### Scenario: 版を比較した報告を出さない
+- **GIVEN** `openspec --version` の結果が収集ログに記録されている
+- **WHEN** 総評を出力する
+- **THEN** 審査基準と CLI の版を比べた記載は含まれず、未確認事項には実行できなかった検証と `openspec instructions` を取得できなかった成果物だけが並ぶ
+
+#### Scenario: 取得できない成果物は静的観点だけで審査する
+- **GIVEN** 実行中の CLI が `openspec instructions` を返さない
+- **WHEN** その成果物を審査する
+- **THEN** 本文が持つ静的観点だけで審査し、取得できなかったことを収集ログと総評の未確認事項に記録する

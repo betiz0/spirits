@@ -17,7 +17,7 @@
  *   判断事項の質問形式);
  * - `sections` keeps the document itself: every heading outside a fence carries the range of its body in
  *   the original string, so a section's text can be quoted verbatim, fences included. The `~~~text` block
- *   under `### 修正指示` is paste material, and the line-dropping scan would delete exactly it.
+ *   under `### Fix Instructions` is paste material, and the line-dropping scan would delete exactly it.
  */
 
 /** Opens a fenced block: up to three spaces, then three or more backticks or tildes (an info string may follow). */
@@ -49,7 +49,7 @@ export interface MarkdownLine {
  * The lines of a document that are outside a fenced block, each with its heading rank and its range.
  *
  * A `### [Q-9]` quoted inside a fenced example is content, not a question (spec 判断事項の質問形式), and so
- * is a `## 指摘` written in a quoted report. Both fence markers count — backticks and tildes — because the
+ * is a `## Findings` written in a quoted report. Both fence markers count — backticks and tildes — because the
  * reports quote Markdown that uses either, and an unrecognized opener would read its contents as headings.
  * A line of the same character, at least as long, with up to three leading spaces and trailing ones ends the
  * run of content, so the headings after a quoted block are read again.
@@ -85,7 +85,7 @@ export function contentLines(markdown: string): MarkdownLine[] {
 
 /** One heading of a document and the range its body occupies in the original string. */
 export interface MarkdownSection {
-	/** The whole heading line, trimmed, e.g. `### 修正指示` or `#### CRITICAL`. */
+	/** The whole heading line, trimmed, e.g. `### Fix Instructions` or `#### CRITICAL`. */
 	readonly heading: string;
 	/** The heading depth, 1..6. */
 	readonly rank: number;
@@ -104,7 +104,7 @@ interface OpenSection extends MarkdownSection {
  *
  * The ranges are over the original string, so `markdown.slice(bodyStart, bodyEnd)` holds what the document
  * holds — fenced blocks included, unlike `sectionLines`, which drops them. A section ends at the next
- * heading of its own rank or shallower, so `### 指摘` spans its `#### CRITICAL` and friends, each of which
+ * heading of its own rank or shallower, so `### Findings` spans its `#### CRITICAL` and friends, each of which
  * is in the list too with its own range.
  */
 export function sections(markdown: string): MarkdownSection[] {
@@ -184,18 +184,18 @@ export function blocks(markdown: string, heading: string): ReviewBlock[] {
 /** One option line of a question, as SKILL.md 1.3 fixes the form: `1. <name>: <description>`. */
 const OPTION_LINE = /^[ \t]*\d+[.)]\s+(.*)$/u;
 
-/** The `- 選択肢:` heading, which is the only field whose lines are read as options. */
-const OPTION_FIELD_HEAD = /^[ \t]*-\s*選択肢\s*[:：]/u;
+/** The `- Options:` heading, which is the only field whose lines are read as options. */
+const OPTION_FIELD_HEAD = /^[ \t]*-\s*Options\s*[:：]/u;
 
 /**
- * The numbered lines inside one question's `- 選択肢:` field, which is the only place options are read from.
+ * The numbered lines inside one question's `- Options:` field, which is the only place options are read from.
  */
 export function optionTexts(lines: readonly string[]): string[] {
 	const start = lines.findIndex((line) => OPTION_FIELD_HEAD.test(line));
 	if (start < 0) return [];
 	const found: string[] = [];
 	for (const line of lines.slice(start + 1)) {
-		// The next field or the next question closes the list: a numbered line under `- 判断材料:` is a piece
+		// The next field or the next question closes the list: a numbered line under `- Facts:` is a piece
 		// of evidence, not an option to choose (design Decision 5).
 		if (ITEM_HEADING.test(line) || FIELD_HEAD.test(line)) break;
 		const text = OPTION_LINE.exec(line)?.[1];
@@ -216,16 +216,48 @@ function parseOption(text: string): { name: string; description: string } | unde
 }
 
 /** The section the questions live in, as the review skill writes it. */
-export const QUESTION_SECTION = "## 利用者の判断事項";
+export const QUESTION_SECTION = "## User Decisions";
 
 /** The section the findings live in, as the review skill writes it. */
-export const FINDING_SECTION = "## 指摘";
+export const FINDING_SECTION = "## Findings";
 
 /** The section the review opens with, quoted first into the run-end digest (spec レビュー要点の内容と順序). */
-export const REVIEW_OVERVIEW_SECTION = "## 総評";
+export const REVIEW_OVERVIEW_SECTION = "## Summary";
 
-/** The verdict that puts a finding in the mechanical list, matched whole so that 「要判断（機械的に決められない）」 stays a decision. */
-const MECHANICAL_VERDICT = "機械的";
+/** The question's own line, one of the field names `sprt-opsx-review-change` writes and this reads. */
+const QUESTION_FIELD = "Question";
+
+/** The facts a decision is weighed on (see {@link QUESTION_FIELD}). */
+const FACTS_FIELD = "Facts";
+
+/** The reviewer's own pick, shown but never pre-selected (see {@link QUESTION_FIELD}). */
+const RECOMMENDATION_FIELD = "Recommendation";
+
+/** What a finding touches (see {@link QUESTION_FIELD}). */
+const TARGET_FIELD = "Target";
+
+/** The one decided fix of a mechanical finding (see {@link QUESTION_FIELD}). */
+const FIX_DIRECTION_FIELD = "Fix direction";
+
+/** The verdict that puts a finding in the mechanical list, matched whole so that `needs decision (…)` stays a decision. */
+const MECHANICAL_VERDICT = "mechanical";
+
+/**
+ * The `- Ruling:` value, cut at either sentence end (design D3).
+ *
+ * `mechanical`, `mechanical。` and `mechanical.` state the same ruling, so the value read here stops at the
+ * first `。` or `.` and a trailing explanation cannot keep a finding out of the mechanical list.
+ */
+const RULING_VALUE = /^[ \t]*-\s*Ruling\s*[:：]\s*([^。.\r\n]+)/u;
+
+/** The ruling of one block, from the first `- Ruling:` line it holds. */
+function ruling(lines: readonly string[]): string {
+	for (const line of lines) {
+		const value = RULING_VALUE.exec(line)?.[1];
+		if (value !== undefined) return value.trim();
+	}
+	return "";
+}
 
 /**
  * What a question holds, as the page shows it and as `paste.js` reads it back.
@@ -238,11 +270,11 @@ export interface ReviewQuestion {
 	readonly id: string;
 	/** The rest of its heading line, which names the finding it was raised for. */
 	readonly title: string;
-	/** The question itself, from `- 問い:`. */
+	/** The question itself, from `- Question:`. */
 	readonly ask: string;
-	/** The facts to weigh, from `- 判断材料:`. May be empty. */
+	/** The facts to weigh, from `- Facts:`. May be empty. */
 	readonly rationale: string;
-	/** The reviewer's recommendation, from `- 推奨:`. Display only, never a pre-selected choice. */
+	/** The reviewer's recommendation, from `- Recommendation:`. Display only, never a pre-selected choice. */
 	readonly recommendation: string;
 	/** The numbered options, empty for a question whose options do not hold the fixed form. */
 	readonly options: readonly { name: string; description: string }[];
@@ -254,9 +286,9 @@ export interface ReviewFinding {
 	readonly id: string;
 	/** The severity from its heading line, before the viewpoint code. */
 	readonly severity: string;
-	/** The `- 対象:` line. */
+	/** The `- Target:` line. */
 	readonly target: string;
-	/** The `- 修正の方向性:` line. */
+	/** The `- Fix direction:` line. */
 	readonly direction: string;
 }
 
@@ -264,7 +296,7 @@ export interface ReviewFinding {
  * The questions of a review report, in the order it wrote them.
  *
  * A heading is the only thing that opens a block; everything else in the section belongs to the block above
- * it. A question whose `- 選択肢:` field carries no numbered line gets no options, and the page then shows
+ * it. A question whose `- Options:` field carries no numbered line gets no options, and the page then shows
  * only its free input — an option list in some other shape is a missing list, not a broken page (spec
  * 選択肢が無い Q は自分の案だけ).
  */
@@ -279,9 +311,9 @@ export function parseReviewQuestions(markdown: string): ReviewQuestion[] {
 		return {
 			id: block.id,
 			title: block.title,
-			ask: held.get("問い") ?? "",
-			rationale: held.get("判断材料") ?? "",
-			recommendation: held.get("推奨") ?? "",
+			ask: held.get(QUESTION_FIELD) ?? "",
+			rationale: held.get(FACTS_FIELD) ?? "",
+			recommendation: held.get(RECOMMENDATION_FIELD) ?? "",
 			options,
 		};
 	});
@@ -290,20 +322,20 @@ export function parseReviewQuestions(markdown: string): ReviewQuestion[] {
 /**
  * The findings whose fix needs no decision.
  *
- * `- 判断:` is the gate and it is matched whole: `機械的` is listed, anything else is not — including a
- * hedged verdict such as `要判断（機械的に決められない）`, which says a human has to choose (spec 判断事項の
- * 質問形式 / 機械的な R-n の一覧).
+ * `- Ruling:` is the gate and it is matched whole: `mechanical` is listed, anything else is not — including a
+ * hedged verdict such as `needs decision (cannot be settled mechanically)`, which says a human has to choose
+ * (spec 判断事項の質問形式 / 機械的な R-n の一覧).
  */
 export function parseMechanicalFindings(markdown: string): ReviewFinding[] {
 	return blocks(markdown, FINDING_SECTION)
-		.filter((block) => (fields(block.lines).get("判断") ?? "") === MECHANICAL_VERDICT)
+		.filter((block) => ruling(block.lines) === MECHANICAL_VERDICT)
 		.map((block) => {
 			const held = fields(block.lines);
 			return {
 				id: block.id,
 				severity: (block.title.split("|")[0] ?? "").trim(),
-				target: held.get("対象") ?? "",
-				direction: held.get("修正の方向性") ?? "",
+				target: held.get(TARGET_FIELD) ?? "",
+				direction: held.get(FIX_DIRECTION_FIELD) ?? "",
 			};
 		});
 }

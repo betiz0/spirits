@@ -166,6 +166,13 @@ test("resource loader options", async () => {
 		"noPromptTemplates",
 		"noSkills",
 	]);
+	// spec `output-language / 子エージェントには出力言語の節を渡さない`: a parent that resolved `ja_JP`
+	// still starts a child with no extension to add that section, and nothing on the way to the child
+	// carries the section or a system prompt of its own.
+	expect(sdk.loaderOptions?.noExtensions).toBe(true);
+	expect(JSON.stringify(sdk.loaderOptions)).not.toContain("spirits_output_language");
+	expect(sdk.createOptions !== undefined && "systemPrompt" in sdk.createOptions).toBe(false);
+	expect(JSON.stringify(sdk.createOptions ?? {})).not.toContain("spirits_output_language");
 });
 
 test("child tools tsrepl only", async () => {

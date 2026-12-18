@@ -10,7 +10,7 @@
  *
  * The composition order is fixed by the spec: the overview section whole, then every question of
  * `parseReviewQuestions` with its ask and its full option list (these are what the person answers, so they
- * are never shortened), then one line per finding of `## 指摘` — ID, severity, problem sentence. Over the
+ * are never shortened), then one line per finding of `## Findings` — ID, severity, problem sentence. Over the
  * character budget the Major and Minor lines collapse into the same merged line the deep verification uses,
  * which keeps every one of their IDs; Blocker lines, the questions, and the overview are never dropped, and
  * a summary still over budget after that one stage goes out uncut (design Decision 6).
@@ -82,9 +82,9 @@ function findingItem(block: ReviewBlock): DigestItem {
 /** One question as the digest shows it: its own heading, its ask, and every option it parsed. */
 function questionBlock(question: ReviewQuestion): string {
 	const lines: string[] = [question.title === "" ? `### [${question.id}]` : `### [${question.id}] ${question.title}`];
-	if (question.ask !== "") lines.push(`- 問い: ${question.ask}`);
+	if (question.ask !== "") lines.push(`- Question: ${question.ask}`);
 	if (question.options.length > 0) {
-		lines.push("- 選択肢:");
+		lines.push("- Options:");
 		question.options.forEach((option, index) => lines.push(`  ${index + 1}. ${option.name}: ${option.description}`));
 	}
 	return lines.join("\n");
@@ -99,7 +99,7 @@ function quoted(markdown: string, section: MarkdownSection): string {
 /**
  * The digest of one review report, or undefined when it cannot be built.
  *
- * Undefined means "no block": a report without the overview section or without `## 指摘` is not a review
+ * Undefined means "no block": a report without the overview section or without `## Findings` is not a review
  * this layer can summarize (spec 節が見つからなければブロックを出さない). Otherwise the composed summary
  * goes out with its over-budget stage applied: the Major and Minor lines replaced by one merged line in
  * {@link digestMergedLine}'s form, and — still over after that — the whole thing uncut.
@@ -107,7 +107,7 @@ function quoted(markdown: string, section: MarkdownSection): string {
 export function buildReviewDigest(answer: string): string | undefined {
 	const doc = sections(answer);
 	const overview = doc.find((section) => section.heading === REVIEW_OVERVIEW_SECTION);
-	// Both anchors or nothing: an answer without the overview section or without `## 指摘` outside a fence
+	// Both anchors or nothing: an answer without the overview section or without `## Findings` outside a fence
 	// is not a review this layer summarizes (spec 節が見つからなければブロックを出さない).
 	if (overview === undefined || !doc.some((section) => section.heading === FINDING_SECTION)) return undefined;
 	const items = blocks(answer, FINDING_SECTION).map(findingItem);

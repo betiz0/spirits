@@ -178,9 +178,9 @@ test("the digest blocks are their own entries under one character budget", () =>
 	expect(VERIFY_REPORT_TRANSCRIPT_HEADING + " <path>" + VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX).toContain(VERIFY_REPORT_TRANSCRIPT_HEADING);
 });
 
-// The digest parses exactly the sections the verification skill's 出力形式 writes: a heading constant that
+// The digest parses exactly the sections the verification skill's Output Format writes: a heading constant that
 // drifted from the skill would silently drop a whole part of every summary, and the asking-verdict word
-// has to stay the one appearing in the SPEC format line (`判断: 決定 / 利用者の判断が要る`).
+// has to stay the one appearing in the SPEC format line (`Ruling: decided / needs user decision`).
 test("the digest reads the skill's own report sections", () => {
 	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-verify-deep/SKILL.md"), "utf8");
 	for (const heading of [
@@ -206,15 +206,15 @@ test("the digest reads the skill's own report sections", () => {
 
 // Merging is the single collapsing stage and it keeps every ID of what it folds, so nothing goes silently
 // missing; the decision-asking verdict has to be the word the deep verification's own format writes after
-// `判断:`, or the digest quietly drops the SPECs a person has to answer (Anchor 6).
+// `Ruling:`, or the digest quietly drops the SPECs a person has to answer (Anchor 6).
 test("the merged digest line keeps ids and the user-decision verdict is the skill's own word", () => {
 	expect(digestMergedLine("WARNING", 3, ["W-1", "W-2", "W-3"])).toBe("- WARNING: 3 件 (W-1, W-2, W-3)");
 	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-verify-deep/SKILL.md"), "utf8");
-	expect(skill).toContain(`判断: 決定 / ${SPEC_VERDICT_USER_DECISION}`);
+	expect(skill).toContain(`Ruling: decided / ${SPEC_VERDICT_USER_DECISION}`);
 });
 
 // The review digest reads its two anchor sections, the problem field, and the two merged severities by
-// these names: a word that drifted from the review skill's 出力形式 would silently drop a whole part of
+// these names: a word that drifted from the review skill's Output Format would silently drop a whole part of
 // every summary (spec opsx-review-digest / レビュー要点の内容と順序).
 test("the review digest reads the review skill's own sections, field, and severities", () => {
 	const skill = readFileSync(join(import.meta.dir, "../src/harness/bundled-skills/sprt-opsx-review-change/SKILL.md"), "utf8");
@@ -229,7 +229,7 @@ test("the review digest reads the review skill's own sections, field, and severi
 	expect(digestMergedLine(REVIEW_DIGEST_MERGED_GROUP, 2, ["R-2", "R-3"])).toBe(`- ${REVIEW_DIGEST_MERGED_GROUP}: 2 件 (R-2, R-3)`);
 });
 
-// `add-failure-patterns`: the report's `### 失敗の型` is located by its exact heading, so a name any
+// `add-failure-patterns`: the report's `### Failure Patterns` is located by its exact heading, so a name any
 // other report or briefing section already owns would let one scan read two sections as one, and a
 // supply section sharing a key with another prompt section would put one mechanism's text in the other's
 // slot. None of the failure-pattern names repeats a heading the deep verification writes or a section
@@ -241,7 +241,7 @@ test("the failure pattern headings collide with no report section, briefing bloc
 	const skillHeadings = skill.split("\n").map((line) => line.trim()).filter((line) => /^#{1,6} /u.test(line));
 	expect(new Set(skillHeadings).size).toBe(skillHeadings.length);
 	// `add-failure-patterns` 4.1: the re-verification template now carries the report's own
-	// `### 失敗の型`, and the unique-heading check above means it sits there exactly once — one real
+	// `### Failure Patterns`, and the unique-heading check above means it sits there exactly once — one real
 	// section per report, template quotes aside (`shared/failure-patterns.ts`). The other failure-pattern
 	// names stay foreign to every skill heading.
 	expect(skillHeadings.filter((line) => line === FAIL_PATTERN_REPORT_SECTION).length).toBe(1);
@@ -265,7 +265,7 @@ test("the failure pattern headings collide with no report section, briefing bloc
 	}
 	// The three failure-pattern headings are three different strings of their own shapes.
 	expect(new Set([FAIL_PATTERN_REPORT_SECTION, FAIL_PATTERN_STEP_HEADING, APPLY_FAIL_PATTERNS_HEADING]).size).toBe(3);
-	expect(FAIL_PATTERN_REPORT_SECTION).toBe("### 失敗の型");
+	expect(FAIL_PATTERN_REPORT_SECTION).toBe("### Failure Patterns");
 	expect(FAIL_PATTERN_STEP_HEADING).toBe("## 失敗の型");
 	expect(APPLY_FAIL_PATTERNS_HEADING).toBe("### Failure patterns");
 	// The supply rides one key that is no other section's key.

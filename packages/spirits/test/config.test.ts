@@ -7,6 +7,7 @@ import {
 	readIntentHtmlListen,
 	readRoutingSettings,
 	readStrongModelSetting,
+	resolveOutputLanguage,
 	resolveRlmChildDurationMs,
 	resolveTodoConfig,
 } from "../src/config.ts";
@@ -203,6 +204,39 @@ test("resolveRlmChildDurationMs は rlm.timeoutMinutes だけを読み、不正�
 	}
 	expect(resolveRlmChildDurationMs({ rlm: { timeoutMinutes: 1 } })).toBe(60000);
 	expect(resolveRlmChildDurationMs({ rlm: { timeoutMinutes: 35791 } })).toBe(2147460000);
+});
+
+// spec `output-language / 出力言語の設定は全体の設定ファイルだけから読む`: 通るのはロケール形式の値だけ。
+// 読み方と未設定の扱いは resolveRlmChildDurationMs と同じで、通知はしない。
+test("resolveOutputLanguage reads only a locale-shaped output.language and drops anything else", () => {
+	expect(resolveOutputLanguage({ output: { language: "ja_JP" } })).toBe("ja_JP");
+	expect(resolveOutputLanguage({ output: { language: "en" } })).toBe("en");
+	expect(resolveOutputLanguage({ output: { language: " en-US " } })).toBe("en-US");
+	expect(resolveOutputLanguage({ output: { language: "zh-Hans-CN" } })).toBe("zh-Hans-CN");
+	const invalidSettings: unknown[] = [
+		{},
+		"not an object",
+		{ output: null },
+		{ output: {} },
+		{ output: "ja_JP" },
+		// 基底言語は 2〜3 文字なので "japanese" は言語名として読まない。
+		{ output: { language: "japanese" } },
+		{ output: { language: 2 } },
+		{ output: { language: true } },
+		{ output: { language: null } },
+		{ output: { language: ["ja_JP"] } },
+		{ output: { language: "" } },
+		{ output: { language: "   " } },
+		// 基底言語 1 文字、部分タグ 8 文字超、記号混入は形式外。
+		{ output: { language: "j" } },
+		{ output: { language: "ja_JP_toolongsubtag" } },
+		{ output: { language: "ja-JP!" } },
+		// プロジェクトの設定ファイルは候補にしない: 渡されるのは全体の設定のオブジェクトだけ。
+		{ language: "ja_JP" },
+	];
+	for (const settings of invalidSettings) {
+		expect(resolveOutputLanguage(settings), JSON.stringify(settings)).toBeUndefined();
+	}
 });
 
 test("reads a provider-qualified strong model setting", () => {

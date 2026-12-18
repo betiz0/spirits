@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — add-output-language</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — add-output-language</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent: add-output-language
+
+## Anchor
+
+1. 同梱スキルを英語にして、利用者が設定した言語で最終出力を書かせ、画面に出る LLM の最終出力を利用者の母語にする。
+2. 決めたこと 1: 4 スキルの SKILL.md と references を訳すだけ。規則、条件、優先順位、数値、例、手順の順序は変えない。足さず、省かない。
+3. 決めたこと 2・3: コードが読む見出し・項目名・値を対応表の英語に固定し、出力テンプレート・読み取り・テストの見本を同時に変える。旧い日本語の見出しは読まない。読み取りは本文が日本語でも英語でも動く。値は全角と半角のコロン、「。」と「.」のどちらでも区切る。
+4. 決めたこと 4: output.language を全体の設定ファイルに足す。ロケール形式。読み方と反映の時機は rlm.timeoutMinutes と同じ(全体のみ・/reload・不正は未設定で通知なし)。
+5. 決めたこと 5: 設定があり en / en_* 以外のとき、before_agent_start でシステムプロンプトに出力言語の節を 1 つ足す(中身は 3 点だけ)。未設定と en / en_* では足さない。
+6. 決めたこと 6: 本文の言語の規則を 5 つの同梱スキルでそろえる。「出力言語の節があればその言語、無ければ change の文書の言語」。sprt-opsx-apply の 1 文もこの形に改める。
+7. 決めたこと 7・8: コード内のモデル向け文は訳さない(スキルの見出し・項目名の名称だけ新英語へ)。capability output-language を新規仕様とし、既存仕様は文字列固定の要件だけを MODIFIED にする。
+8. やらないこと: 固定文言の英訳と多言語化(通知、HTML のボタン・ラベル・案内文、レポート表示ブロックの見出し、TODO パネル、install.sh、failure-patterns.md の見出し)、翻訳の仕組み、自動検出、設定コマンド、プロジェクト側設定、旧見出し互換、openspec 成果物の言語指定、常設検査。
+9. タスクの書き方: 見出し・項目名を変えるグループは定数・読み取り・スキル本文・テスト見本を一緒に入れる。review と verify-deep の「決め方の規則」は同一グループで訳す。git・archive・sync・レビュー/深い検証の実行はタスクに入れない。
+
+## やること・やらないこと
+
+やらないこと(以下は Anchor・やること・完了条件のすべてに優先する):
+- 固定文言の英訳と多言語化: 通知、HTML のボタン・ラベル・案内文、要点や検証レポートの表示ブロックの見出し、TODO パネル、install.sh、openspec/failure-patterns.md の見出し(Anchor 8)
+- 決めたこと 7 を超えるコード内の文の英訳(Anchor 7)
+- 翻訳の仕組み、言語の自動検出、設定用のコマンド、プロジェクト側の設定ファイルでの指定(Anchor 8)
+- OpenSpec の成果物(proposal・specs・design・tasks)の言語の指定(Anchor 8)
+- 旧い日本語の見出しとの互換の仕組み(Anchor 3・8)
+- openspec/ の既存文書、docs/、ソースのコメント、テスト名の英訳。変える見出しを引用している箇所だけ直す(Anchor 8)
+- 日本語の混入を見張る常設の検査(Anchor 8)
+- openspec/changes/translate-product-text-to-english の参照(廃棄済み)
+
+やること:
+- sprt-opsx-intent・sprt-opsx-review-change・sprt-opsx-verify-deep・sprt-architecture-guards の SKILL.md と references を英語に訳す(Anchor 2)
+- コードが読む見出し・項目名・値を対応表の英語に固定し、スキル出力テンプレート・コードの読み取り・テストの見本を同時に変える(Anchor 3)
+- 読み取りを日本語・英語どちらの本文でも動くようにし、値の区切りを全角/半角コロンと「。」/「.」両対応にする(Anchor 3)
+- output.language を全体の設定ファイルから読む。不正値は未設定扱いで通知しない(Anchor 4)
+- 設定があり en / en_* 以外のとき before_agent_start で出力言語の節を 1 つ足す(Anchor 5)
+- 本文の言語の規則を 5 スキルでそろえ、sprt-opsx-apply の 1 文を改め、spirits-apply の「指示文と出力の言語」を MODIFIED にする(Anchor 6)
+- capability output-language の新規仕様と、既存仕様の MODIFIED(Anchor 7)
+
+## 完了条件
+
+- 4 スキルに日本語の文が残っていない(使い捨ての確認で 1 回確かめる)
+- output.language が ja_JP のときシステムプロンプトに出力言語の節があり、未設定と en_US のときは無い
+- 英語の見出しと日本語の本文を持つレビュー報告から、review.html に Q・選択肢・機械的な指摘が載り、要点が出る
+- 英語の見出しと日本語の本文を持つ深い検証の報告から要点が出て、needs user decision の SPEC が問いと選択肢ごと載る。再検証の報告の Failure Patterns が保管に記録される
+- 新しい見出しの intent.md を intent.html で編集し、/spirits-intent-apply で書き戻せる
+- output.language の説明が packages/spirits/README.md の todo.toggleKey を載せている設定の表にある
+- bash scripts/test-clean-env.sh check test と openspec validate add-output-language --strict が通る
+
+## 未決事項
+
+- 対応表に無い見出し・項目名(収集ログ、validate結果、意図からの照合、継ぎ目一覧、観点チェック、集計、verify1 との突き合わせ、修正指示の小節、スキル自身の役割などの各見出し)の訳は design で 1 つに決めて全体でそろえる
+- この change 自身の intent.md は旧い日本語見出しで書く。実装後の新しい読み取りでは解析されないため、そのままにするか新見出しへ書き換えるかは未決
+
+## 依頼の原文
+
+```text
+/skill:openspec-propose add-output-language
+
+## 依頼
+小規模 LLM の精度を上げるため、spirits がモデルに渡す同梱スキルを英語にする。そのうえで、利用者が設定した言語で最終出力を書かせ、画面に出る LLM の最終出力を利用者の母語にする。
+
+## 決めたこと
+1. 同梱スキル sprt-opsx-intent・sprt-opsx-review-change・sprt-opsx-verify-deep・sprt-architecture-guards の SKILL.md と references を英語に訳す(sprt-opsx-apply は英語済み)。訳すだけにして、規則、条件、優先順位、数値、例、手順の順序は変えない。足さず、省かない。
+2. コードが読む見出し・項目名・値は、下の対応表の英語に固定する。スキルの出力テンプレート、コードの読み取り、テストの見本を同時に変える。旧い日本語の見出しは読まない。
+3. 読み取りは、見出しの下の本文が日本語でも英語でも動くようにする。値は全角と半角のコロン、「。」と「.」のどちらでも区切る(verify/digest.ts の DECISION_FIELD は今「。」でしか区切らない)。
+4. 出力言語の設定を足す。キーは全体の設定ファイル(~/.spirits/agent/settings.json)の output.language で、値は ja_JP のようなロケール形式とする。読み方と反映の時機は rlm.timeoutMinutes と同じにする(全体の設定ファイルだけを読む、/reload で反映する、不正な値は未設定として扱い通知しない)。
+5. output.language が設定されていて en / en_* 以外のとき、spirits は before_agent_start でシステムプロンプトに出力言語の節を 1 つ足す。中身は次の 3 点だけとする。
+   - run の最終回答と intent.md の本文は、その言語で書く
+   - 見出し・項目名・ID・パス・コマンド・コードは、スキルに書かれたとおり英語のまま残す
+   - 依頼の原文は書き換えない
+   未設定、または en / en_* のときは節を足さない。
+6. 本文の言語の規則を 5 つの同梱スキルでそろえる。規則は「出力言語の節があればその言語、無ければ change の文書の言語(intent.md は依頼の原文の言語)」とする。sprt-opsx-apply の「Write the text under them in the language of the change's documents.」もこの形に改め、spirits-apply の「指示文と出力の言語」を MODIFIED にする。
+7. コード内のモデル向けの文(ツールの説明、プロンプトの節、エラー、修正用の文のテンプレート)は訳さない。ただし、スキルの見出し・項目名を名前で挙げている箇所は、その名前だけを新しい英語に合わせる。
+8. 仕様には新しい capability output-language を作り、決めたこと 4〜6 と対応表を要件として置く。既存の仕様は、見出しや値を文字列で固定している要件だけを MODIFIED にする。
+
+## 対応表
+- intent.md: やること・やらないこと → In and Out of Scope / 完了条件 → Completion Criteria / 未決事項 → Open Questions / 依頼の原文 → Original Request / Anchor は変えない
+- レビューの節: 指摘 → Findings / 判定に数えない指摘 → Findings Not Counted / 利用者の判断事項 → User Decisions / 総評 → Summary
+- レビューの項目: 対象 → Target / 問題 → Problem / 判断 → Ruling / 修正の方向性 → Fix direction / 問い → Question / 選択肢 → Options / 判断材料 → Facts / 推奨 → Recommendation
+- 判断の値: 機械的 → mechanical / 要判断 → needs decision / 決定 → decided / 利用者の判断が要る → needs user decision
+- 深い検証の節: 判定 → Verdict / 指摘 → Findings / 判定に数えない指摘 → Findings Not Counted / 未検証の項目 → Unverified Items / 次の手順 → Next Steps / 修正指示 → Fix Instructions / 失敗の型 → Failure Patterns
+- 深い検証の冒頭の項目: モード → Mode、値は 通常 → normal / 再検証 → reverification
+表に無い見出しと項目名は、design で訳を 1 つに決めて全体でそろえる。
+
+## やらないこと
+- spirits の固定文言の英訳と多言語化。通知、HTML のボタン・ラベル・案内文、要点や検証レポートの表示ブロックの見出し、TODO パネル、install.sh、openspec/failure-patterns.md の見出しが該当する。今後別に検討する
+- 決めたこと 7 以外のコード内の文の英訳
+- 翻訳の仕組み、言語の自動検出、設定用のコマンド、プロジェクト側の設定ファイルでの指定
+- OpenSpec の成果物(proposal・specs・design・tasks)の言語の指定
+- 旧い日本語の見出しとの互換の仕組み
+- openspec/ の既存文書、docs/、ソースのコメント、テスト名の英訳。変える見出しを引用している箇所だけ直す
+- 日本語の混入を見張る常設の検査
+- openspec/changes/translate-product-text-to-english の参照。廃棄済みとする
+
+## 既にあるもの
+- 見出しの読み取り: shared/markdown-sections.ts(レビュー)、verify/digest.ts(深い検証の要点)、harness/review/html.ts、shared/intent-document.ts と constants.ts の INTENT_SECTION_HEADINGS(intent.md)、shared/failure-patterns.ts(失敗の型の節と「- モード:」)
+- 全体の設定の読み取り: index.ts の readGlobalSettings、config.ts の resolveRlmChildDurationMs
+- システムプロンプトの節の追加: harness/install.ts
+- rlm の子エージェントは spirits 拡張を読み込まないので、出力言語の節は子に届かない
+
+## 完了条件
+- 4 つのスキルに日本語の文が残っていない。使い捨ての確認で 1 回確かめる
+- output.language が ja_JP のときシステムプロンプトに出力言語の節があり、未設定と en_US のときは無い
+- 英語の見出しと日本語の本文を持つレビュー報告から、review.html に Q・選択肢・機械的な指摘が載り、要点が出る
+- 英語の見出しと日本語の本文を持つ深い検証の報告から要点が出て、needs user decision の SPEC が問いと選択肢ごと載る。再検証の報告の Failure Patterns が保管に記録される
+- 新しい見出しの intent.md を intent.html で編集し、/spirits-intent-apply で書き戻せる
+- output.language の説明が、todo.toggleKey を載せている packages/spirits/README.md の設定の表にある
+- bash scripts/test-clean-env.sh check test と openspec validate add-output-language --strict が通る
+
+## タスクの書き方
+- 見出しと項目名を変えるグループには、定数、読み取り、スキル本文、テストの見本を一緒に入れる。sprt-opsx-review-change と sprt-opsx-verify-deep の「決め方の規則」は、テストが 2 つの文の一致を求めているので、同じグループで訳す。
+- git 操作、archive、sync、レビューや深い検証の実行をタスクに入れない。
+```
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Major<div class="where">`design.md` D4、`tasks.md` 1.2</div><div class="fix">対象版の公式 artifact で `/reload` から拡張ファクトリ再実行までの経路を確認し、その根拠を D4 と 1.2 に記録する。（規則4）</div></li>
+      <li><code>R-2</code> — Major<div class="where">`tasks.md` 2.1・2.3</div><div class="fix">2.1 のテスト実行による完了検証を、見本更新を行う 2.3 の後ろへ移し、グループ2の番号を振り直す。（規則4）</div></li>
+      <li><code>R-3</code> — Major<div class="where">`proposal.md` Impact、`design.md` D7、`tasks.md` 3.2</div><div class="fix">「選んだ選択肢」を英訳対象から外し、proposal・design・tasks をスキルが実際に持つ項目名だけの変更にそろえる。（規則1）</div></li>
+      <li><code>R-4</code> — Major<div class="where">`design.md` D2、`tasks.md` 3.3・4.3</div><div class="fix">現行の出力テンプレートに残る未定義の項目名を D2 に追記し、各項目の英訳を一つに固定する。（規則1）</div></li>
+      <li><code>R-5</code> — Major<div class="where">`specs/output-language/spec.md`「要点が英語の節から作られる」</div><div class="fix">GIVEN に本文を持つ `### Fix Instructions` が存在する条件を明記する。（規則2）</div></li>
+      <li><code>R-6</code> — Minor<div class="where">`design.md` D7、`tasks.md` 4.2</div><div class="fix">`NAMES_USAGE` が引用する報告側の節名だけを `Failure Patterns` に合わせる作業を D7 と 4.2 に含める。供給文の本文と保管側の見出しは変えない。（規則1）</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## 収集ログ
+
+- 対象: `add-output-language`
+- OpenSpec: `2.4.1`（審査基準は `1.11.0`）
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/add-output-language/`
+- `skip_specs` / `retire_capabilities`: ともに指定なし
+- `openspec/config.yaml`: context・rules あり。審査基準に反映。
+- 規約正本: `docs/architecture/convention-registry.md`
+
+| コマンド | 結果 |
+|---|---|
+| `openspec --version` | 2.4.1 |
+| `openspec status --change add-output-language --json` | 全計画成果物が done |
+| `openspec validate add-output-language --strict` | 成功 |
+| `openspec list --json` | active change は対象だけ。0/21 タスク完了 |
+| `git log` / `ls -l` | Git 履歴なし。更新日時を取得 |
+
+成果物の依存関係は proposal → specs・design → tasks。すべて揃っている。
+
+**確認したファイル**
+
+- change 配下の `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、`review.html`
+- 以下の delta spec と対応する現行 spec
+
+| capability | 種別 | 要件数 | Scenario 数 |
+|---|---|---:|---:|
+| output-language | ADDED | 10 | 26 |
+| opsx-intent | MODIFIED | 4 | 13 |
+| sprt-opsx-review-change | MODIFIED | 10 | 44 |
+| opsx-review-digest | MODIFIED | 2 | 6 |
+| opsx-review-html | MODIFIED | 1 | 3 |
+| sprt-opsx-verify-deep | MODIFIED | 15 | 70 |
+| verification-report-saving | MODIFIED | 1 | 7 |
+| failure-patterns | MODIFIED | 1 | 6 |
+| spirits-apply | MODIFIED | 1 | 2 |
+
+現行 spec が存在しないパスは `openspec/specs/output-language/spec.md` のみ。新規 capability のため正常。
+
+**既存実装の確認**
+
+`packages/spirits/` 配下を対象に、以下を確認した。
+
+- `src/{index,config,constants}.ts`
+- `src/shared/{markdown-sections,intent-document,failure-patterns}.ts`
+- `src/harness/install.ts`、`src/harness/{intent,review,bundled-skills}/` 配下
+- `src/verify/{digest,register,transcript,prompt}.ts`
+- `src/rlm/spawn.ts`、`src/commands/{intent-apply,apply-prompt,settings-store}.ts`
+- `test/` 配下の設定、スキル、intent、レビュー、検証、失敗の型、rlm 関連テストとフィクスチャ
+- `packages/spirits/README.md`
+
+探索語: `output.language`、`resolveRlmChildDurationMs`、`before_agent_start`、`INTENT_SECTION_HEADINGS`、`DECISION_FIELD`、`FAIL_PATTERN_REPORT_SECTION`、`選んだ選択肢`、`機械的`、`再検証`、`d-verify1`、`language of the change` など。
+
+**更新順**（2026-12-18、最終更新日時）
+
+1. 02:09〜02:12 — output-language・opsx-review-digest・sprt-opsx-review-change
+2. 02:14 — intent.html
+3. 02:55 — intent.md
+4. 03:04 — opsx-intent・sprt-opsx-verify-deep・failure-patterns
+5. 03:09 — review.html
+6. 03:55 — proposal・spirits-apply・verification-report-saving → design → tasks
+7. 03:56 — opsx-review-html
+
+更新順だけでは判定せず、内容を照合した。
+
+## validate結果
+
+報告なし。終了コード 0。
+
+```text
+Change 'add-output-language' is valid
+```
+
+ERROR・WARNING・INFO はいずれもなし。
+
+## 意図からの照合
+
+- 原文 → Anchor 1〜9、やること、完了条件: 辿れる。
+- intent → proposal: 翻訳、語彙固定、設定、プロンプト、本文言語、仕様変更は辿れる。
+- 旧見出しの非互換: 原文で承認済み。追加判断は不要。
+- 範囲外: R-3 の修正用テンプレートの項目名。
+- 次の候補: なし。
+- 行数: **35 / 60 行**。上限超過なし。
+
+この change 自身の旧見出しの `intent.md` を移行するかという未決事項は、旧見出し互換を設けない決定と既存文書を翻訳しない指定から、現状維持で処理できる。実装開始を止める問いではない。
+
+## 継ぎ目一覧
+
+なし。
+
+`resolveOutputLanguage` は既存の設定解決モジュールへの処理追加、`spirits_output_language` は既存のプロンプト節登録経路への追加である。新しいモジュール境界、実装切替用の抽象型、登録 API、外部依存、ホスト変更は導入しない。
+
+`entry → shared`、`entry → harness`、`harness → shared`、`verify → shared` は現行の `ARCH-SPIRITS-LAYER` の許可範囲内。新たな共通化や予定された処理の重複も認めない。
+
+## 指摘
+
+### [R-1] Major | C5・D3
+
+- 対象: `design.md` D4、`tasks.md` 1.2
+- 問題: `/reload` による設定反映を仕様で要求しているが、検証は拡張ファクトリの再実行で代用している。
+- 根拠: 「ホストの `/reload` がファクトリを再実行するかは D4 のとおり未計測で、ここでは再登録の経路だけを確かめる」
+- 照合先: `specs/output-language/spec.md`「変更は /reload で反映する」、`openspec/config.yaml` の design rules。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 対象版の公式 artifact で `/reload` から拡張ファクトリ再実行までの経路を確認し、その根拠を D4 と 1.2 に記録する。（規則4）
+
+ファクトリの再実行後に設定が変わることと、利用者が `/reload` を実行したときに設定が変わることは別の確認である。実際に反映されないことまでは確認されていないため、Blocker ではない。
+
+### [R-2] Major | D6
+
+- 対象: `tasks.md` 2.1・2.3
+- 問題: 2.1 の完了検証が、後続の 2.3 で更新するテスト見本を前提にしている。
+- 根拠: 2.1 は `bun test test/harness-intent-paste.test.ts test/commands-intent-apply.test.ts` を要求し、2.3 は「意図編集 HTML と `/spirits-intent-apply` の見本を新しい見出しに置き換え」る。
+- 照合先: `packages/spirits/test/harness-intent-paste.test.ts:91-104`、`test/commands-intent-apply.test.ts:59-72`。旧見出しが直接書かれている。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 2.1 のテスト実行による完了検証を、見本更新を行う 2.3 の後ろへ移し、グループ2の番号を振り直す。（規則4）
+
+### [R-3] Major | A5・A6・D5・E2
+
+- 対象: `proposal.md` Impact、`design.md` D7、`tasks.md` 3.2
+- 問題: 修正用テンプレート固有の「選んだ選択肢」まで英訳する計画は、コード内の文を英訳しない指定を超えている。
+- 根拠: D7 は「`- 選んだ選択肢:`」を変更対象としているが、対応するスキルの項目名は不在（探索範囲: 5 スキルの本文、D1・D2、依頼の対応表）。
+- 照合先: `intent.md` Anchor 7・8、依頼の決めたこと7、`packages/spirits/src/harness/review/paste.js:119`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 「選んだ選択肢」を英訳対象から外し、proposal・design・tasks をスキルが実際に持つ項目名だけの変更にそろえる。（規則1）
+
+`Options` はレビュー報告の選択肢一覧であり、利用者が選んだ結果を表すテンプレートのラベルとは異なる。後者の英訳も残す場合は、利用者が intent.html で範囲を改訂してから再レビューする。
+
+### [R-4] Major | A6・D4・E3
+
+- 対象: `design.md` D2、`tasks.md` 3.3・4.3
+- 問題: 対応表に無い項目名の英訳を design で確定する要求に対して、報告テンプレートの一部の訳が未定義である。
+- 根拠: 「表に無い見出しの訳もここで 1 つに決める」。以下の項目の訳は不在（探索範囲: D1・D2 全表）。
+  - レビュー総評: 実装開始、未確認事項
+  - 深い検証の指摘: 場所、満たされていない条件、修正先、要確認
+  - 深い検証の未検証項目: 理由、決着に必要なもの
+- 照合先: `src/harness/bundled-skills/sprt-opsx-review-change/SKILL.md`「3. 出力形式」、`sprt-opsx-verify-deep/SKILL.md:358-394`。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: 現行の出力テンプレートに残る未定義の項目名を D2 に追記し、各項目の英訳を一つに固定する。（規則1）
+
+### [R-5] Major | B4・E3
+
+- 対象: `specs/output-language/spec.md`「要点が英語の節から作られる」
+- 問題: 入力に `### Fix Instructions` が存在する条件が無いのに、その本文が要点末尾に入ることを要求している。
+- 根拠: GIVEN は「`### Verdict` と `### Findings` を持ち」、THEN は「`### Fix Instructions` の本文が末尾に入る」。
+- 照合先: `specs/verification-report-saving/spec.md`「修正指示は元のフェンスごと末尾に出る」、`src/verify/digest.ts` の `buildVerifyDigest`。節が無ければ修正指示を追加しない。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: GIVEN に本文を持つ `### Fix Instructions` が存在する条件を明記する。（規則2）
+
+### [R-6] Minor | A5・D4・E3
+
+- 対象: `design.md` D7、`tasks.md` 4.2
+- 問題: 失敗の型の供給文にある、レポートの節名を直接引用する箇所が変更対象に明記されていない。
+- 根拠: `src/shared/failure-patterns.ts:65` の `NAMES_USAGE` は「この一覧は『失敗の型』の行の型の名前を選ぶときにだけ使い」と案内する。
+- 照合先: `intent.md` Anchor 7、D7 の「名前で挙げている箇所だけ直す」、4.2 の報告側と保管側の区別。
+- 確度: 確認済
+- 判断: 機械的
+- 修正の方向性: `NAMES_USAGE` が引用する報告側の節名だけを `Failure Patterns` に合わせる作業を D7 と 4.2 に含める。供給文の本文と保管側の見出しは変えない。（規則1）
+
+## 判定に数えない指摘
+
+なし。
+
+## 利用者の判断事項
+
+なし。全6件とも依頼の原文、既存仕様、決め方の規則から修正方向が決まる。
+
+## 観点チェック
+
+| 観点 | 問題なし |
+|---|---|
+| A. proposal | A1、A2、A3、A4 |
+| B. specs | B1〜B3、B5〜B13 |
+| C. design | C1〜C4 |
+| D. tasks | D1、D2、D7 |
+| E. 生成経路 | E1 |
+| F. 抽象化と重複 | F1〜F6 |
+
+特に以下を確認した。
+
+- MODIFIED 35 要件すべてで現行 Requirement 見出しが一致し、既存 Scenario の欠落なし。
+- 新規 capability の Purpose は50文字以上。
+- 同一 capability を変更する他の active change なし。
+- 旧見出し非互換の **BREAKING** 表示あり。
+- 23件の ID を検証する見本は、archive 済みの日本語レポートを直接読む計画から、語彙だけを置き換えた見本へ修正済み。
+- 3スキル共通の翻訳後の検査は 4.5 に配置済み。
+- `FAIL_PATTERN_REPORT_SECTION` と保管・供給側の見出しの区別、衝突検査の維持が明記されている。
+- 規約検査や既存テストを弱める計画なし。
+
+## 総評
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | 0件 |
+| Major | 5件（R-1〜R-5） |
+| Minor | 1件（R-6） |
+| 判定に数えない指摘 | 0件 |
+| 要判断 | なし |
+| 継ぎ目 | 0件 |
+| strict validate | PASS |
+| **実装開始** | **YES** |
+
+未確認事項:
+
+- 審査基準と CLI の版が異なる（1.11.0 / 2.4.1）。
+- 公式ホストの `/reload` 経路は未実測（R-1）。
+- 読み取り専用レビューのため、実装・テスト・archive は実行していない。
+
+**`/opsx-apply` を開始可能。** 前回の archive・旧見出しに関する停止要因は解消されている。残る6件は機械的に修正でき、利用者への追加確認は不要。</pre>
+    <script type="application/json" id="review-data">{"changeName":"add-output-language","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Major","target":"`design.md` D4、`tasks.md` 1.2","direction":"対象版の公式 artifact で `/reload` から拡張ファクトリ再実行までの経路を確認し、その根拠を D4 と 1.2 に記録する。（規則4）"},{"id":"R-2","severity":"Major","target":"`tasks.md` 2.1・2.3","direction":"2.1 のテスト実行による完了検証を、見本更新を行う 2.3 の後ろへ移し、グループ2の番号を振り直す。（規則4）"},{"id":"R-3","severity":"Major","target":"`proposal.md` Impact、`design.md` D7、`tasks.md` 3.2","direction":"「選んだ選択肢」を英訳対象から外し、proposal・design・tasks をスキルが実際に持つ項目名だけの変更にそろえる。（規則1）"},{"id":"R-4","severity":"Major","target":"`design.md` D2、`tasks.md` 3.3・4.3","direction":"現行の出力テンプレートに残る未定義の項目名を D2 に追記し、各項目の英訳を一つに固定する。（規則1）"},{"id":"R-5","severity":"Major","target":"`specs/output-language/spec.md`「要点が英語の節から作られる」","direction":"GIVEN に本文を持つ `### Fix Instructions` が存在する条件を明記する。（規則2）"},{"id":"R-6","severity":"Minor","target":"`design.md` D7、`tasks.md` 4.2","direction":"`NAMES_USAGE` が引用する報告側の節名だけを `Failure Patterns` に合わせる作業を D7 と 4.2 に含める。供給文の本文と保管側の見出しは変えない。（規則1）"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- 問い: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- 選んだ選択肢: ${trimmed(option.name)}` : `- 選んだ選択肢: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - 対象: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - 修正の方向性: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

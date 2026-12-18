@@ -6,7 +6,7 @@
  * waits for `agent_settled` of a run that ended without a stop — a `agent_before_settle` is not enough,
  * since the host can still interrupt there and that boundary can continue the run; each held body merges
  * once; and every case the spec
- * keeps out of the store — a run stopped right after its save, an errored run,「なし」, a missing
+ * keeps out of the store — a run stopped right after its save, an errored run, `None`, a missing
  * section, a normal-mode report, the default verification, a `--store` verification — leaves the file
  * byte-identical while the report itself still lands where it always did. A location that stands where
  * the store belongs but opens as no regular file is neither created into nor written over, and the
@@ -168,28 +168,28 @@ const REPORT_CRLF = "CRLF の改行 | apply | 報告が書いた別の避け方 
 const REPORT_NEW = "記録の境界 | propose, apply | レポート保存の瞬間ではなく run 完了境界でマージし、中断と error は保持を落とす | d-verify1.md";
 const REPORT_STOPPED = "中断 run の保持 | apply | この行はどの中断・error 経路でも保管に出てはならない | d-verify1.md";
 
-/** A re-verification report whose real `### 失敗の型` section holds `section`. */
+/** A re-verification report whose real `### Failure Patterns` section holds `section`. */
 function reverify(section: string): string {
 	return [
 		"## Deep Verification Report: beta",
 		"",
-		"- 検証対象: abc..def（未コミット変更: なし）",
-		"- モード: 再検証（前回レポート: d-verify1.md）",
+		"- Verification target: abc..def (uncommitted changes: no)",
+		"- Mode: reverification (previous report: d-verify1.md)",
 		"",
-		"### 判定",
+		"### Verdict",
 		"FAIL",
 		"",
-		"### 失敗の型",
+		"### Failure Patterns",
 		section,
 		"",
-		"### 次の手順",
+		"### Next Steps",
 		"- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する",
 	].join("\n");
 }
 
-/** The same report as a normal-mode run's: the `- モード:` gate keeps its section unread. */
+/** The same report as a normal-mode run's: the `- Mode:` gate keeps its section unread. */
 function normalMode(section: string): string {
-	return reverify(section).replace("- モード: 再検証（前回レポート: d-verify1.md）", "- モード: 通常");
+	return reverify(section).replace("- Mode: reverification (previous report: d-verify1.md)", "- Mode: normal");
 }
 
 // --- the two save routes record (spec 新しい型が行として足される, 既にある型は change 名と日付だけ動く) --
@@ -268,18 +268,18 @@ test("a second verification of the same change leaves the store exactly as the f
 
 // --- the cases that leave the file alone (spec 節が無い・「なし」では変わらない, 記録しない run 群) ----
 
-test("a missing section, a「なし」-only one, and a normal-mode report all leave the store untouched", async () => {
+test("a missing section, a None-only one, and a normal-mode report all leave the store untouched", async () => {
 	const s = await setup();
 	await writeFile(s.store, SEED, "utf8");
-	// (a) An auto-saved deep report without any `### 失敗の型`.
+	// (a) An auto-saved deep report without any `### Failure Patterns`.
 	await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
 	await runEnded(s, [answer({ type: "text", text: "# Deep report\n\n- verdict: PASS\n" })]);
 	await settleBoundary(s);
-	// (b) A re-verification whose section says「なし」.
+	// (b) A re-verification whose section says `None`.
 	await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
-	await runEnded(s, [answer({ type: "text", text: reverify("なし") })]);
+	await runEnded(s, [answer({ type: "text", text: reverify("None") })]);
 	await settleBoundary(s);
-	// (c) A report shaped like a re-verification but headed 通常: its real rows stay unread.
+	// (c) A report shaped like a re-verification but headed normal: its real rows stay unread.
 	await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
 	await runEnded(s, [answer({ type: "text", text: normalMode([`- ${REPORT_CRLF}`, `- ${REPORT_NEW}`].join("\n")) })]);
 	await settleBoundary(s);

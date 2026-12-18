@@ -6,7 +6,7 @@
  * review, and apply steps take the supply section (name + avoidance + three cautions), the deep
  * verification takes a names-only list for pattern naming, the `/spirits-apply` briefing puts its own
  * English-headed block into the fixed part (`commands/apply-prompt.ts`, design Decision 3), and
- * `verify/register.ts` merges a saved re-verification report's `### 失敗の型` lines back into the store
+ * `verify/register.ts` merges a saved re-verification report's `### Failure Patterns` lines back into the store
  * (spec `failure-patterns`). The three step layers and the verify layer are siblings
  * (`docs/architecture/convention-registry.md` / `registry:layers`), so the rules that all of them
  * apply — the ` | ` line form, the merge, the 10-then-5 selection — live here once.
@@ -87,7 +87,7 @@ export interface StoredFailurePattern {
 	readonly date: string;
 }
 
-/** One line of a re-verification report's `### 失敗の型` section: a stored row without changes and date. */
+/** One line of a re-verification report's `### Failure Patterns` section: a stored row without changes and date. */
 export interface ReportedFailurePattern {
 	readonly name: string;
 	readonly stages: readonly FailurePatternStage[];
@@ -210,12 +210,12 @@ function headLines(markdown: string): string[] {
 	return head;
 }
 
-/** Whether the report was written by a re-verification run, read off the header's `- モード:` value alone. */
+/** Whether the report was written by a re-verification run, read off the header's `- Mode:` value alone. */
 function isReverificationReport(markdown: string): boolean {
-	return (fields(headLines(markdown)).get("モード") ?? "").startsWith("再検証");
+	return (fields(headLines(markdown)).get("Mode") ?? "").startsWith("reverification");
 }
 
-/** The lines of the real `### 失敗の型` section, its heading excluded, fenced content dropped. */
+/** The lines of the real `### Failure Patterns` section, its heading excluded, fenced content dropped. */
 function failureSectionLines(markdown: string): string[] {
 	const lines: string[] = [];
 	let inside = false;
@@ -232,11 +232,11 @@ function failureSectionLines(markdown: string): string[] {
 /**
  * The pattern lines a re-verification report actually contains.
  *
- * Nothing for a normal-mode report and nothing for a report whose `- モード:` the header does not hold,
+ * Nothing for a normal-mode report and nothing for a report whose `- Mode:` the header does not hold,
  * because recording is gated on re-verification before it looks at any section (spec 節が無い・「なし」では変わらない).
- * What it does read is the real section only: `### 失敗の型` quoted inside a fenced template copy is
- * content, and so is one under `### verify1 との突き合わせ` (spec 模板引用の見出しと行は記録しない). A
- * line in the section that is not in the four-field form — including「なし」— carries nothing.
+ * What it does read is the real section only: `### Failure Patterns` quoted inside a fenced template copy
+ * is content, and so is one under `### Comparison with verify1` (spec 模板引用の見出しと行は記録しない). A
+ * line in the section that is not in the four-field form — including `None` — carries nothing.
  */
 export function readReportedFailurePatterns(markdown: string): ReportedFailurePattern[] {
 	if (!isReverificationReport(markdown)) return [];

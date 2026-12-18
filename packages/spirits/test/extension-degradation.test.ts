@@ -12,7 +12,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { asExtensionApi, customEntry, fakeBeforeAgentStartEvent, fakeModel, fakeSourceInfo, fakeSystemPromptOptions, hostEventRegistrar, nextEntryId, slashCommandInfo, withoutEvent } from "./host/fake-pi.ts";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
 import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, ENV_OPENSPEC_DISABLED, INTENT_HTML_FILE_NAME, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
@@ -20,6 +20,7 @@ import { OPENSPEC_DETECTION_SLOT } from "../src/harness/openspec/detect.ts";
 import { TODO_ENTRY_TYPE } from "../src/todo/state.ts";
 import { MANAGE_TODOS_TOOL_NAME } from "../src/todo/tool.ts";
 import spiritsExtension, { fallbackRoutingPhase } from "../src/index.ts";
+import { projectSettingsPath } from "../src/commands/settings-store.ts";
 import { createChildModelResolver } from "../src/routing/child.ts";
 import { registerDualModelRouting } from "../src/routing/register.ts";
 import { AUTO_SELECTION, fakeCatalog, FakePi, fakeToolContext, makeCustomEntry, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
@@ -732,6 +733,71 @@ test("a skill the intent layer cannot read leaves the other prompt layers workin
 		expect(event.systemPromptOptions.sections.spirits).toBeDefined();
 		expect(event.systemPromptOptions.sections.spirits_intent).toBeUndefined();
 		expect(pi.errors).toEqual([]);
+	});
+});
+
+/** The output language section the loaded extension answers with on the next request, with its notices. */
+async function outputLanguageSection(
+	pi: FakePi,
+	cwd: string | undefined = undefined,
+): Promise<{ section: string | undefined; notices: string[] }> {
+	const { ctx, notices } = fakeCatalog({ cwd });
+	if (cwd !== undefined) await pi.fire("session_start", { reason: "startup" }, ctx);
+	const event = fakeBeforeAgentStartEvent({
+		prompt: "",
+		messageType: "user",
+		systemPromptOptions: fakeSystemPromptOptions({ sections: {}, cwd: "/work" }),
+	});
+	await pi.fire("before_agent_start", event, ctx);
+	return { section: event.systemPromptOptions.sections.spirits_output_language, notices };
+}
+
+// spec `output-language / 出力言語の節を足す条件` and `不正な値は未設定として扱う`: the entry resolves the
+// global file once and hands the harness the value, so an English locale and a value that does not read
+// cost the section, and the unreadable one says nothing.
+for (const [language, expected] of [
+	["ja_JP", true],
+	["en_US", false],
+	["en", false],
+	["japanese", false],
+] as const) {
+	test(`the global output.language ${language} ${expected ? "adds" : "leaves out"} the output language section`, async () => {
+		await withSettingsDir(JSON.stringify({ output: { language } }), async (pi) => {
+			const { section, notices } = await outputLanguageSection(pi);
+			expect(section === undefined, String(section)).toBe(!expected);
+			if (expected) expect(section).toContain(language);
+			// A value spirits cannot read is not a failure the user hears about.
+			expect(notices.filter((notice) => notice.toLowerCase().includes("output"))).toEqual([]);
+		});
+	});
+}
+
+// spec `output-language / プロジェクトの設定ファイルは候補にしない`: the same key under the session's
+// `.spirits/settings.json` is not a candidate, because the entry reads only the global file per load.
+test("output.language in the project settings file adds no section", async () => {
+	await withSettingsDir(undefined, async (pi, agentDir) => {
+		const projectDir = join(agentDir, "project");
+		await mkdir(dirname(projectSettingsPath(projectDir)), { recursive: true });
+		await writeFile(projectSettingsPath(projectDir), JSON.stringify({ output: { language: "ja_JP" } }), "utf-8");
+		const { section } = await outputLanguageSection(pi, projectDir);
+		expect(section).toBeUndefined();
+	});
+});
+
+// spec `output-language / 変更は /reload で反映する`: a load that started without the key keeps answering
+// without the section after the file is written, and the load a re-run of the factory makes adds it.
+test("an output.language written after the load lands on the next load", async () => {
+	await withSettingsDir(undefined, async (pi, agentDir) => {
+		expect((await outputLanguageSection(pi)).section).toBeUndefined();
+		await writeFile(join(agentDir, SETTINGS_FILE_NAME), JSON.stringify({ output: { language: "ja_JP" } }), "utf-8");
+		// The same registration reads nothing: the section is the value the load decided.
+		expect((await outputLanguageSection(pi)).section).toBeUndefined();
+
+		const reloaded = new FakePi();
+		expect(() => spiritsExtension(asExtensionApi(reloaded))).not.toThrow();
+		const after = await outputLanguageSection(reloaded);
+		expect(after.section).toContain("ja_JP");
+		expect(after.notices.filter((notice) => notice.toLowerCase().includes("output"))).toEqual([]);
 	});
 });
 

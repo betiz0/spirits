@@ -153,6 +153,16 @@ export const SETTINGS_KEY_RLM = "rlm";
  */
 export const SETTINGS_KEY_RLM_TIMEOUT_MINUTES = "timeoutMinutes";
 
+/** Settings key holding the language settings. pi keeps the key because it keeps unknown keys. */
+export const SETTINGS_KEY_OUTPUT = "output";
+
+/**
+ * Settings key under SETTINGS_KEY_OUTPUT holding the language the model writes its final answer in,
+ * spelled as a locale tag such as `ja_JP`. A value outside that form leaves the language unset
+ * (config.ts `resolveOutputLanguage`).
+ */
+export const SETTINGS_KEY_OUTPUT_LANGUAGE = "language";
+
 /** File `note()` appends to. Also the only file whose excerpt is taken from the tail. */
 export const MEMORY_NOTES_FILE_NAME = "notes.md";
 
@@ -1528,14 +1538,14 @@ export const INTENT_HTML_FILE_NAME = "intent.html";
  */
 export const INTENT_SECTION_HEADINGS: readonly string[] = [
 	"## Anchor",
-	"## やること・やらないこと",
-	"## 完了条件",
-	"## 未決事項",
-	"## 依頼の原文",
+	"## In and Out of Scope",
+	"## Completion Criteria",
+	"## Open Questions",
+	"## Original Request",
 ];
 
 /** The heading of the section nobody edits: the request as it was asked ({@link INTENT_SECTION_HEADINGS}). */
-export const INTENT_REQUEST_HEADING = "## 依頼の原文";
+export const INTENT_REQUEST_HEADING = "## Original Request";
 
 /**
  * The label of the one field that adds to the request instead of editing it.
@@ -1640,7 +1650,7 @@ export const INTENT_APPLY_WRITE_REASON =
 
 /** Sent when the payload's five headings are missing, repeated, or out of order. */
 export const INTENT_APPLY_HEADINGS_REASON =
-	"spirits: the intent edit payload does not hold the five intent headings in order (Anchor, やること・やらないこと, 完了条件, 未決事項, 依頼の原文).";
+	"spirits: the intent edit payload does not hold the five intent headings in order (Anchor, In and Out of Scope, Completion Criteria, Open Questions, Original Request).";
 
 /**
  * Sent when the payload's request section is not the one on disk, with at most one appended fence.
@@ -1777,7 +1787,7 @@ export const VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX = "（展開操作で全�
  *
  * Neither the block's heading line nor its saved-path text is counted — an absolute path and a change name
  * would make the budget depend on where a file sits — and the deep verification also excludes the body of
- * `### 修正指示`, which goes past the budget whole because it is a paste target (design Decision 6).
+ * `### Fix Instructions`, which goes past the budget whole because it is a paste target (design Decision 6).
  */
 export const DIGEST_CHAR_BUDGET = 2500;
 
@@ -1794,32 +1804,32 @@ export function digestMergedLine(group: string, count: number, ids: readonly str
 
 /**
  * The section headings of the deep verification report the digest reads, as the verification skill's
- * 出力形式 writes them.
+ * Output Format writes them.
  *
  * They are the parser's whole vocabulary for a verification report: a section the report does not write
  * costs its digest part, and only {@link VERIFY_REPORT_HEADING_VERDICT} and
  * {@link VERIFY_REPORT_HEADING_FINDINGS} missing at all is severe enough to keep the block at the full text
  * (spec 深い検証の run 終端ブロックは要点を描く / 節が見つからなければ全文).
  */
-export const VERIFY_REPORT_HEADING_VERDICT = "### 判定";
+export const VERIFY_REPORT_HEADING_VERDICT = "### Verdict";
 
 /** The section the severity groups live in. */
-export const VERIFY_REPORT_HEADING_FINDINGS = "### 指摘";
+export const VERIFY_REPORT_HEADING_FINDINGS = "### Findings";
 
 /** The section of the items the verdict does not count; its name is also the digest's count label. */
-export const VERIFY_REPORT_NOT_COUNTED_NAME = "判定に数えない指摘";
+export const VERIFY_REPORT_NOT_COUNTED_NAME = "Findings Not Counted";
 
 /** {@link VERIFY_REPORT_NOT_COUNTED_NAME} as the report writes it. */
 export const VERIFY_REPORT_HEADING_NOT_COUNTED = `### ${VERIFY_REPORT_NOT_COUNTED_NAME}`;
 
 /** The section of verifications the environment refused; its items are listed with the findings. */
-export const VERIFY_REPORT_HEADING_UNVERIFIED = "### 未検証の項目";
+export const VERIFY_REPORT_HEADING_UNVERIFIED = "### Unverified Items";
 
 /** The section quoted into the digest as it stands, next-to-last. */
-export const VERIFY_REPORT_HEADING_NEXT_STEPS = "### 次の手順";
+export const VERIFY_REPORT_HEADING_NEXT_STEPS = "### Next Steps";
 
 /** The section whose whole body — the `~~~text` fence included — ends the digest, outside the budget. */
-export const VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS = "### 修正指示";
+export const VERIFY_REPORT_HEADING_FIX_INSTRUCTIONS = "### Fix Instructions";
 
 /**
  * The severity groups under {@link VERIFY_REPORT_HEADING_FINDINGS}, named as the report writes them.
@@ -1839,13 +1849,13 @@ export const VERIFY_REPORT_SEVERITY_SPEC = "SPEC";
 export const VERIFY_REPORT_SEVERITY_SUGGESTION = "SUGGESTION";
 
 /**
- * The SPEC verdict that asks for a human decision, matched whole after `判断:`.
+ * The SPEC verdict that asks for a human decision, matched whole after `Ruling:`.
  *
  * A SPEC entry carrying it is quoted into the deep verification's digest with its question and option lines
  * as written (spec 判断が要る SPEC は省略しない); the review report spells the same idea in other words and
  * its questions are read by section heading, not by this one.
  */
-export const SPEC_VERDICT_USER_DECISION = "利用者の判断が要る";
+export const SPEC_VERDICT_USER_DECISION = "needs user decision";
 
 /**
  * The severities the review digest collapses when it is over budget.
@@ -1864,7 +1874,7 @@ export const REVIEW_SEVERITY_MINOR = "Minor";
 export const REVIEW_DIGEST_MERGED_GROUP = "Major・Minor";
 
 /** The finding field the review digest quotes as the item's summary; without it the line is the ID alone. */
-export const REVIEW_FINDING_PROBLEM_FIELD = "問題";
+export const REVIEW_FINDING_PROBLEM_FIELD = "Problem";
 
 // ---------------------------------------------------------------------------
 // Failure patterns (`add-failure-patterns`)
@@ -1884,10 +1894,10 @@ export const FAIL_PATTERNS_FILE_NAME = "failure-patterns.md";
 /**
  * The section a re-verification report writes its confirmed failure patterns into.
  *
- * Real sections only: a `### 失敗の型` quoted inside a fenced template copy is content, the same rule
- * the review scan applies to a quoted `## 指摘` (`shared/markdown-sections.ts`).
+ * Real sections only: a `### Failure Patterns` quoted inside a fenced template copy is content, the same
+ * rule the review scan applies to a quoted `## Findings` (`shared/markdown-sections.ts`).
  */
-export const FAIL_PATTERN_REPORT_SECTION = "### 失敗の型";
+export const FAIL_PATTERN_REPORT_SECTION = "### Failure Patterns";
 
 /**
  * The system-prompt section key the failure-pattern supply rides in.

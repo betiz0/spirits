@@ -56,7 +56,7 @@ End the run with a message that has these headings in this order. Keep a heading
 ### Remaining issues
 ```
 
-- Keep the headings exactly as shown. Write the text under them in the language of the change's documents.
+- Keep the headings exactly as shown. Write the text under every heading you produce in the language named by the `spirits_output_language` section when the system prompt carries one, and in the language of the change's documents otherwise (`intent.md` in the language of the original request).
 - Keep the text under each heading short, within about 320 characters; anything longer is cut off. Put long explanations in a file and leave only the conclusion here.
 - Under "Deviations from design", list only deviations that keep the specified behavior and the scope. Anything else is a reason to stop the task.
 - Under "Interfaces for later chunks", name the new functions, types, and file paths.

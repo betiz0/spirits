@@ -74,7 +74,7 @@ export function sha256Of(content: string): string {
  * fenced example would split into sections that its author never wrote (design Decision 6), and the order
  * check `/spirits-intent-apply` runs would refuse a good payload.
  *
- * A heading is recognised by its whole line matching the template, so a deeper heading (`### 完了条件`)
+ * A heading is recognised by its whole line matching the template, so a deeper heading (`### Completion Criteria`)
  * and a line that merely mentions one stay content too. Sections nobody wrote are simply absent: the
  * caller decides what a missing section costs.
  */

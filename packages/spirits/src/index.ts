@@ -34,6 +34,7 @@ import { createRoleSettingsReader } from "./commands/role-settings.ts";
 import {
 	loadConfig,
 	readRoutingSettings,
+	resolveOutputLanguage,
 	resolveRlmChildDurationMs,
 	resolveTodoConfig,
 } from "./config.ts";
@@ -410,8 +411,9 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 		}),
 	);
 
-	// One read of the global settings file for this load, shared by the `rlm` duration limit below and
-	// the TODO config further down: neither re-reads, so an edit lands on the next `/reload`.
+	// One read of the global settings file for this load, shared by the `rlm` duration limit below, the
+	// output language of the harness's prompt section, and the TODO config further down: none of them
+	// re-reads, so an edit lands on the next `/reload`.
 	const globalSettings = readGlobalSettings();
 	const rlm = createRlmHostFn({
 		pi,
@@ -424,7 +426,12 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 			readSettings: roleSettings.readRouting,
 		}),
 	});
-	const harnessHostFns = registerContinualHarness(pi, { agentDir: getAgentDir() });
+	// The output language reaches the harness as a resolved value, not as a reader: the harness keeps no
+	// route to a settings file, so the section a request gets is the one this load decided (design D4).
+	const harnessHostFns = registerContinualHarness(pi, {
+		agentDir: getAgentDir(),
+		outputLanguage: resolveOutputLanguage(globalSettings),
+	});
 	registerBundledSkills(pi, { agentDir: getAgentDir() });
 	// The OpenSpec layer's one gate: the resolved config decides for detection, the prompt supply, and the
 	// setup offer together, so a handler added to this layer later cannot be registered past the switch

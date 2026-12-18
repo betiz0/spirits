@@ -67,7 +67,7 @@ test("a chosen option makes a text whose first line is the command and the chang
 	expect(text).toContain("- 対応: R-3");
 	// The option's own description travels with its name, so the update step acts without opening the
 	// review again (spec 修正用の文が伝える内容).
-	expect(text).toContain("- 選んだ選択肢: 既存の待ち受けを共用する — 新しいポートを増やさない");
+	expect(text).toContain("- Chosen option: 既存の待ち受けを共用する — 新しいポートを増やさない");
 	// Nothing that was left empty became a section of its own.
 	expect(text).not.toContain(`- ${REVIEW_SUPPLEMENT_LABEL}:`);
 	expect(text).not.toContain(`${REVIEW_GLOBAL_INSTRUCTION_LABEL}\n`);
@@ -80,7 +80,7 @@ test("a supplement rides along with the chosen option", () => {
 
 	expect(text.text).toContain(`- ${REVIEW_SUPPLEMENT_LABEL}:`);
 	expect(text.text).toContain("まず Q-2 も同じ形で");
-	expect(text.text).toContain("- 選んだ選択肢: 対象外にする");
+	expect(text.text).toContain("- Chosen option: 対象外にする");
 });
 
 test("the chosen \"自分の案\" is quoted, fenced longer than any backtick run it holds", () => {
@@ -102,7 +102,7 @@ test("picking an option after typing an idea drops the typed idea from the text"
 		questions: [{ ...answered(1), ownIdea: "前に書いた自分の案", supplement: "補足だけ" }],
 	}) as { text: string };
 
-	expect(text.text).toContain("- 選んだ選択肢: 対象外にする");
+	expect(text.text).toContain("- Chosen option: 対象外にする");
 	expect(text.text).not.toContain("前に書いた自分の案");
 	expect(text.text).not.toContain(`- ${REVIEW_OWN_IDEA_LABEL}:`);
 	// The supplement still belongs to the answer, and a question nobody touched stays out of it.
@@ -140,8 +140,8 @@ test("a mechanical finding carries its target and its direction", () => {
 
 	expect(text.text).toContain(REVIEW_TEMPLATE_MECHANICAL_HEADING);
 	expect(text.text).toContain("- R-1 (Major)");
-	expect(text.text).toContain("  - 対象: specs/opsx-review-html/spec.md");
-	expect(text.text).toContain("  - 修正の方向性: Scenario の見出しを #### にする");
+	expect(text.text).toContain("  - Target: specs/opsx-review-html/spec.md");
+	expect(text.text).toContain("  - Fix direction: Scenario の見出しを #### にする");
 	expect(text.text).toContain("- R-2 (Minor)");
 });
 

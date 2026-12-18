@@ -38,6 +38,7 @@ import {
 	FIXTURE_OPTIONED,
 	FIXTURE_OVERVIEW_LINES,
 	INTENT_FIXTURE,
+	LEGACY_JAPANESE_FIXTURE,
 	NESTED_FENCE_FIXTURE,
 	REVIEW_FIXTURE,
 } from "./review-fixtures.ts";
@@ -149,8 +150,8 @@ test("a heading quoted inside a fence is neither a question nor a finding", () =
 });
 
 // The claim is the scope rule written into the name: a numbered line counts as an option only inside the
-// question's `- 選択肢:` field, so the two under `- 参考:` below it are not options of Q-1.
-test("numbered lines outside the - 選択肢: field are not options", () => {
+// question's `- Options:` field, so the two under `- Reference:` below it are not options of Q-1.
+test("numbered lines outside the - Options: field are not options", () => {
 	const questions = parseReviewQuestions(REVIEW_FIXTURE);
 
 	expect(questions.find((question) => question.id === "Q-1")?.options).toEqual(FIXTURE_OPTIONED[0]?.options);
@@ -166,6 +167,85 @@ test("a hedged verdict is a decision, not a mechanical finding", () => {
 	expect(list).not.toContain("R-3");
 	// The finding is not lost either: the whole report at the bottom carries it.
 	expect(page()).toContain("### [R-3] Minor | B6");
+});
+
+// spec `output-language` / 本文の言語と値の区切りによらず読む: the headings are the English ones the skill
+// writes and the text under them is the language the run answered in — every field of {@link REVIEW_FIXTURE}
+// holds Japanese — so the page has to show the ask, the options, the facts and the recommendation whole.
+test("English headings over a Japanese body give the questions, their options and the mechanical list", () => {
+	const first = parseReviewQuestions(REVIEW_FIXTURE)[0];
+	if (first === undefined) throw new Error("the fixture holds no question");
+	expect(first.ask).toBe("配信をレビューでも起こすか");
+	expect(first.rationale).toBe("既定の待ち受けは 0.0.0.0 で、意図とは別の起動元になる");
+	expect(first.recommendation).toBe("既存の待ち受けを共用する");
+	expect(first.options.map((option) => option.name)).toEqual(["既存の待ち受けを共用する", "対象外にする"]);
+
+	const html = page();
+	expect(html).toContain('<fieldset data-question="Q-1">');
+	expect(html).toContain(FIXTURE_MECHANICAL.target);
+	expect(html).toContain(FIXTURE_MECHANICAL.direction);
+});
+
+// spec `output-language` / 全角と半角のどちらのコロンでも読む: a report written by hand mixes the two, and a
+// field with a full-width colon is the same field rather than prose under the question.
+test("a half-width and a full-width colon state the same field", () => {
+	const report = [
+		"## User Decisions",
+		"",
+		"### [Q-1] R-1",
+		"- Question: 半角コロンでの問い",
+		"",
+		"### [Q-2] R-2",
+		"- Question：全角コロンでの問い",
+		"- Facts：全角のコロンの判断材料",
+		"- Recommendation：全角のコロンの推奨",
+		"- Options：",
+		"  1. あい: 説明",
+		"",
+	].join("\n");
+
+	const questions = parseReviewQuestions(report);
+	expect(questions.map((question) => question.ask)).toEqual(["半角コロンでの問い", "全角コロンでの問い"]);
+	expect(questions[1]?.rationale).toBe("全角のコロンの判断材料");
+	expect(questions[1]?.recommendation).toBe("全角のコロンの推奨");
+	expect(questions[1]?.options.map((option) => option.name)).toEqual(["あい"]);
+});
+
+// Both sentence ends close a value, so `- Ruling: mechanical.` keeps its finding in the list while a hedged
+// ruling stays out (design Decision D3).
+test("either sentence end closes a ruling value", () => {
+	const report = [
+		"## Findings",
+		"",
+		"### [R-1] Major | B6",
+		"- Ruling: mechanical.",
+		"- Target: a.md",
+		"",
+		"### [R-2] Major | B6",
+		"- Ruling: needs decision。",
+		"- Target: b.md",
+		"",
+		"### [R-3] Major | B6",
+		"- Ruling: mechanical。 and the reason it was decided",
+		"- Target: c.md",
+		"",
+	].join("\n");
+
+	expect(parseMechanicalFindings(report).map((finding) => finding.id)).toEqual(["R-1", "R-3"]);
+});
+
+// spec `output-language` / 旧い日本語の見出しは読まない: the page is still written for such a report — a
+// review that cannot be turned into a page is not a failed run — with no question and no mechanical finding.
+test("the old Japanese headings give no question and no mechanical finding", () => {
+	expect(parseReviewQuestions(LEGACY_JAPANESE_FIXTURE)).toEqual([]);
+	expect(parseMechanicalFindings(LEGACY_JAPANESE_FIXTURE)).toEqual([]);
+
+	const html = renderReviewHtml({ changeName: "add-one", reviewText: LEGACY_JAPANESE_FIXTURE });
+	expect(html).not.toContain("data-question=");
+	expect(html).not.toContain('<ul class="findings">');
+	// Nothing is lost either: the whole report rides at the bottom of the page.
+	expect(html).toContain("### [Q-1] R-1");
+	expect(html).toContain("- 判断: 機械的");
 });
 
 test("a tilde fence inside a backtick fence hides its heading, and the heading after it is read", () => {
@@ -221,7 +301,7 @@ test("a page made beside no intent says so and links nowhere", () => {
 test("a report and an intent holding a closing script tag still round-trip", () => {
 	const tricky = REVIEW_FIXTURE.replace(
 		"### [Q-3] R-2",
-		["### [Q-8] R-2", '- 問い: 閉じタグ </script> と <img src=x onerror=alert(1)> を含む問い', "- 選択肢:", "  1. <b>太字</b> の選択肢: 説明も <script>alert(1)</script> を含む"].join("\n"),
+		["### [Q-8] R-2", '- Question: 閉じタグ </script> と <img src=x onerror=alert(1)> を含む問い', "- Options:", "  1. <b>太字</b> の選択肢: 説明も <script>alert(1)</script> を含む"].join("\n"),
 	) + "\n### [Q-9] 引用外に置いた見出し\n";
 	const html = renderReviewHtml({ changeName: "add-review-html", reviewText: tricky, intentContent: `${INTENT_FIXTURE}\n</script>\n` });
 
@@ -421,7 +501,7 @@ test("the page's own field is the answer only while 「自分の案」 stands ch
 	await Promise.resolve();
 
 	const text = picked.at("output").value;
-	expect(text).toContain(`- 選んだ選択肢: ${String(FIXTURE_OPTIONED[0]?.options[0]?.name ?? "")}`);
+	expect(text).toContain(`- Chosen option: ${String(FIXTURE_OPTIONED[0]?.options[0]?.name ?? "")}`);
 	expect(text).not.toContain("どちらでもない案");
 });
 
@@ -439,7 +519,7 @@ test("a clipboard a local file cannot reach falls back to selecting the whole te
 });
 
 test("with nothing answered and no mechanical finding the page says there is nothing to reflect", async () => {
-	const opened = openPage(renderReviewHtml({ changeName: "add-one", reviewText: "## 利用者の判断事項\n\n### [Q-1] R-1\n- 問い: 答えの無い問い\n" }));
+	const opened = openPage(renderReviewHtml({ changeName: "add-one", reviewText: "## User Decisions\n\n### [Q-1] R-1\n- Question: 答えの無い問い\n" }));
 
 	opened.at("build").fire();
 	await Promise.resolve();
@@ -793,7 +873,7 @@ function digests(pi: FakePi): Array<{ customType: string; data: unknown }> {
 }
 
 // spec opsx-review-digest / 正常終了したレビュー run の終端に要点ブロックを出す. The fixture's answer now
-// carries a `## 総評` section, so every clean named run below lands one summary block keyed to its change.
+// carries a `## Summary` section, so every clean named run below lands one summary block keyed to its change.
 test("a clean review leaves one digest block named for its change", async () => {
 	const { changeRoot } = await makeChange(INTENT_FIXTURE);
 	const harness = await reviewHarness({ cwd: changeRoot });

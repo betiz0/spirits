@@ -63,19 +63,22 @@ function skillBody(name: string): string {
 }
 
 const LINE_LIMIT_SENTENCE =
-	"数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。";
+	"The count is the total number of body lines of the four items other than `## Original Request`, excluding heading lines and blank lines, and the limit is 60 lines.";
 
 // spec `sprt-opsx-review-change` and `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘.
 const SCOPE_BASELINE_SENTENCE =
-	"対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である";
+	"The scope baseline for findings is the target change's `intent.md` when it has one, and otherwise the proposal's Why and What Changes";
 /** The column that keeps findings out of the verdict, named the same way in both skills. */
-const NON_COUNTING_HEADING = "判定に数えない指摘";
-/** The four severities both skills may pick for a finding that needs a judgement. */
+const NON_COUNTING_HEADING = "Findings Not Counted";
+/** The four kinds both skills may pick for a finding that needs a judgement. */
 const SEVERITY_SENTENCE =
-	"通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。";
+	"A breakage that happens in ordinary use, or in a scenario the change states in specs, design, and tasks. Wording that would lose or corrupt a spec at archive time. A weakened test or convention check. A security problem.";
+/** spec `output-language` / 同梱スキルの本文の言語の規則: one sentence, in all five bundled skills. */
+const BODY_LANGUAGE_SENTENCE =
+	"Write the text under every heading you produce in the language named by the `spirits_output_language` section when the system prompt carries one, and in the language of the change's documents otherwise (`intent.md` in the language of the original request).";
 /** The shape of every recommendation and option list. */
 const RECOMMENDATION_SENTENCE =
-	"欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。";
+	"show the smallest fix that removes the defect first, always include `Out of scope` among the options, and state in one sentence what would remain as behaviour, scope, and leftover duplication if it is taken";
 
 /** The body between `start` (inclusive) and the next `end` marker, to scope assertions to one section. */
 function section(body: string, start: string, end: string): string {
@@ -333,7 +336,7 @@ test("sprt-opsx-intent is hidden from the model-facing skill list and keeps a sh
 	expect(formatSkillsForPrompt(result.skills)).not.toContain("sprt-opsx-intent");
 
 	const body = skillBody("sprt-opsx-intent");
-	for (const phrase of ["依頼の原文", "Anchor", "やること", "完了条件", "未決事項"]) {
+	for (const phrase of ["Original Request", "Anchor", "In scope", "Out of scope", "Completion Criteria", "Open Questions"]) {
 		expect(body).toContain(phrase);
 	}
 	// The limit counts the four items, never the request text.
@@ -347,15 +350,32 @@ test("the three intent-aware skills share one line-count rule", () => {
 	}
 });
 
+// spec `output-language` / 同梱スキルの本文の言語の規則: the output language section, when present, wins
+// over the change's documents, and the apply skill's older single-clause sentence is gone.
+test("the five bundled skills state one body language rule", () => {
+	for (const name of [
+		"sprt-architecture-guards",
+		"sprt-opsx-intent",
+		APPLY_SKILL_NAME,
+		"sprt-opsx-review-change",
+		"sprt-opsx-verify-deep",
+	]) {
+		expect(skillBody(name)).toContain(BODY_LANGUAGE_SENTENCE);
+	}
+	expect(skillBody(APPLY_SKILL_NAME)).not.toContain(
+		"Write the text under them in the language of the change's documents.",
+	);
+});
+
 test("the review skills separate out-of-scope requests from the candidates", () => {
 	for (const name of ["sprt-opsx-review-change", "sprt-opsx-verify-deep"]) {
 		const body = skillBody(name);
 		expect(body).toContain("intent.md");
-		expect(body).toContain("次の候補");
-		expect(body).toContain("範囲外");
-		expect(body).toContain("やらないこと");
+		expect(body).toContain("a next candidate");
+		expect(body).toContain("`Out of scope`");
+		expect(body).toContain("out of scope");
 	}
-	expect(skillBody("sprt-opsx-review-change")).toContain("要判断");
+	expect(skillBody("sprt-opsx-review-change")).toContain("needs decision");
 	expect(skillBody("sprt-opsx-verify-deep")).toContain("WARNING");
 });
 
@@ -366,36 +386,36 @@ test("sprt-opsx-review-change body carries the scope baseline and the severity g
 	expect(body).toContain(SCOPE_BASELINE_SENTENCE);
 	expect(body).toContain(SEVERITY_SENTENCE);
 	// The fifth Blocker kind is the seam without a decision record.
-	expect(body).toContain("design の Decision の無い継ぎ目。");
-	expect(body).toContain("F2 の Decision の不在");
-	expect(body).toContain("C4（変更が述べたシナリオの挙動を変えうる問いに限定）");
+	expect(body).toContain("A seam with no design Decision.");
+	expect(body).toContain("F2's missing Decision");
+	expect(body).toContain("C4 (limited to a question that could change the behaviour of a scenario the change states)");
 	expect(body).toContain(NON_COUNTING_HEADING);
-	expect(body).toContain("対象外にする");
-	expect(body).toContain("範囲内の指摘はこの欄に載せず");
-	expect(body).toContain("停止条件が優先");
-	expect(body).toContain("参考");
+	expect(body).toContain("`Out of scope`");
+	expect(body).toContain("Keep in-scope findings out of that column");
+	expect(body).toContain("(the stop condition wins)");
+	expect(body).toContain("reference");
 	expect(body).toContain(RECOMMENDATION_SENTENCE);
 	// D2: a prompt-implemented scenario is verified by its body text and a live observation.
-	expect(body).toContain("自動テストの追加を求める指摘をしない");
-	expect(body).toContain("実機での観測");
+	expect(body).toContain("do not raise a finding that asks for an added automated test");
+	expect(body).toContain("an observation on the real system");
 	// The report template carries the column and its empty case, scoped to the output-format section
 	// so deleting the heading there still fails (d-verify1 W-1).
-	const template = section(body, "## 3. 出力形式", "\n## 4. 制約");
+	const template = section(body, "## 3. Output Format", "\n## 4. Constraints");
 	expect(template).toContain(`\n## ${NON_COUNTING_HEADING}\n`);
-	expect(template).toContain("該当が無い場合はその旨を書く");
-	// A proposal item the intent does not reach is decided out of scope, not asked (決め方の規則 5), and the
-	// way to keep it is to widen the intent first; the old wording is gone (d-verify1 C-1).
-	const intent = section(body, "## 意図ファイルとの照合", "\n## 0. 事前収集");
-	expect(intent).toContain("「決め方の規則」の 5 で対象外（proposal・specs・design・tasks から外す）に決め、判断を機械的とする");
-	expect(intent).toContain("intent.html で `intent.md` を直してから再レビューする");
-	expect(intent).not.toContain("利用者が依頼の原文の節に追記してから再レビューする");
-	expect(intent).toContain("範囲の基準");
-	expect(body).not.toContain("今回から外す");
+	expect(template).toContain("When there are none, say so");
+	// A proposal item the intent does not reach is decided out of scope, not asked (Deciding Rules 5), and
+	// the way to keep it is to widen the intent first; the old wording is gone (d-verify1 C-1).
+	const intent = section(body, "## Comparison with the Intent File", "\n## 0. Pre-collection");
+	expect(intent).toContain("rule it out of scope (dropped from proposal, specs, design, and tasks) under rule 5 of the `Deciding Rules`, and make the ruling mechanical");
+	expect(intent).toContain("fixes `intent.md` in intent.html and reviews again");
+	expect(intent).not.toContain("the user adds to the original-request section and reviews again");
+	expect(intent).toContain("scope baseline");
+	expect(body).not.toContain("drop it from this round");
 	// The verdict section itself refuses the column, so keeping the heading while flipping the count
 	// back on still fails (d-verify2 W-1).
-	const verdict = section(body, "### 実装開始の判定", "\n## 3. 出力形式");
-	expect(verdict).toContain(`Blocker の件数に「${NON_COUNTING_HEADING}」は含めない`);
-	expect(verdict).toContain("未回答の要判断として数えない");
+	const verdict = section(body, "### Implementation Start Decision", "\n## 3. Output Format");
+	expect(verdict).toContain(`Do not count \`${NON_COUNTING_HEADING}\` in the Blocker count`);
+	expect(verdict).toContain("do not count this column as an unanswered `needs decision`");
 });
 
 // spec `opsx-review-html` / 利用者の判断事項の選択肢の形: the page reads one option per numbered line,
@@ -405,16 +425,16 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.6"');
+	expect(content).toContain('version: "1.7"');
 
-	const template = section(skillBody("sprt-opsx-review-change"), "## 利用者の判断事項", "## 観点チェック");
+	const template = section(skillBody("sprt-opsx-review-change"), "## User Decisions", "## Viewpoint Check");
 	// The shape the parser splits on, named in full.
-	expect(template).toContain("1. <選択肢名>: <説明>");
+	expect(template).toContain("1. <option name>: <description>");
 	// The two rules that were already there stay, and nothing else about the section moved.
-	expect(template).toContain("欠陥を取り除く最小の修正を最初に");
-	expect(template).toContain("「対象外にする」を必ず含める");
-	expect(template).toContain("- 判断材料:");
-	expect(template).toContain("- 推奨:");
+	expect(template).toContain("Write the smallest fix that removes the defect first");
+	expect(template).toContain("always include `Out of scope`");
+	expect(template).toContain("- Facts:");
+	expect(template).toContain("- Recommendation:");
 });
 
 // spec `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, CRITICAL の認定範囲,
@@ -424,48 +444,48 @@ test("sprt-opsx-verify-deep body carries the scope baseline, the severity gate, 
 	expect(body).toContain(SCOPE_BASELINE_SENTENCE);
 	expect(body).toContain(SEVERITY_SENTENCE);
 	// The mechanical stop conditions stay CRITICAL, so the four kinds only narrow judged findings.
-	expect(body).toContain("機械的な停止条件");
-	expect(body).toContain("`openspec validate <change> --strict` の失敗");
-	expect(body).toContain("挙動を変える spec 外の変更");
-	expect(body).toContain("未完了のタスク");
+	expect(body).toContain("mechanical stop conditions");
+	expect(body).toContain("a failure of `openspec validate <change> --strict`");
+	expect(body).toContain("an out-of-spec change that alters behaviour");
+	expect(body).toContain("unfinished task");
 	expect(body).toContain(NON_COUNTING_HEADING);
-	expect(body).toContain("範囲内の指摘はこの欄に載せず");
-	expect(body).toContain("停止条件が優先");
-	expect(body).toContain("参考");
+	expect(body).toContain("Keep in-scope findings out of this column");
+	expect(body).toContain("(the stop condition wins)");
+	expect(body).toContain("reference");
 	expect(body).toContain(RECOMMENDATION_SENTENCE);
 	// The stop conditions stay CRITICAL inside their own block (d-verify1 W-1).
-	const stops = section(body, "**機械的な停止条件**", "**CRITICAL**");
-	expect(stops).toContain("`openspec validate <change> --strict` の失敗");
-	expect(stops).toContain("テストの失敗、`must` 規約の検査の失敗");
+	const stops = section(body, "**Mechanical stop conditions**", "**CRITICAL**");
+	expect(stops).toContain("a failure of `openspec validate <change> --strict`");
+	expect(stops).toContain("a test failure, a `must` convention check failure");
 	expect(stops).toContain("CRITICAL");
 	// Re-verification counts the listed range and recomputes the verdict from this run.
-	expect(body).toContain("総合判定は今回の集計で");
-	expect(body).toContain("差分の基点が取れない場合");
-	expect(body).toContain("前回レポートの検証対象に HEAD の記載が無い");
-	expect(body).toContain("自動テストの追加を求める指摘をしない");
-	expect(body).toContain("実機での観測");
-	expect(body).toContain("再検証の対象外");
+	expect(body).toContain("this run's totals");
+	expect(body).toContain("the diff's base cannot be taken");
+	expect(body).toContain("the previous report's verification target carries no HEAD");
+	expect(body).toContain("Do not raise a finding that asks for an added automated test");
+	expect(body).toContain("an observation on the real system");
+	expect(body).toContain("Out of reverification scope");
 	// The report template carries the column heading, scoped to the output-format section.
-	const template = section(body, "## 出力形式", "\n## レポートの保存");
+	const template = section(body, "## Output Format", "\n## Saving the Report");
 	expect(template).toContain(`\n### ${NON_COUNTING_HEADING}\n`);
-	expect(template).toContain("該当が無い場合はその旨を書く");
+	expect(template).toContain("When there are none, say so");
 	// Cross-cutting views keep the failure path, not a severity (d-verify1 W-2, task 2.3).
 	expect(section(body, "### B-5", "### B-6")).not.toContain("CRITICAL");
-	expect(section(body, "4. **重複の実測**", "5. **規約との照合**")).not.toContain("CRITICAL");
+	expect(section(body, "4. **Measure duplication**", "5. **Compare with the conventions**")).not.toContain("CRITICAL");
 	// No view fixes or raises a severity on its own either (d-verify2 C-1, task 2.3).
-	expect(section(body, "### B-2", "### B-3")).not.toContain("WARNING にとどめる");
-	expect(section(body, "4. **重複の実測**", "5. **規約との照合**")).not.toContain("重大度を上げる");
+	expect(section(body, "### B-2", "### B-3")).not.toContain("stays WARNING");
+	expect(section(body, "4. **Measure duplication**", "5. **Compare with the conventions**")).not.toContain("raise the severity");
 	// The verdict counts only CRITICAL, SPEC, and WARNING, never the column (d-verify2 W-1).
-	const verdict = section(body, "## 判定", "\n## 出力形式");
-	expect(verdict).toContain(`${NON_COUNTING_HEADING}」の項目は CRITICAL・SPEC・WARNING の件数に数えない`);
+	const verdict = section(body, "## Verdict", "\n## Output Format");
+	expect(verdict).toContain(`Do not count the \`${NON_COUNTING_HEADING}\` items in the CRITICAL, SPEC, and WARNING totals`);
 	// Re-verification keeps a mechanical stop condition in the verdict, in the preamble and in step 6
 	// (d-verify2 S-1).
-	const reverify = section(body, "## 再検証モード", "\n## 重大度");
-	expect(reverify).toContain("機械的な停止条件");
-	expect(reverify.split("CRITICAL として判定に数える").length - 1).toBeGreaterThanOrEqual(2);
+	const reverify = section(body, "## Reverification Mode", "\n## Severity");
+	expect(reverify).toContain("mechanical stop condition");
+	expect(reverify.split("in the verdict as CRITICAL").length - 1).toBeGreaterThanOrEqual(2);
 	// A design follow-up is the recommendation for structure added to answer an earlier finding.
-	const grew = section(body, "前回または前段の指摘への対応", "\n\n**WARNING**");
-	expect(grew).toContain("design への追記");
+	const grew = section(body, "An indirection layer, condition, or exception added in answer to a previous", "\n\n**WARNING**");
+	expect(grew).toContain("design addition");
 });
 
 // spec `sprt-opsx-review-change` and `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, 推奨の形.
@@ -482,24 +502,24 @@ test("the two review skills share the scope, severity, and recommendation senten
 // 利用者の判断が要る SPEC: one rule list, word for word in both skills, so neither drifts on its own.
 test("the two review skills decide with one shared rule list and ask only in its four cases", () => {
 	const [review, deep] = ["sprt-opsx-review-change", "sprt-opsx-verify-deep"].map((name) =>
-		section(skillBody(name), "## 決め方の規則", "\n## "),
+		section(skillBody(name), "## Deciding Rules", "\n## "),
 	);
 	expect(review).toBe(deep ?? "");
 	const shared = review ?? "";
-	expect(shared).toContain("仕組みを足さずにその約束を絞る");
-	expect(shared).toContain("利用者が書いたファイルが失われる問題は約束を絞らず");
-	expect(shared).toContain("新しい層・継ぎ目・検査・テスト・設定を足さない方を採る");
-	expect(shared).toContain("無くても範囲の基準を満たせるなら取り除き");
-	expect(shared).toContain("次のどれかに当たるときだけ、方向を決めずに利用者に聞く");
-	expect(shared).toContain("規約正本の `must` の規約か許可表を変えないと直せない");
-	expect(shared).toContain("決めた最小の修正を 1 つだけ書き");
+	expect(shared).toContain("without adding a mechanism");
+	expect(shared).toContain("Do not narrow the promise for a security problem or for a problem that loses a file the user wrote");
+	expect(shared).toContain("adds no new layer, seam, check, test, or setting");
+	expect(shared).toContain("remove it when the scope baseline can be met without it");
+	expect(shared).toContain("Leave the direction undecided and ask the user only when one of the following holds");
+	expect(shared).toContain("It cannot be fixed without changing a `must` convention of the convention registry or its allowlist");
+	expect(shared).toContain("write only the one smallest fix that was decided");
 	expect(shared).toContain(RECOMMENDATION_SENTENCE);
 	// The review's decision column points at the rules instead of listing every number, scope, or seam.
 	const body = skillBody("sprt-opsx-review-change");
-	const classes = section(body, "### 判断の区分", "### 実装開始の判定");
-	expect(classes).toContain("「決め方の規則」から 1 つに決まるもの");
-	expect(classes).not.toContain("根拠の無い数値(目標値、閾値、上限値)を決める");
-	expect(body).not.toContain("人間の設計判断");
+	const classes = section(body, "### Ruling Classes", "### Implementation Start Decision");
+	expect(classes).toContain("from the `Deciding Rules`");
+	expect(classes).not.toContain("decide the baseless numbers");
+	expect(body).not.toContain("human design judgment");
 });
 
 // spec `sprt-opsx-verify-deep` / 検証レポートの出力, 検証レポートを証拠の読み取りに含めない.
@@ -510,15 +530,15 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 	// The save route, named.
 	expect(body).toContain("spirits_verify_report_save");
 	// The fallback for targets without the tool.
-	expect(body).toContain("保存手段が有効でない環境");
-	expect(body).toContain("従来どおり本文の出力で終わる");
+	expect(body).toContain("the save route is not enabled");
+	expect(body).toContain("end by outputting the body as before");
 	// The read-only exception is the new report only, and the Phase A exclusion names both series.
-	expect(body).toContain("読み取り専用の例外は新規レポートの作成のみ");
+	expect(body).toContain("the read-only exception is creating the new report only");
 	expect(body).toContain("verify<N>.md");
 	expect(body).toContain("d-verify<N>.md");
 	// spec / 検証レポートの出力, シナリオ「対象未固定で拒否されたら開き直しを案内する」: the skill cannot
 	// pin its target from an answer, so a refusal ends by naming the reopening (d-verify3 W-2).
-	expect(body).toContain("開き直す");
+	expect(body).toContain("reopen with the change name as the first argument");
 	expect(body).toContain("/skill:sprt-opsx-verify-deep <change>");
 	// The model-invocation gate is unchanged.
 	expect(body).toContain("disable-model-invocation: true");
@@ -536,109 +556,109 @@ test("sprt-opsx-verify-deep body carries the save-always rule, the unverified ve
 	expect(body).not.toContain("新的");
 	// Every report with a verdict is saved; only a refusal or spirits' own auto-save skips it, and a
 	// refusal is not retried.
-	const save = section(body, "## レポートの保存", "\n## ");
-	expect(save).toContain("完了した検証のレポート");
-	expect(save).toContain("自動保存した場合だけ");
-	expect(save).toContain("再試行しない");
+	const save = section(body, "## Saving the Report", "\n## ");
+	expect(save).toContain("a completed verification's report");
+	expect(save).toContain("only when spirits auto-saved it at that run's end");
+	expect(save).toContain("do not retry");
 	// spec `sprt-opsx-verify-deep` / 判定と未検証にかかわらずレポートを保存する (added by
 	// always-save-deep-verify-report): the obligation is stated unconditionally, and the auto-save is
 	// explained with the rule not to write it twice.
-	expect(save).toContain("保存は検証の一部であり、判定が保存するかどうかを決めない");
-	expect(save).toContain("run の終端（`agent_end`）で自動保存する");
-	expect(save).toContain("既定の `/opsx-verify` ではしない");
-	expect(save).toContain("もう渡さない");
-	expect(save).toContain("次の番号");
-	expect(save).toContain("未保存・未完了として報告しない");
+	expect(save).toContain("Saving is part of verification; the verdict does not decide whether to save");
+	expect(save).toContain("auto-saves a report this skill did not save at the run's end (`agent_end`)");
+	expect(save).toContain("not so in the default `/opsx-verify`");
+	expect(save).toContain("do not hand the same body to `spirits_verify_report_save` again");
+	expect(save).toContain("next number");
+	expect(save).toContain("Do not report an auto-saved verification as unsaved or unfinished");
 	// The branch that replaced "output the body whenever the tool refused": a body reaches the screen
 	// only when a save was refused or failed, and an interrupted or empty run saves on in the window
 	// that stayed open.
-	expect(save).toContain("保存が拒否されたとき、または保存が失敗したときだけ");
-	expect(save).toContain("自動保存が成功したときは何も出さない");
+	expect(save).toContain("only when the save was refused, or when it failed");
+	expect(save).toContain("When the auto-save succeeded, show nothing");
 	// design Decision 15 and 17: a run that did not finish has its answer filed too, with how it ended carried
 	// by the notice alone, and only an empty run writes nothing. The window stays open, so a later run can add
 	// a report, and the host's verdict (not the abort flag) is what says "did not finish".
-	expect(save).toContain("終わらなかった run の応答も自動保存される");
-	expect(save).toContain("完了していない版である");
-	expect(save).toContain("空応答では何も書かれない");
-	expect(save).toContain("検証の窓は閉じていない");
+	expect(save).toContain("The answer of a run that did not finish is auto-saved too");
+	expect(save).toContain("this version is not completed");
+	expect(save).toContain("An empty answer writes nothing");
+	expect(save).toContain("The verification window has not closed");
 	// The change directory is not the last word: the state directory takes the report and the notice
 	// names that path, and only a double failure is reported as unsaved.
-	expect(save).toContain("~/.spirits/agent/verify-reports/<変更名>/");
-	expect(save).toContain("変更の外");
+	expect(save).toContain("~/.spirits/agent/verify-reports/<change name>/");
+	expect(save).toContain("outside the change");
 	// d-verify2 W-1 / W-3 (design Decision 16): a stopped run marks its verification as waiting for the
 	// continuation, so the completed report of a "続けて" reaches the disk, and the write's only loss is a
 	// process that dies inside it.
-	expect(save).toContain("続きを待っている");
-	expect(save).toContain("次の番号として自動保存される");
-	expect(save).toContain("その run も終わらなかったら印は残る");
+	expect(save).toContain("waiting for the continuation");
+	expect(save).toContain("auto-saved as the next number");
+	expect(save).toContain("When that run also did not finish, the mark stays");
 	// d-verify3 W-2: the mark hangs on "the run did not finish", told by the host's verdict, and the
 	// Ctrl-C path whose automatic retries were exhausted is named in it.
-	expect(save).toContain("「終わらなかった」は host の判定で決まる");
-	expect(save).toContain("agent_settled` が中断でないと読む run も入る");
-	expect(save).toContain("完成版が既に disk にある検証で後の run が失敗しても印は立たない");
+	expect(save).toContain("\"Did not finish\" is decided by the host's verdict");
+	expect(save).toContain("`agent_settled` does not read as interrupted");
+	expect(save).toContain("a later run's failure does not raise the mark");
 	// d-verify3 S-1 / S-2: the accepted cost and `/reload` are said in the skill in the same words the
 	// spec, the design, and the README use, so the model reading the skill cannot conclude otherwise.
-	expect(save).toContain("代償として、印の立ったあとの無関係な入力の応答も保存される");
-	expect(save).toContain("印は `/reload` をまたぐ");
+	expect(save).toContain("As the price, the answers of unrelated inputs after the mark are saved too");
+	expect(save).toContain("The mark crosses `/reload`");
 	// The announcement of a restored mark rides the input that continues: a notify spoken while the TUI
 	// rebuilds its chat at session start is never drawn (`evidence/tmux/ctrlc3.json` s2).
-	expect(save).toContain("続きの入力のときに出る");
-	expect(save).toContain("セッションの開始・ツリー移動");
-	expect(save).toContain("プロセスが書き込みの最中に死んだときだけレポートは残らない");
-	expect(save).toContain("両方の書き先が書けないときだけ");
+	expect(save).toContain("comes out at the continuation input");
+	expect(save).toContain("on the start of a session, on a tree move");
+	expect(save).toContain("Only when the process dies in the middle of the write does no report remain");
+	expect(save).toContain("Only when neither destination cannot be written");
 	// A failed save is not retried by the model, because spirits files that body at the run's end.
-	expect(save).toContain("run の終わりで spirits がその本文を保存する");
-	expect(save).toContain("従来どおり本文の出力で終わる");
+	expect(save).toContain("spirits saves that body at the run's end");
+	expect(save).toContain("end by outputting the body as before");
 	// spec `sprt-opsx-verify-deep` / レポートを先に保存し保存済み本文をモード分担で表示する: the save
 	// comes first, the screen report is the saved body shown by the mode split, and the full text is
 	// not re-output; a failure reports the reason unsaved, and the un-pinned refusal leaves the body.
-	expect(save).toContain("保存を先に行う");
-	expect(save).toContain("モード分担");
-	expect(save).toContain("再出力しない");
-	expect(save).toContain("保存先パスと判定を報告する");
-	expect(save).toContain("保存済み・検証完了と報告しない");
-	expect(save).toContain("レポート本文を出力して残す");
+	expect(save).toContain("save first");
+	expect(save).toContain("mode split");
+	expect(save).toContain("not re-output");
+	expect(save).toContain("report the saved path the tool returned and the verdict");
+	expect(save).toContain("do not report saved or verification complete");
+	expect(save).toContain("output the report body to keep it");
 	// spec / 保存手段がある環境では検証を開いた行から変更名を取る: the omitted name auto-selects a
 	// single change, asks among several, is never inferred from the conversation, a flag-only first
 	// argument is a name omission, and an unresolvable target stops without another candidate.
 	const phaseA = section(body, "## Phase A", "\n## Phase B");
-	expect(phaseA).toContain("第 1 引数");
-	expect(phaseA).toContain("完全一致");
-	expect(phaseA).toContain("検証対象を決めない");
-	expect(phaseA).toContain("自動選択");
-	expect(phaseA).toContain("候補を表示してどれを対象にするか問い合わせ");
-	expect(phaseA).toContain("対象は会話から推定しない");
-	expect(phaseA).toContain("名前省略として扱う");
-	expect(phaseA).toContain("別の候補へ切り替えず");
+	expect(phaseA).toContain("first argument");
+	expect(phaseA).toContain("exact match");
+	expect(phaseA).toContain("does not decide the verification target");
+	expect(phaseA).toContain("automatic selection");
+	expect(phaseA).toContain("show the candidates and ask which one to verify");
+	expect(phaseA).toContain("Do not infer the target from the conversation");
+	expect(phaseA).toContain("treated as a name omission");
+	expect(phaseA).toContain("do not switch to another candidate");
 	// The input section carries the same rules for the omitted name and the fallback environments.
-	expect(body).toContain("アクティブな変更が1件なら自動選択して確認なしで検証を始め");
-	expect(body).toContain("保存手段が有効でない環境では、従来どおり省略時に会話から推定する");
+	expect(body).toContain("with one active change select it automatically and start verifying without asking");
+	expect(body).toContain("In environments where the save route is not enabled, estimate from the conversation when omitted, as before");
 	// Unrunnable checks are unverified; a log counts only with a matching fingerprint.
 	const testRun = section(body, "### B-1", "### B-2");
-	expect(testRun).toContain("未検証");
+	expect(testRun).toContain("unverified");
 	expect(testRun).toContain("suite-run.log");
 	expect(testRun).toContain("git rev-parse HEAD");
-	expect(testRun).toContain("過去の実行結果は使わない");
+	expect(testRun).toContain("do not use past run results");
 	// The target change's tasks.md leaves the fingerprint on both sides, so a record written there after
 	// the run does not expire the log; other changes' tasks.md still count.
 	expect(testRun).toContain('change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- ":(exclude)openspec/changes/$change/tasks.md";');
 	expect(testRun).toContain('| grep -zvxF "openspec/changes/$change/tasks.md" |');
-	expect(testRun).toContain("`<change>` には、Phase A の 1 で決めた変更名をそのまま書き");
-	expect(testRun).toContain("テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである");
-	expect(testRun).toContain("ほかの change の `tasks.md` とほかのファイルは今までどおり含める");
-	const verdict = section(body, "## 判定", "\n## 出力形式");
+	expect(testRun).toContain("write the change name decided in Phase A step 1 as it is");
+	expect(testRun).toContain("writing a record or a check into `tasks.md` after the test run would expire the fingerprint");
+	expect(testRun).toContain("Other changes' `tasks.md` and other files are included as before");
+	const verdict = section(body, "## Verdict", "\n## Output Format");
 	expect(verdict).toContain("**UNVERIFIED**");
-	expect(verdict).toContain("CRITICAL と SPEC と未検証がなく");
-	expect(verdict).toContain("未検証が残るあいだは、どちらにもしない");
-	const template = section(body, "## 出力形式", "\n## レポートの保存");
-	expect(template).toContain("\n### 未検証の項目\n");
+	expect(verdict).toContain("no CRITICAL, SPEC, or unverified");
+	expect(verdict).toContain("While an unverified item remains, use neither");
+	const template = section(body, "## Output Format", "\n## Saving the Report");
+	expect(template).toContain("\n### Unverified Items\n");
 	expect(template).toContain("UNVERIFIED");
-	expect(template).toContain("既存の不一致");
+	expect(template).toContain("Pre-existing mismatch");
 	// The existing mismatch is its own reason, and only a mechanical stop condition overrides it.
-	const severity = section(body, "## 重大度", "\n## 判定");
-	expect(severity).toContain("**既存の不一致**");
-	expect(severity).toContain("機械的な停止条件に当たる場合だけ CRITICAL として数える");
-	expect(severity).toContain("1 つでも確かめられない指摘");
+	const severity = section(body, "## Severity", "\n## Verdict");
+	expect(severity).toContain("**Pre-existing mismatch**");
+	expect(severity).toContain("Count it as CRITICAL only when it hits a mechanical stop condition");
+	expect(severity).toContain("cannot confirm even one of them");
 });
 
 // spec `sprt-opsx-verify-deep` / タスクの完了確認, 機械的な停止条件, SPEC の認定範囲,
@@ -646,87 +666,87 @@ test("sprt-opsx-verify-deep body carries the save-always rule, the unverified ve
 test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix instructions", () => {
 	const body = skillBody("sprt-opsx-verify-deep");
 	// A workflow task leaves the stop condition only when its text names the skill or the workflow step.
-	expect(section(body, "### B-6", "### B-7")).toContain("「ワークフロー作業」に当たるタスクは除き");
-	expect(section(body, "**機械的な停止条件**", "**CRITICAL**")).toContain("「ワークフロー作業」に当たるタスクを除く");
-	const severity = section(body, "## 重大度", "\n## 判定");
-	const workflow = section(severity, "**ワークフロー作業**", "**`[要確認]`**");
-	expect(workflow).toContain("この深い検証そのものの実行");
-	expect(workflow).toContain("archive・sync・本仕様への同期");
-	expect(workflow).toContain("`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけ");
-	expect(workflow).toContain("従来どおり CRITICAL とする");
-	expect(section(severity, "**判定に数えない指摘**", "**既存の不一致**")).toContain(
-		"既存の不一致・ワークフロー作業のいずれか",
+	expect(section(body, "### B-6", "### B-7")).toContain('matching "Workflow work"');
+	expect(section(body, "**Mechanical stop conditions**", "**CRITICAL**")).toContain('excepting the tasks matching "Workflow work" below');
+	const severity = section(body, "## Severity", "\n## Verdict");
+	const workflow = section(severity, "**Workflow work**", "**`[needs confirmation]`**");
+	expect(workflow).toContain("running this deep verification itself");
+	expect(workflow).toContain("archive, sync, or syncing into this specification");
+	expect(workflow).toContain("names this skill (`sprt-opsx-verify-deep`), deep verify, archive, or sync");
+	expect(workflow).toContain("stays CRITICAL as before");
+	expect(section(severity, "**Findings Not Counted**", "**Pre-existing mismatch**")).toContain(
+		"Next candidates, Rare composition, Pre-existing mismatch, Workflow work",
 	);
 	// SPEC keeps only what needs a human; a stale document is a WARNING fixed in the document alone.
-	const spec = section(severity, "**SPEC**", "**判定に数えない指摘**");
-	expect(spec).toContain("次に当たるものだけを SPEC にする");
-	expect(spec).toContain("`openspec/changes/<change>/specs/` 配下");
-	expect(spec).not.toContain("spec・design・tasks の矛盾");
+	const spec = section(severity, "**SPEC**", "**Findings Not Counted**");
+	expect(spec).toContain("Make only the following SPEC");
+	expect(spec).toContain("under `openspec/changes/<change>/specs/`");
+	expect(spec).not.toContain("contradictions across spec, design, and tasks");
 	const warning = section(severity, "**WARNING**", "**SUGGESTION**");
-	expect(warning).toContain("design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）");
-	expect(warning).toContain("文書のみ");
+	expect(warning).toContain("A stale statement in design, tasks, proposal, or `intent.md`, a reference to a name that does not exist, a contradiction (write the fix target as `Documents only`)");
+	expect(warning).toContain("Documents only");
 	// A CRITICAL names the unmet condition, and its recommendation starts from that condition.
-	const template = section(body, "## 出力形式", "\n## レポートの保存");
+	const template = section(body, "## Output Format", "\n## Saving the Report");
 	const critical = section(template, "#### CRITICAL", "#### WARNING");
-	expect(critical).toContain("満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>");
-	expect(critical).toContain("満たされていない条件を満たす最小の修正を 1 つ");
-	expect(body).toContain("CRITICAL の推奨に書く最小の修正は、「満たされていない条件」を満たす修正とする");
-	expect(template).toContain("ワークフロー作業・再検証の対象外");
+	expect(critical).toContain("Unmet condition: <which comparison, state, or premise is missing, in one sentence>");
+	expect(critical).toContain("the one smallest fix that meets the unmet condition");
+	expect(body).toContain('The smallest fix written in a CRITICAL\'s recommendation is the one that meets the "Unmet condition"');
+	expect(template).toContain("Workflow work, Out of reverification scope");
 	// A SPEC the rules settle is decided and fixed; only a SPEC in the four asking cases blocks.
-	expect(spec).toContain("規則で決めた SPEC は「決定」とし、修正指示に載せる");
-	const verdict = section(body, "## 判定", "\n## 出力形式");
-	expect(verdict).toContain("**FAIL**：CRITICAL、または「決定」の SPEC が1件以上ある");
-	expect(verdict).toContain("**BLOCKED**：「利用者の判断が要る」SPEC が1件以上ある");
+	expect(spec).toContain("A SPEC a rule decided is `decided` and goes into the fix instructions");
+	const verdict = section(body, "## Verdict", "\n## Output Format");
+	expect(verdict).toContain("**FAIL**: at least one CRITICAL, or at least one `decided` SPEC");
+	expect(verdict).toContain("**BLOCKED**: at least one `needs user decision` SPEC");
 	// The fix instructions follow the next steps and are one text the apply input takes as it is.
-	const nextSteps = section(template, "### 次の手順", "### 修正指示");
-	expect(nextSteps).toContain("FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する");
-	expect(nextSteps).toContain("PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい");
-	const fixes = section(template, "### 修正指示", "```");
-	expect(fixes).toContain("直す項目は、CRITICAL、「決定」の SPEC、修正先が文書のみの WARNING である");
-	expect(fixes).toContain("挙動を変える WARNING・SUGGESTION・判定に数えない指摘は直さず、ID だけを「直さないもの」に並べる");
+	const nextSteps = section(template, "### Next Steps", "### Fix Instructions");
+	expect(nextSteps).toContain("FAIL: fix only the fix-instruction items with apply, and run it in reverification mode");
+	expect(nextSteps).toContain("PASS WITH WARNINGS: may go to archive. After fixing the `Documents only` WARNINGs, you may go to archive without reverification");
+	const fixes = section(template, "### Fix Instructions", "```");
+	expect(fixes).toContain("The items to fix are CRITICAL, the `decided` SPEC, and the WARNING whose fix target is `Documents only`");
+	expect(fixes).toContain("Do not fix the WARNINGs that change behaviour, SUGGESTION, and `Findings Not Counted`; list only their IDs under `Not Fixing`");
 	expect(fixes).toContain("\n/skill:openspec-apply-change <change>\n");
-	expect(fixes).toContain("回答の無い項目は直さずに残す");
-	expect(fixes).toContain("git 操作・openspec archive・openspec sync はしない");
-	expect(fixes).not.toContain("利用者が判断済みの SPEC");
+	expect(fixes).toContain("leave an item with no answer unfixed");
+	expect(fixes).toContain("Do not run git operations, openspec archive, or openspec sync");
+	expect(fixes).not.toContain("a SPEC the user already decided");
 });
 
 // spec `sprt-opsx-verify-deep` / 再検証モードの失敗の型の節 (add-failure-patterns): a re-verification report
-// always carries `### 失敗の型`, one ` | `-separated four-field line per confirmed CRITICAL of the previous
+// always carries `### Failure Patterns`, one ` | `-separated four-field line per confirmed CRITICAL of the previous
 // report, and the names list handed to a run is only for picking pattern names.
 test("sprt-opsx-verify-deep carries the failure-pattern section in re-verification reports", () => {
 	const body = skillBody("sprt-opsx-verify-deep");
 	// The template holds the section between the verify1 comparison and the next steps (deleting it or
 	// moving it outside that pair fails the scoped lookups).
-	const template = section(body, "## 出力形式", "\n## レポートの保存");
-	expect(section(template, "### verify1 との突き合わせ", "### 次の手順")).toContain("\n### 失敗の型\n");
-	const reported = section(template, "### 失敗の型", "### 次の手順");
-	// Only confirmed CRITICALs: a wrong earlier finding and a change-specific one stay out, and「なし」
+	const template = section(body, "## Output Format", "\n## Saving the Report");
+	expect(section(template, "### Comparison with verify1", "### Next Steps")).toContain("\n### Failure Patterns\n");
+	const reported = section(template, "### Failure Patterns", "### Next Steps");
+	// Only confirmed CRITICALs: a wrong earlier finding and a change-specific one stay out, and `None`
 	// is written when nothing applies.
-	expect(reported).toContain("前回の CRITICAL");
-	expect(reported).toContain("誤りだったもの");
-	expect(reported).toContain("起こり得ないもの");
-	expect(reported).toContain("なし");
+	expect(reported).toContain("previous CRITICALs");
+	expect(reported).toContain("was wrong");
+	expect(reported).toContain("impossible in another change");
+	expect(reported).toContain("None");
 	// The four-field ` | ` line ending with the previous report ID; the store's change-name list and date
 	// are filled in by the recording, so the report line never writes them.
 	expect(reported).toContain("` | `");
-	expect(reported).toContain("前回レポートの ID");
-	expect(reported).toContain("change 名一覧と日付は書かない");
+	expect(reported).toContain("previous report ID");
+	expect(reported).toContain("does not write the change-name list and the date");
 	// Normal-mode reports never carry the section, in both places that say it.
-	expect(reported).toContain("通常モードのレポートにはこの節を入れない");
+	expect(reported).toContain("A normal-mode report does not carry this section");
 	// The re-verification paragraph states the same rules, and the handed names list bounds only the
 	// naming: an existing name is reused as-is, a new one only when nothing matches, and the list is
 	// never evidence for a finding or a verdict (task 4.2).
-	const reverify = section(body, "## 再検証モード", "\n## 重大度");
-	expect(reverify).toContain("「### 失敗の型」の節を常備する");
-	expect(reverify).toContain("解消・未解消・悪化");
+	const reverify = section(body, "## Reverification Mode", "\n## Severity");
+	expect(reverify).toContain("always carries the `### Failure Patterns` section");
+	expect(reverify).toContain("resolved, unresolved, or worsened");
 	expect(reverify).toContain("` | `");
-	expect(reverify).toContain("前回レポートの ID");
-	expect(reverify).toContain("change 名一覧と日付は書かず");
-	expect(reverify).toContain("その名前をそのまま使い");
-	expect(reverify).toContain("新しい名前を付ける");
-	expect(reverify).toContain("この節の名前選びにだけ使い、指摘や判定の根拠にはしない");
-	expect(reverify).toContain("「なし」");
-	expect(reverify).toContain("通常モードのレポートにはこの節を入れない");
+	expect(reverify).toContain("the previous report's ID");
+	expect(reverify).toContain("Do not write the change-name list and the date");
+	expect(reverify).toContain("use that name as it is");
+	expect(reverify).toContain("give a new name only when nothing matches");
+	expect(reverify).toContain("Use that list only for picking this section's names, never as evidence for a finding or a verdict");
+	expect(reverify).toContain("`None`");
+	expect(reverify).toContain("A normal-mode report does not carry this section");
 });
 
 test("sprt-opsx-verify-deep is hidden from the model-facing skill list", async () => {
@@ -762,14 +782,14 @@ test("sprt-opsx-review-change is visible in the model-facing skill list", async 
 test("references cover the four principles", () => {
 	const principles = definitionFiles().get("references/principles.md") ?? "";
 	for (const phrase of [
-		"抽象化の追加",
-		"重複の蓄積",
+		"Added abstraction",
+		"Accumulated duplication",
 		"CI",
-		"レビュー",
-		"新しい継ぎ目",
-		"正本",
-		"成果指標",
-		"導入前",
+		"review",
+		"new seam",
+		"registry",
+		"outcome measures",
+		"before adoption",
 	]) {
 		expect(principles).toContain(phrase);
 	}
@@ -777,24 +797,24 @@ test("references cover the four principles", () => {
 
 test("convention registry format lists required fields", () => {
 	const registry = definitionFiles().get("references/convention-registry.md") ?? "";
-	for (const field of ["規約 ID", "強度", "内容", "例外", "判定方法", "根拠"]) {
+	for (const field of ["Convention ID", "Strength", "Content", "Exceptions", "Check method", "Rationale"]) {
 		expect(registry).toContain(field);
 	}
-	expect(registry).toContain("正本");
+	expect(registry).toContain("registry");
 });
 
 test("check generation reference covers required guidance", () => {
 	const generation = definitionFiles().get("references/check-generation.md") ?? "";
 	for (const phrase of [
-		"依存方向",
-		"重複",
-		"継承",
-		"型のみ",
+		"Dependency direction",
+		"Duplication",
+		"Inheritance",
+		"type-only",
 		"AST",
 		"scanImports",
 		"OpenSpec",
-		"テストランナー",
-		"対象判定",
+		"test runner",
+		"Target Decision",
 		"spirits",
 	]) {
 		expect(generation).toContain(phrase);
@@ -803,25 +823,25 @@ test("check generation reference covers required guidance", () => {
 
 test("dependency direction check includes type-only imports", () => {
 	const generation = definitionFiles().get("references/check-generation.md") ?? "";
-	const start = generation.indexOf("## 依存方向検査");
+	const start = generation.indexOf("## Dependency direction check");
 	expect(start).toBeGreaterThanOrEqual(0);
 	const rest = generation.slice(start + 1);
 	const nextSection = rest.indexOf("\n## ");
 	const section = nextSection < 0 ? rest : rest.slice(0, nextSection);
 
-	expect(section).toContain("型のみの import を含む");
+	expect(section).toContain("including type-only imports");
 	// No statement may limit the check target to value imports (verify2 W-2).
-	expect(section).not.toContain("値の import が許可された向きだけ");
+	expect(section).not.toContain("only value imports are checked");
 });
 
 test("sprt-architecture-guards decides out-of-scope projects and asks when unsure", () => {
 	const skill = definitionFiles().get("SKILL.md") ?? "";
 	expect(skill).toContain("TypeScript");
 	expect(skill).toContain("tsconfig.json");
-	expect(skill).toContain("対象外");
-	expect(skill).toContain("質問");
-	expect(skill).toContain("作成・変更せずに終了");
-	expect(skill).toContain("承認");
+	expect(skill).toContain("out of scope");
+	expect(skill).toContain("ask the user");
+	expect(skill).toContain("exit without creating or changing");
+	expect(skill).toContain("approval");
 });
 
 // spec `spirits-apply` / 塊は同梱スキル sprt-opsx-apply の起動で実行する.

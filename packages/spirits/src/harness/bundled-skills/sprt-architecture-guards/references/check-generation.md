@@ -1,95 +1,95 @@
-# 検査の生成方法
+# How to Generate Checks
 
-手順 4 で生成する検査の技術的な指針。検査は利用者のリポジトリで完結し、spirits に依存しない。
+The technical guidance for the checks generated in step 4. The checks are self-contained in the user's repository and do not depend on spirits.
 
-## 対象判定の詳細
+## Target Decision Details
 
-手順 0 の判定を、生成する検査にも同じ意味で埋め込まない。検査は対象リポジトリのファイル構成に合わせて生成する。判定の材料は次の順に使う。
+Do not embed the step 0 decision with the same meaning into the generated checks either. Generate the checks to fit the target repository's file layout. Use the material for the decision in the following order.
 
-1. `tsconfig.json` の `include` / `exclude` と `compilerOptions.paths`。ここに載る範囲を検査対象にする。
-2. `src/` など実在するソースディレクトリ。`tsconfig.json` が無い場合は `.ts` / `.tsx` の位置から推定する。
-3. `node_modules`、生成物、vendored ディレクトリは除外する。
+1. `tsconfig.json`'s `include` / `exclude` and `compilerOptions.paths`. Make the range listed there the check target.
+2. Source directories that actually exist, such as `src/`. When there is no `tsconfig.json`, estimate from the positions of `.ts` / `.tsx`.
+3. Exclude `node_modules`, generated artifacts, and vendored directories.
 
-対象ディレクトリが複数あり、どれを規約の対象にするか決められない場合は、検査を生成する前に利用者へ質問する。
+When there are several target directories and you cannot decide which one the conventions cover, ask the user before generating any check.
 
-## 依存方向検査
+## Dependency direction check
 
-規約正本の許可表を入力に、リポジトリ内の import が許可された向きだけであることを検査する。検査対象は型のみの import を含むすべての import とし、値の依存と型のみの依存を区別して許可表と照合する。許可の有無が値と型のみで異なる場合は、それぞれの辺を別に判定する。
+Using the allowlist of the convention registry as input, check that imports inside the repository point only in allowed directions. The check target is every import, including type-only imports, and value dependencies and type-only dependencies are matched against the allowlist separately. When the allowance differs between value and type-only, judge the two edges separately.
 
-1. 対象の `.ts` / `.tsx` を列挙する。
-2. 各ファイルをパースし、`ImportDeclaration`、`ExportDeclaration`、`ImportEqualsDeclaration` を走査する。
-3. 各 import を、リポジトリ内の解決済みパスへ変換する(`tsconfig.json` の `paths` と相対解決を使う)。
-4. 層(ディレクトリ)間の依存辺に変換し、許可表と照合する。
-5. 許可されていない辺があれば、規約 ID と import 元・先を出力して非ゼロ終了する。
+1. List the target `.ts` / `.tsx` files.
+2. Parse each file and walk `ImportDeclaration`, `ExportDeclaration`, and `ImportEqualsDeclaration`.
+3. Convert each import into its resolved path inside the repository (use `tsconfig.json`'s `paths` and relative resolution).
+4. Convert them into dependency edges between layers (directories) and match them against the allowlist.
+5. If an edge is not allowed, output the convention ID and the import's source and destination, and exit non-zero.
 
-### 型のみの import を AST で判定する理由
+### Why Type-only Imports Are Classified with the AST
 
-- 規約では値の依存と型のみの依存を区別する。`import type { T }` と `import { type T, f }` を正しく分ける必要がある。
-- `Bun.Transpiler#scanImports` は使わない。Bun 1.4.2 で確認したところ、`import type` だけの文は結果に現れず、混在文でも型のみの specifier を区別できない。型のみの依存を含める規約が判定できない。
-- TypeScript の AST(`ts.createSourceFile` + `forEachChild`)を使い、`ImportDeclaration.importClause.isTypeOnly` と各 `ImportSpecifier.isTypeOnly` を読む。TypeScript は対象リポジトリの既存依存にあるものをそのまま使う。無ければ検査を生成する前に追加の可否を利用者へ確認する。
-- 検査コードに `typescript` 以外の新しい依存を持ち込まない。
+- The conventions distinguish value dependencies from type-only dependencies. `import type { T }` and `import { type T, f }` must be split correctly.
+- Do not use `Bun.Transpiler#scanImports`. As checked on Bun 1.4.2, a statement with only `import type` does not appear in the result, and even in a mixed statement it cannot distinguish type-only specifiers. A convention that includes type-only dependencies could not be judged with it.
+- Use the TypeScript AST (`ts.createSourceFile` + `forEachChild`) and read `ImportDeclaration.importClause.isTypeOnly` and each `ImportSpecifier.isTypeOnly`. Use as-is what the target repository already has as an existing TypeScript dependency. If it has none, ask the user whether to add one before generating the check.
+- Do not bring any new dependency other than `typescript` into the check code.
 
-### TypeScript のバージョンと API の選択
+### Choosing the TypeScript Version and API
 
-検査は、対象リポジトリにインストール済みの TypeScript で動く API を選ぶ。
+The check picks the API that runs on the TypeScript installed in the target repository.
 
-- TypeScript 5.x 系: ルートの `typescript` から `ts.createSourceFile`、`ts.isImportDeclaration`、`ImportClause.isTypeOnly`、`ImportSpecifier.isTypeOnly` を使う。
-- TypeScript 7.x 系(ネイティブ実装): ルートの `typescript` は classic API を公開しない。`typescript/unstable/async` の `API` / `Project` / `Snapshot` と `typescript/unstable/ast` の `SyntaxKind`・ノード型を使う。`ImportType` の `argument` など一部の箇所は `as unknown as` を経由したアサーションが必要になる。
-- どちらか判断できない場合は、`node_modules/typescript/package.json` の `version` を読み、生成前に `bun -e` などで API の存在を実測してから検査を書く。
+- TypeScript 5.x: from the root `typescript`, use `ts.createSourceFile`, `ts.isImportDeclaration`, `ImportClause.isTypeOnly`, and `ImportSpecifier.isTypeOnly`.
+- TypeScript 7.x (native implementation): the root `typescript` does not publish the classic API. Use `API` / `Project` / `Snapshot` from `typescript/unstable/async` and `SyntaxKind` and the node types from `typescript/unstable/ast`. Some places, such as the `argument` of `ImportType`, need an assertion through `as unknown as`.
+- When you cannot tell which one applies, read `version` from `node_modules/typescript/package.json`, measure the presence of the API with `bun -e` or the like before generating, and then write the check.
 
-### 循環の判定
+### Cycle Decision
 
-値の import だけからなるファイル依存グラフが非循環であることを検査する。
+Check that the file dependency graph made up only of value imports is acyclic.
 
-- 型のみの import の辺は方向の許可表には含めるが、循環判定からは除外する。
-- 型のみの辺を含む混合循環は実測のベースラインとして記録する。値の循環が 0 件であることを確認する。
-- 循環が見つかった場合は、規約にする前に利用者へ確認し、修正するかベースラインとして許容するかを決める。
+- Include the type-only import edges in the direction allowlist, but exclude them from the cycle decision.
+- Record a mixed cycle that contains type-only edges as a measurement baseline. Confirm that value cycles number 0.
+- When a cycle is found, confirm with the user before making it a convention, and decide whether to fix it or allow it as the baseline.
 
-## 重複と継承の計測
+## Measuring Duplication and Inheritance
 
-`must` の規約にする前に、ベースラインを計測する。計測結果は正本の根拠に書く。
+Before making something a `must` convention, measure the baseline. Write the measurement results into the registry's rationale.
 
-- 重複: 正規化した関数本体と定数定義のハッシュを作り、同じハッシュを持つ箇所を列挙する。しきい値(行数など)は実測の分布から決める。
-- 継承: `extends` / `implements` の辺を数え、深さの最大値と多段継承の有無を出す。
-- いずれも違反そのものではない。しきい値を規約にする場合は、実測で問題が確認できた場合だけにし、値と根拠を正本に書く。
+- Duplication: hash normalized function bodies and constant definitions, and list the places sharing the same hash. Decide the threshold (line count, for example) from the measured distribution.
+- Inheritance: count the `extends` / `implements` edges, and produce the maximum depth and whether multi-level inheritance exists.
+- Neither is a violation in itself. When a threshold becomes a convention, do it only when a problem was confirmed in the measurements, and write the value and its rationale in the registry.
 
-計測は検査としても再実行できる形で生成する。導入前後の比較(`references/principles.md` の 4 番目)に使う。
+Generate the measurement in a form that can also be re-run as a check. Use it for the before-and-after comparison (`references/principles.md`, item 4).
 
-## 検査の実行形式
+## How Checks Run
 
-利用者のテストランナーで実行できる形にする。
+Make them runnable with the user's test runner.
 
-- `bun test` / `vitest` / `jest` など、手順 1 で検出したランナーのテストファイルとして置く。
-- または `package.json` の `scripts.test` から呼ばれるスクリプトとして置く。この場合も追加のランナーを要求しない。
-- 失敗時は違反した規約 ID と場所を標準出力に出し、非ゼロで終了する。
-- spirits のバイナリ、インストール、spirits 固有のコマンド、`tsrepl` を検査から参照しない。
+- Place them as test files of the runner detected in step 1, such as `bun test` / `vitest` / `jest`.
+- Or place them as a script called from `package.json`'s `scripts.test`. Even then, do not require an additional runner.
+- On failure, print the violated convention ID and location to standard output and exit non-zero.
+- Do not reference the spirits binary, an installation, a spirits-specific command, or `tsrepl` from the check.
 
-### CI が無いリポジトリ
+### A Repository Without CI
 
-CI ワークフローが無い場合でも、機械判定できる規約は `must` にしてよい。ただし CI ワークフローを勝手に新設しない。
+Even when there is no CI workflow, a machine-checkable convention may be `must`. But do not set up a CI workflow on your own.
 
-- 判定方法には `bun test` などの実行可能なコマンドを書く。
-- CI への組み込みは `info` の規約として記録し、CI 導入時に実行されることを確認する。
-- 検出結果(CI が無いこと)を正本の根拠に残す。
+- Write an executable command such as `bun test` in the check method.
+- Record the wiring into CI as an `info` convention, and confirm it runs when CI is introduced.
+- Leave the detection result (that CI is absent) in the registry's rationale.
 
-## 再実行と冪等性
+## Re-runs and Idempotence
 
-同じ入力から生成をやり直す場合(生成物を削除した後など)、git 履歴や以前の生成物を参照してはいけない。手順 2・3 の実測と確定済みの規約から書き起こす。
+When redoing the generation from the same input (after deleting the generated artifacts, for example), you must not consult git history or earlier generated artifacts. Write from the step 2 and 3 measurements and the settled conventions.
 
-- 2 回目の生成物は、ファイル構成・規約 ID・検査名が 1 回目と一致していることを確認する。
-- 検査のベースライン(成功/失敗と対象件数)が一致することを確認する。
-- 文章表現や表の細部は生成のたびに同一にならない。バイト単位の一致を要求しない。
+- Confirm the second generation's file layout, convention IDs, and check names match the first.
+- Confirm the checks' baseline (success/failure and the number of targets) matches.
+- Wording and the fine details of tables do not come out identical from generation to generation. Do not require byte-unit equality.
 
-## OpenSpec rules への追記案
+## Proposed Addition to OpenSpec Rules
 
-対象リポジトリが OpenSpec を使っている場合は、`openspec/config.yaml` の `rules` へ次を追記する案を差分で提示する。
+When the target repository uses OpenSpec, present as a diff a proposal to append the following to `openspec/config.yaml`'s `rules`.
 
-- 規約正本のパスと、そこが正本であること。
-- 規約の変更時は正本と検査を同じ変更で更新すること。
-- `must` の規約に対応する検査コマンド。
+- The path of the convention registry, and that it is the single registry.
+- That changing a convention updates the registry and the checks in the same change.
+- The check commands matching the `must` conventions.
 
-OpenSpec を使っていない場合は、`openspec/config.yaml` を作成しない。追記案も出さず、使っていない旨を伝える。
+When the repository does not use OpenSpec, do not create `openspec/config.yaml`. Offer no addition proposal either, and state that it is not used.
 
-## 差分の提示
+## Presenting the Diff
 
-生成するファイルは、パスと内容の差分として提示する。検査の実行コマンドと、ベースラインで通ることの確認結果を添える。承認前にファイルを書き込まない。
+Present the files to generate as a diff of paths and content. Attach the command that runs the checks and the confirmation result that they pass at the baseline. Do not write any file before approval.

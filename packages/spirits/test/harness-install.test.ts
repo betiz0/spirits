@@ -6,6 +6,7 @@ import path from "node:path";
 import type { AgentSettledEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionAPI, ExtensionHandler, InputEvent, InputEventResult, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ThinkingLevel } from "../src/types/host.ts";
 import type { TSchema } from "typebox";
+import { SETTINGS_FILE_NAME } from "../src/constants.ts";
 import { registerContinualHarness } from "../src/harness/install.ts";
 import { memoryDir, notesPath, promptOverridePath } from "../src/harness/paths.ts";
 import { makeScope, makeToolContext, type RecordedShortcut } from "./support.ts";
@@ -106,6 +107,75 @@ async function fire(pi: FakePi, event: BeforeAgentStartEvent): Promise<void> {
 		await handler(event, makeToolContext());
 	}
 }
+
+const OUTPUT_LANGUAGE_SECTION_KEY = "spirits_output_language";
+
+// spec `output-language / 出力言語の節を足す条件` and `出力言語の節の中身`: a non-English language gets
+// exactly one section, and that section says the three lines of design Decision 5 and nothing else.
+test("before_agent_start adds one output language section for a non-English language", async () => {
+	const agentDir = await makeAgentDir();
+	const pi = new FakePi();
+	registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: "ja_JP" });
+	const event = makeEvent();
+	await fire(pi, event);
+
+	const section = event.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY];
+	expect(section).toBeDefined();
+	const lines = (section ?? "").split("\n");
+	expect(lines).toHaveLength(3);
+	expect(lines[0]).toBe("Write the run's final answer and the body of `intent.md` in ja_JP.");
+	expect(lines[1]).toBe("Keep headings, field names, IDs, paths, commands, and code in English as the skills write them.");
+	expect(lines[2]).toBe("Do not rewrite the Original Request.");
+
+	// One section, not one per layer: with no memory files the harness adds its own section and this one.
+	expect(Object.keys(event.systemPromptOptions.sections).sort()).toEqual([
+		"spirits",
+		OUTPUT_LANGUAGE_SECTION_KEY,
+	]);
+	// A second request on the same registration rewrites the same text, so nothing accumulates.
+	const next = makeEvent();
+	await fire(pi, next);
+	expect(next.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY]).toBe(section);
+});
+
+// 未設定と en / en_* は節を作らない。基底言語は `_` と `-` の前で切って小文字化して比べる (design D5)。
+for (const language of [undefined, "en", "en_US", "en-GB", "EN_us"]) {
+	test(`before_agent_start keeps the prompt alone for ${language ?? "an unset language"}`, async () => {
+		const agentDir = await makeAgentDir();
+		const pi = new FakePi();
+		registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: language });
+		const event = makeEvent();
+		await fire(pi, event);
+		expect(OUTPUT_LANGUAGE_SECTION_KEY in event.systemPromptOptions.sections).toBe(false);
+		// The harness's own sections still arrive, so a kept-alone section is not a handler that stopped.
+		expect(event.systemPromptOptions.sections["spirits"]).toBeDefined();
+	});
+}
+
+// spec `output-language / 変更は /reload で反映する`: the section is the value the registration was handed.
+// The harness has no route to a settings file, so a file written under the agent dir — the global one and
+// the project one alike — changes nothing until the extension factory runs again.
+test("the output language section comes from registration, not from a settings read", async () => {
+	const agentDir = await makeAgentDir();
+	await writeFile(
+		path.join(agentDir, SETTINGS_FILE_NAME),
+		JSON.stringify({ output: { language: "ja_JP" } }),
+		"utf-8",
+	);
+
+	const unloaded = new FakePi();
+	registerContinualHarness(asExtensionApi(unloaded), { agentDir, env: {} });
+	const first = makeEvent();
+	await fire(unloaded, first);
+	expect(OUTPUT_LANGUAGE_SECTION_KEY in first.systemPromptOptions.sections).toBe(false);
+
+	// The registration a re-run of the extension factory makes, reading the same file once.
+	const reloaded = new FakePi();
+	registerContinualHarness(asExtensionApi(reloaded), { agentDir, env: {}, outputLanguage: "ja_JP" });
+	const second = makeEvent();
+	await fire(reloaded, second);
+	expect(second.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY]).toContain("ja_JP");
+});
 
 test("registers four codemode tools", async () => {
 	const agentDir = await makeAgentDir();

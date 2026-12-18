@@ -1,26 +1,29 @@
 /**
  * Deep verification reports the digest is built from.
  *
- * {@link DEEP_VERIFY_SAMPLE} is copied from `openspec/changes/archive/2026-12-14-add-openspec-bootstrap/
+ * {@link DEEP_VERIFY_SAMPLE} follows `openspec/changes/archive/2026-12-14-add-openspec-bootstrap/
  * d-verify1.md`: its verdict and its finding entries as that report writes them (CRITICAL with bold
- * headings, WARNING and SPEC as single lines ending in the inline `判断:`), its 判定に数えない指摘, its
- * empty SUGGESTION and 未検証の項目, its 次の手順, and its `### 修正指示` fence. The sections the digest never
- * reads — 集計, 経路ごとの証拠, 継ぎ目一覧, 意図からの照合, verify1 との突き合わせ — are left out: they cost
- * nothing to parse and would only widen the fixture without changing one digest line.
+ * headings, WARNING and SPEC as single lines ending in the inline `Ruling:`), its Findings Not Counted,
+ * its empty SUGGESTION and Unverified Items, its Next Steps, and its `### Fix Instructions` fence. The
+ * body and the counts are the archived report's; only the headings, field names, and values are English.
+ * The sections the digest never reads — Totals, per-path evidence, Seams, Intent Comparison, Comparison
+ * with verify1 — are left out: they cost nothing to parse and would only widen the fixture without
+ * changing one digest line.
  *
- * {@link USER_DECISION_SPEC_SAMPLE} is synthetic and holds the shape d-verify1 has none of: a SPEC entry
- * whose `判断:` is `利用者の判断が要る`, asking with its own `- 問い:` / `- 選択肢:` lines rather than the
- * review report's numbered options (spec 判断が要る SPEC は省略しない).
+ * {@link USER_DECISION_SPEC_SAMPLE} is synthetic and holds the shape d-verify1 has none of: SPEC entries
+ * whose `Ruling:` is `needs user decision` — one bare, one closed with `.`, one with `。` — asking with
+ * their own `- Question:` / `- Options:` lines rather than the review report's numbered options (spec
+ * 判断が要る SPEC は省略しない, output-language / 句点でも読む).
  */
 
-/** d-verify1 (add-openspec-bootstrap), trimmed to the sections a digest reads. */
+/** d-verify1 (add-openspec-bootstrap) in the English vocabulary, trimmed to the sections a digest reads. */
 export const DEEP_VERIFY_SAMPLE = [
 	"## Deep Verification Report: add-openspec-bootstrap",
 	"",
-	"### 判定",
+	"### Verdict",
 	"**FAIL — archive 不可。** 実際の端末では導入の質問が入力待ちの後に出る。固定 OpenSpec 2.4.1 ではルート無しの応答が終了コード 1 のため初期化確認に進まない。その判定を直すだけでは、既存のプロジェクトスキルを消しうる経路が残る。また、`/tmp` とインストール先が別ファイルシステムだと、検証済みの配布物でも配置できない。",
 	"",
-	"### 指摘",
+	"### Findings",
 	"",
 	"#### CRITICAL",
 	"- **[C-1] インストーラは質問を表示する前に入力を待つ。**",
@@ -42,40 +45,40 @@ export const DEEP_VERIFY_SAMPLE = [
 	"- **[W-5] 既存ルート向けの手動手順が README に無い。**",
 	"",
 	"#### SPEC",
-	"- **[S-1] `--` の透過シナリオが同じ要件の本文と矛盾する。** 判断: 決定。",
-	"- **[S-2] telemetry 要件が変更しない既存呼び出しまで含む。** 判断: 決定。",
-	"- **[S-3] init 通知の成功・失敗の区別が欠けている。** 判断: 決定。",
-	"- **[S-4] 対応しない starter の無操作保証が通常の Pi 入力まで及ぶ。** 判断: 決定。",
-	"- **[S-5] bundled prompt の存在シナリオに必要条件がない。** 判断: 決定。",
-	"- **[S-6] 無効化の実装が Decision 10 の入口を二重化している。** 判断: 決定。",
-	"- **[S-7] 実装を通らないテスト用の継ぎ目が増えた。** 判断: 決定。",
-	"- **[S-8] PATH 案内の要件とシナリオで案内の目的が異なる。** 判断: 決定。",
+	"- **[S-1] `--` の透過シナリオが同じ要件の本文と矛盾する。** Ruling: decided.",
+	"- **[S-2] telemetry 要件が変更しない既存呼び出しまで含む。** Ruling: decided.",
+	"- **[S-3] init 通知の成功・失敗の区別が欠けている。** Ruling: decided.",
+	"- **[S-4] 対応しない starter の無操作保証が通常の Pi 入力まで及ぶ。** Ruling: decided.",
+	"- **[S-5] bundled prompt の存在シナリオに必要条件がない。** Ruling: decided.",
+	"- **[S-6] 無効化の実装が Decision 10 の入口を二重化している。** Ruling: decided.",
+	"- **[S-7] 実装を通らないテスト用の継ぎ目が増えた。** Ruling: decided.",
+	"- **[S-8] PATH 案内の要件とシナリオで案内の目的が異なる。** Ruling: decided.",
 	"",
 	"#### SUGGESTION",
 	"なし。",
 	"",
-	"### 判定に数えない指摘",
-	"- **[X-1] 別プロジェクトの拒否を書き込む瞬間が重なると、一方を失いうる。**（参考: WARNING / 置き理由: まれな構成）",
-	"- **[X-2] PATH の特殊な表記で shadow 判定が実際の検索とずれる。**（参考: WARNING / 置き理由: まれな構成）",
+	"### Findings Not Counted",
+	"- **[X-1] 別プロジェクトの拒否を書き込む瞬間が重なると、一方を失いうる。**（reference: WARNING / reason: Rare composition）",
+	"- **[X-2] PATH の特殊な表記で shadow 判定が実際の検索とずれる。**（reference: WARNING / reason: Rare composition）",
 	"",
-	"### 未検証の項目",
+	"### Unverified Items",
 	"なし。最初の一括実行で残った tmux ケースは専用の単体実行と一括再実行で完走した。実機確認は隔離 HOME、固定 Pi と確認済み OpenSpec を用い、モデルのリクエストは送信していない。",
 	"",
-	"### 次の手順",
+	"### Next Steps",
 	"修正指示の項目だけを apply で直し、本レポートを指定して再検証する。archive、sync、git 操作は行わない。",
 	"",
-	"### 修正指示",
+	"### Fix Instructions",
 	"~~~text",
 	"/skill:openspec-apply-change add-openspec-bootstrap",
 	"深い検証の指摘のうち、下の項目だけを直す。下に無い修正・リファクタ・テストの追加はしない。intent.md は変えない。",
 	"",
-	"## 決めた事項",
+	"## Decisions",
 	"- [S-1] `specs/binary-distribution/spec.md:112`：区切り以降の `openspec` と `--help` は両方ともホストに渡ると書く（規則 2）。",
 	"",
-	"## 実装を直す",
+	"## Fix implementation",
 	"- [C-1・C-7・C-8] `scripts/install.sh:205`：配置先の不在と実制御端末の open を先に確かめ、質問後に読み取る（規則 2・4）。",
 	"",
-	"## 直さないもの",
+	"## Not Fixing",
 	"- 次の候補: W-1、W-2、W-3、X-1、X-2。",
 	"~~~",
 ].join("\n");
@@ -110,20 +113,20 @@ export const DEEP_VERIFY_IDS = [
 /** One SPEC entry asking a person, in the report's own shape — no review-style numbered options. */
 const ASKING_SPEC = [
 	"- **[S-9] 旧環境変数を残すか落とすか。**",
-	"  - 場所: `scripts/install.sh:10`",
-	"  - 問い: 現行のインストールは旧変数名をもう一方のリリースまで読み続けるべきか。",
-	"  - 選択肢: 一年保持 / 今すぐ落とす（後者はコードが少ない）",
-	"  - 判断: 利用者の判断が要る",
+	"  - Location: `scripts/install.sh:10`",
+	"  - Question: 現行のインストールは旧変数名をもう一方のリリースまで読み続けるべきか。",
+	"  - Options: 一年保持 / 今すぐ落とす（後者はコードが少ない）",
+	"  - Ruling: needs user decision",
 ];
 
 /** A report with one decided and one asking SPEC entry, one CRITICAL, empty other groups. */
 export const USER_DECISION_SPEC_SAMPLE = [
 	"## Deep Verification Report: synthetic-ask",
 	"",
-	"### 判定",
+	"### Verdict",
 	"**FAIL — synthetic.** testing that an asking SPEC is quoted whole.",
 	"",
-	"### 指摘",
+	"### Findings",
 	"",
 	"#### CRITICAL",
 	"- **[C-1] something broken here.**",
@@ -132,14 +135,18 @@ export const USER_DECISION_SPEC_SAMPLE = [
 	"なし。",
 	"",
 	"#### SPEC",
-	"- **[S-1] decided spec issue.** 判断: 決定。",
+	"- **[S-1] decided spec issue.** Ruling: decided.",
 	...ASKING_SPEC,
+	// Both sentence ends cut the ruling value: an English-closed and a Japanese-closed asking SPEC are
+	// quoted the same way (output-language / 句点でも読む).
+	"- **[S-10] 設定ファイルの名前を替えるか。** The move would break existing installs. Ruling: needs user decision.",
+	"- **[S-11] 旧設定を読み続ける期間。** Both names for a year, or drop them now. Ruling: needs user decision。",
 	"",
 	"#### SUGGESTION",
 	"なし。",
 	"",
-	"### 次の手順",
-	"BLOCKED：「利用者の判断が要る」SPEC について利用者の判断を仰ぐ。",
+	"### Next Steps",
+	"**BLOCKED**: ask the user about the `needs user decision` SPEC items.",
 ].join("\n");
 
 /** The asking SPEC entry as whole lines, for the verbatim-quoted assertions. */
@@ -160,10 +167,10 @@ export function paddedReport(critical: number, warning: number, pad: number): st
 		return out;
 	};
 	return [
-		"### 判定",
+		"### Verdict",
 		"**FAIL — synthetic.** the padding stands for a real summary.",
 		"",
-		"### 指摘",
+		"### Findings",
 		"",
 		"#### CRITICAL",
 		...items("C", critical),
@@ -174,7 +181,7 @@ export function paddedReport(critical: number, warning: number, pad: number): st
 		"#### SPEC",
 		"なし。",
 		"",
-		"### 次の手順",
+		"### Next Steps",
 		"修正指示の項目だけを apply で直し、本レポートを指定して再検証する。",
 	].join("\n");
 }

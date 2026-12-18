@@ -37,6 +37,8 @@ import {
 	SETTINGS_KEY_DEFAULT_PROVIDER,
 	SETTINGS_KEY_MODELS,
 	SETTINGS_KEY_NORMAL_MODEL,
+	SETTINGS_KEY_OUTPUT,
+	SETTINGS_KEY_OUTPUT_LANGUAGE,
 	SETTINGS_KEY_RLM,
 	SETTINGS_KEY_RLM_TIMEOUT_MINUTES,
 	SETTINGS_KEY_ROLE,
@@ -659,6 +661,29 @@ export function resolveRlmChildDurationMs(settings: unknown): number | undefined
 	const minutes = settingsValue(settingsValue(settings, SETTINGS_KEY_RLM), SETTINGS_KEY_RLM_TIMEOUT_MINUTES);
 	if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes <= 0) return undefined;
 	return minutes * 60000 <= MAX_TIMER_DELAY_MS ? minutes * 60000 : undefined;
+}
+
+/**
+ * Locale tag accepted for `output.language`: a base language of 2-3 letters, then any number of
+ * `-` or `_` separated subtags of up to 8 alphanumerics. A base language is never longer than three
+ * letters, which is what makes `japanese` an unset value rather than a language the harness invents.
+ */
+const LOCALE_TAG_PATTERN = /^[A-Za-z]{2,3}([_-][A-Za-z0-9]{1,8})*$/;
+
+/**
+ * Resolve the output language from the global settings file only (`output.language`) — the same read
+ * and timing as `resolveRlmChildDurationMs`, so neither the project settings file nor an environment
+ * variable is a candidate.
+ *
+ * Returns the tag as the file spells it, and undefined for a missing key, a value that is not a
+ * string, and a value outside {@link LOCALE_TAG_PATTERN}. Unset costs a prompt section, nothing else,
+ * and the read says nothing (spec `output-language` / 出力言語の設定は全体の設定ファイルだけから読む).
+ */
+export function resolveOutputLanguage(settings: unknown): string | undefined {
+	const raw = settingsValue(settingsValue(settings, SETTINGS_KEY_OUTPUT), SETTINGS_KEY_OUTPUT_LANGUAGE);
+	if (typeof raw !== "string") return undefined;
+	const value = raw.trim();
+	return LOCALE_TAG_PATTERN.test(value) ? value : undefined;
 }
 
 /** Resolve the harness configuration, falling back to defaults for absent or invalid values. */

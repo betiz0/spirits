@@ -1,6 +1,6 @@
 ---
 name: sprt-opsx-verify-deep
-description: OpenSpec の変更について、既定の verify（verify1）とは独立に行う深い検証（verify2）。実装が spec の意図を満たすか、spec にない変更が混ざっていないか、テストが本当に検証しているか、設計判断に無い継ぎ目（新しい層・interface・拡張点・外部依存）や新しい重複が入っていないか、規約検査が弱められていないかを確かめる。ユーザーが verify2・deep verify・深い検証を明示したときに使う。
+description: Deep verification (verify2) of an OpenSpec change, run independently of the default verify (verify1). Check whether the implementation meets the spec's intent, whether changes outside the spec slipped in, whether tests actually verify, whether the design decisions carry no new seams (new layers, interfaces, extension points, external dependencies) or new duplication, and whether convention checks were weakened. Use when the user explicitly asks for verify2, deep verify, or deep verification.
 disable-model-invocation: true
 compatibility: Requires openspec CLI and git.
 metadata:
@@ -8,450 +8,452 @@ metadata:
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
-OpenSpec の変更について、実装が change の成果物（specs, tasks, design）の意図を満たしているかを深く検証する。
+Deeply verify an OpenSpec change: whether the implementation meets the intent of the change's artifacts (specs, tasks, design).
 
-既定の `/opsx-verify`（以下 verify1）は、キーワード検索と推論による軽量な確認で、迷ったら重大度を下げる方針をとる。このスキルはその後段で、コードを読み、テストを実行し、spec 外の変更まで調べる。archive に進めるかどうかは、このスキルの判定で決める。
+The default `/opsx-verify` (verify1 below) is a light check by keyword search and reasoning, and it lowers the severity when in doubt. This skill runs after it: it reads code, runs tests, and looks into out-of-spec changes as well. This skill's verdict decides whether the change may go to archive.
 
-## 基本姿勢
+## Basic Stance
 
-- 読み取り専用。コード・テスト・成果物を変更しない。修正は apply 工程で行う。例外は検証レポートの新規ファイルの保存だけで、「レポートの保存」に書く保存手段からのみ行う。既存ファイル（対象変更の `tasks.md` や spec を含む）は一切書き換えない。
-- 判断はコードの挙動とテストの実行結果に基づく。キーワードの一致やファイル名を、実装の証拠として扱わない。
-- 迷ったときに重大度を下げない。根拠が足りない指摘は重大度を保ったまま `[要確認]` を付け、何を確かめれば決着するかを書く。
-- spec が正しいとは仮定しない。実装を読む中で見えた spec 自体の矛盾・欠落・曖昧さは、`SPEC` 区分で実装の不具合と分けて報告する。
-- 構造は、抽象化の追加と重複の蓄積の両方向から見る。デザインパターン名の有無や一般則では判断せず、増えた間接層と、それで得たものとを比べる。
-- コードスタイルの細部は扱わない（verify1 の担当）。
+- Read-only. Do not change code, tests, or artifacts. Fixes happen in the apply step. The only exception is saving the verification report as a new file, and only through the save route written under `Saving the Report`. Never rewrite an existing file (including the target change's `tasks.md` and specs).
+- Judgments rest on the code's behaviour and the tests' results. Do not treat a keyword match or a file name as evidence of an implementation.
+- Do not lower a severity when in doubt. A finding that lacks evidence keeps its severity, carries a `[needs confirmation]` mark, and says what to check to settle it.
+- Do not assume the spec is right. A contradiction, gap, or ambiguity in the spec itself seen while reading the implementation goes in the `SPEC` class, apart from an implementation defect.
+- Look at structure in both directions: added abstraction and accumulated duplication. Do not judge by whether a design-pattern name appears or by a general rule; compare the indirection that was added with what it bought.
+- Do not handle details of code style (verify1's job).
 
-## 入力
+## Input
 
-- **変更名**：`spirits_verify_report_save` が有効な場合（spirits での実行）は、省略できる。省略時、アクティブな変更が1件なら自動選択して確認なしで検証を始め（製品が対象名を1回表示する）、複数なら候補を表示してどれを対象にするか問い合わせ、検証を開始しない。変更名を伴わない store 指定は名前省略として扱い、同じ store の変更集合内で選ぶ。対象は会話から推定しない。解決できない対象（無効な明示名・もはや解決されない参照・CLI 失敗）は、別の候補へ切り替えずに止まる。保存手段が有効でない環境では、従来どおり省略時に会話から推定する。候補が複数あれば `openspec list --json` で一覧を出し、利用者に選ばせる。
-- **verify1 のレポートのパス**（任意）：Phase C まで開かない。
-- **前回の verify2 レポートのパス**（任意）：渡された場合は「再検証モード」で動く。
+- **Change name**: it may be omitted when `spirits_verify_report_save` is enabled (running in spirits). When omitted, with one active change select it automatically and start verifying without asking (the product shows the target name once), with several show the candidates and ask which one to verify without starting verification. A store argument without a change name is treated as a name omission, and the pick happens inside that store's change set. Do not infer the target from the conversation. For an unresolvable target (an invalid explicit name, a reference no longer resolved, a CLI failure) stop instead of switching to another candidate. In environments where the save route is not enabled, estimate from the conversation when omitted, as before. When several candidates exist, list them with `openspec list --json` and let the user choose.
+- **Path of the verify1 report** (optional): do not open it before Phase C.
+- **Path of the previous verify2 report** (optional): when one is handed over, work in "Reverification Mode".
 
-引数は `/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス] [verify1 のレポートのパス]` の順で渡され、Pi では `User: <args>` として本文末尾に付く。レポートのパスは変更名の後ろに置く。
+Arguments arrive in the order `/skill:sprt-opsx-verify-deep <change> [<path of the previous verify2 report>] [<path of the verify1 report>]`, and Pi appends them at the end of the body as `User: <args>`. Put the report paths after the change name.
 
-ストア（登録済みの独立 OpenSpec リポジトリ）を使っている場合は、既定の verify と同じく、specs と changes を扱う openspec コマンドに `--store <id>` を付ける。
+When using a store (a registered standalone OpenSpec repository), append `--store <id>` to the openspec commands that handle specs and changes, the same as the default verify.
 
-## 範囲の基準
+## Scope Basis
 
-指摘の範囲の基準は、対象 change に `intent.md` があればそれ、無ければ proposal の Why と What Changes である。基準を決めるためのファイル・設定・外部コマンドは追加せず、既にある成果物と差分を読み比べて決める。
+The scope baseline for findings is the target change's `intent.md` when it has one, and otherwise the proposal's Why and What Changes. Do not add a file, setting, or external command to decide the baseline; decide it by comparing the artifacts and the diff that already exist.
 
-基準の外の機能または保証を求める指摘と、まれな構成でしか起きない指摘は「判定に数えない指摘」に分ける（`## 重大度` 参照）。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。まれな構成とは、利用者の通常の使い方と、変更が specs・design・tasks に述べたシナリオのどちらでも通らない構成をいう。
+A finding that asks for a feature or a guarantee outside the baseline, and a finding that only happens in a rare configuration, go into `Findings Not Counted` (see `## Severity`). Keep in-scope findings out of that column and in the ordinary findings at their own severity. A rare configuration is one that neither the user's ordinary use nor the scenarios the change states in specs, design, and tasks would reach.
 
-基点からある不一致（既存の不一致）も、範囲とは別の置き理由で「判定に数えない指摘」に分ける。条件と優先は `## 重大度` の「既存の不一致」に従う。
+A mismatch that already exists at the base (a pre-existing mismatch) also goes into `Findings Not Counted` under a placement reason separate from the scope. Its conditions and precedence follow "Pre-existing mismatch" in `## Severity`.
 
-## 決め方の規則
+## Deciding Rules
 
-修正の方向は、利用者に聞く前に次の規則を上から順に当て、最初に決まったもので決める。
+Decide the direction of a fix by applying the rules below from the top, before asking the user, and go with the first one that decides it.
 
-1. 範囲の基準（`intent.md` があれば、依頼の原文とやらないことを含む）が決めていれば、それに従う。
-2. 本仕様、design の Decision、規約正本の現行の規約が決めていれば、それに合わせる。規約正本は変えない。
-3. 通常の使い方で起きる破綻は、欠陥のある側（実装、実装前なら計画）を直す。利用者の通常の使い方では通らない構成（書き込みの途中の I/O 失敗、置き場所に通常ファイル以外があるときなど）への約束は、成果物に書いてあっても、仕組みを足さずにその約束を絞る。ただし、セキュリティ上の問題と、利用者が書いたファイルが失われる問題は約束を絞らず、最小の実装修正にする。
-4. まだ選択肢が残れば、欠陥を取り除く最小の修正を選び、新しい層・継ぎ目・検査・テスト・設定を足さない方を採る。Decision の無い継ぎ目は、無くても範囲の基準を満たせるなら取り除き、必要なら design に Decision（継ぎ目を足さない案、対価、撤回の条件）を追記する。
-5. 範囲の基準から辿れないものは、次の候補にする。
+1. Where the scope baseline (including the original request and `Out of scope` when there is an `intent.md`) decides it, follow it.
+2. Where this specification, a design Decision, or a current convention in the convention registry decides it, match it. Do not change the convention registry.
+3. For a breakage that happens in ordinary use, fix the defective side (the implementation, or the plan before implementation). Narrow a promise about a configuration the user's ordinary use never reaches (an I/O failure in the middle of a write, a destination that is not a regular file, and the like) without adding a mechanism, even when the artifact states the promise. Do not narrow the promise for a security problem or for a problem that loses a file the user wrote, and make the smallest implementation fix instead.
+4. If options still remain, choose the smallest fix that removes the defect and prefer the one that adds no new layer, seam, check, test, or setting. For a seam with no Decision, remove it when the scope baseline can be met without it, and otherwise add a Decision to the design (the option of not adding the seam, the cost, and the withdrawal condition).
+5. Whatever the scope baseline cannot reach becomes a next candidate.
 
-次のどれかに当たるときだけ、方向を決めずに利用者に聞く。
-- 規則 1〜4 で 1 つに決まらず、どの案を採るかで利用者から見える挙動（画面、出力、操作の手順）が変わる。
-- 直すには `intent.md` の範囲（やること、完了条件、やらないこと）を変える必要がある。
-- 今の使い方を壊す変更（BREAKING）を受け入れるかを決める必要がある。
-- 規約正本の `must` の規約か許可表を変えないと直せない。
+Leave the direction undecided and ask the user only when one of the following holds.
+- Rules 1 to 4 do not settle on one option, and which option is taken changes the behaviour the user sees (the screen, the output, the steps of the operation).
+- Fixing it requires changing the scope of `intent.md` (`In scope`, Completion Criteria, `Out of scope`).
+- It has to be decided whether a change that breaks the current usage (BREAKING) is accepted.
+- It cannot be fixed without changing a `must` convention of the convention registry or its allowlist.
 
-方向を決めた指摘には、決めた最小の修正を 1 つだけ書き、規則で決めたものは使った規則の番号を添える。選択肢は並べない。
-利用者に聞く項目にだけ選択肢を並べ、欠陥を取り除く最小の修正を最初に示し、「対象外にする」を必ず選択肢に含め、それを採った場合に挙動・スコープ・残る重複として何が残るかを 1 文で書く。
+For a finding whose direction is decided, write only the one smallest fix that was decided, and where a rule decided it, name the rule number. Do not list options.
+List options only for the items the user is asked about, show the smallest fix that removes the defect first, always include `Out of scope` among the options, and state in one sentence what would remain as behaviour, scope, and leftover duplication if it is taken.
 
-## 意図からの照合
+## Intent Comparison
 
-選択済みの `changeRoot` に `intent.md` があれば全文を読み、依頼の原文を根拠として、差分の各変更を `intent.md` の Anchor、やること、完了条件のいずれかへ照合する。無ければこの節を省略する。
+Read `intent.md` in full when the chosen `changeRoot` has one, and, using the original request as the basis, compare each change of the diff to one of `intent.md`'s Anchor, `In scope`, or Completion Criteria. Without one, leave this section out.
 
-- 辿れない挙動変更は、次の候補として報告し、WARNING として扱う。
-- 「やらないこと」に反する挙動変更は、Anchor、やること、完了条件のすべてに優先して範囲外として報告する。
-- `intent.md` の範囲外の機能や保証を求める指摘は、CRITICAL にせず、「判定に数えない指摘」の次の候補として分ける。
-- この照合は既存の判定への追加であり、既存の重大度を下げない。
-- 既存の指摘とこの照合が同じ項目に当たるときは、既存の指摘だけを残す。その項目が意図から辿れない、または「やらないこと」に反するときだけ、既存の重大度・判定を保ったまま意図の指摘を別に併記する。
-- `intent.md` の 4 項目の行数が上限を超える場合は、合計の実測行数と上限 60 行を示して、その超過を指摘として報告する。
+- A behaviour change that cannot be traced is reported as a next candidate and treated as a WARNING.
+- A behaviour change that contradicts `Out of scope` is reported as out of scope, taking precedence over the Anchor, `In scope`, and Completion Criteria.
+- A finding that asks for a feature or a guarantee `intent.md` cannot reach is not made CRITICAL; separate it under `Findings Not Counted` as a next candidate.
+- This comparison is an addition to existing verdicts and never lowers an existing severity.
+- When an existing finding and this comparison hit the same item, keep only the existing finding. Only when that item is unreachable from the intent, or contradicts `Out of scope`, add the intent finding separately while keeping the existing severity and verdict.
+- When the four items of `intent.md` exceed the line limit, report the excess as a finding naming the measured total line count and the 60-line limit.
 
-数え方は、`## 依頼の原文` 以外の 4 項目の見出し行と空行を除いた本文の行数の合計とし、上限は 60 行とする。
+The count is the total number of body lines of the four items other than `## Original Request`, excluding heading lines and blank lines, and the limit is 60 lines.
 
-## Phase A：準備
+## Phase A: Preparation
 
-1. 変更を選び、`Using change: <name>` と告げる。
-   - `spirits_verify_report_save` が有効な場合、対象は検証を開いた行で製品が決定しており、プロンプト section `spirits_verify_target` としてこの run へ渡される。保存手段が有効なあいだは、製品が section で渡した検証対象だけを使い、生成手順や取り直した一覧（`openspec list --json` など）から独立して対象を選び直さない。対象は会話から推定しない。製品の決定は、第 1 引数（`User: <args>` の先頭の語）が変更名ならその名前との完全一致のみ、省略時はアクティブな変更1件の自動選択、複数または解決不能なら停止。変更名を伴わない store 指定は名前省略として扱う。同じ store の変更集合内で選ぶ。
-     - section が固定済みの対象を示すとき: その変更だけを検証する。この検証のレポートはその変更を対象とし、保存先も同じ変更である。
-     - section が複数の候補を示すとき: 候補を表示してどれを対象にするか問い合わせ、検証を開始せず、そのまま終わる — 質問で終わった run は保存義務を負わない（深い検証のステップは settle で閉じ、回答で対象を固定できない。利用者は変更名を第 1 引数にして開き直す）。
-     - section が対象を運ばないとき（解決できない、または section が無い）: 検証を始めず、別の候補へ切り替えず、理由を伝えて終わる。
-   - `spirits_verify_report_save` が有効でない場合は、従来どおり、検証を開いた行の第 1 引数（`User: <args>` の先頭の語）と `openspec list --json`（ストア使用時は `--store <id>` 付き）で対象を決める。第 1 引数が変更名なら、リストの名前と完全一致する場合に限り検証を始める。一致しない場合は検証を始めず、別の候補へ切り替えず、`/skill:sprt-opsx-verify-deep <change> [前回の verify2 レポートのパス]` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。省略時は会話から推定し、候補が複数あれば `openspec list --json` で一覧を出して利用者に選ばせる。
-   - この確認は検証対象を決めない。保存先は製品が入力から固定した対象で決まり、確認が通っても製品が固定していなければ保存は拒否される。
-2. `openspec status --change "<name>" --json` で、スキーマと成果物の有無を確認する。
-3. `openspec instructions apply --change "<name>" --json` を実行し、`contextFiles` に列挙された成果物をすべて読む。
-4. 検証対象の差分を確定する。
-   - 既定ブランチ（main など）を特定し、`git merge-base HEAD <既定ブランチ>` で基点コミットを得る。特定できなければ利用者に確認する。
-   - `git rev-parse HEAD` で現在の HEAD を記録する。
-   - `git diff <基点コミット>` で、コミット済みと未コミットの変更をまとめて取得する。
-   - `git status --porcelain` で未追跡の新規ファイルを洗い出し、内容を読む（`git diff` には出ないため）。
-     - ただし対象変更ディレクトリの検証レポートファイル（ `verify<N>.md` と `d-verify<N>.md` の系列）は内容を読み込まず、実装の証拠として扱わない。レポートの保存が自動化されている環境では `verify1.md` が未追跡で存在するのが普通で、それを Phase B の証拠に混ぜるのは verify1 との独立性の破壊になる。verify 系列は Phase C の突き合わせでのみ読む。
-   - `openspec/` 配下の成果物の変更は、B-4 の対象から外す。
-   - 基点コミットとHEADが同じで、未コミットの変更も無い場合（main へ直接コミットした後など）は、change の作成以降のコミット範囲を利用者に確認する。
-5. テストコマンドを特定する。`openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`、ビルド定義（package.json、pyproject.toml、Makefile など）の順に探す。特定できなければ利用者に確認する。
-6. 規約正本を探す。次の順に確認し、最初に見つかったものを正本とする。
-   - `openspec/config.yaml`、`AGENTS.override.md`、`AGENTS.md` が参照している規約ファイル
-   - `docs/architecture/convention-registry.md`（architecture-guards の既定の置き場所）
+1. Pick the change and announce `Using change: <name>`.
+   - When `spirits_verify_report_save` is enabled, the target is decided for the line that opened the verification by the product and handed to this run as the prompt section `spirits_verify_target`. While the save route is enabled, use only the verification target the product gave in the section, and never re-pick a target independently from generation steps or a refetched list (`openspec list --json` and the like). Do not infer the target from the conversation. The product's decision: for a first argument (the first word of `User: <args>`) that is a change name, only an exact match with that name; when omitted, the automatic selection of one active change; on several or on an unresolvable one, stop. A store argument without a change name is treated as a name omission. The pick happens inside that store's change set.
+     - When the section shows a pinned target: verify only that change. This verification's report targets that change, and the save destination is the same change.
+     - When the section shows several candidates: show the candidates and ask which one to verify, do not start verification, and end as you are — a run that ended with a question carries no save duty (the deep verification step closes on settle, and an answer cannot pin the target; the user reopens it with the change name as the first argument).
+     - When the section carries no target (unresolvable, or there is no section): do not start verification, do not switch to another candidate, and end by telling the reason.
+   - When `spirits_verify_report_save` is not enabled, decide the target as before, from the first argument of the line that opened the verification (the first word of `User: <args>`) and `openspec list --json` (with `--store <id>` when a store is used). When the first argument is a change name, start verification only when it matches a name in the list exactly. When it does not match, do not start verification, do not switch to another candidate, and end by telling the user to reopen with the change name as the first argument, e.g. `/skill:sprt-opsx-verify-deep <change> [<path of the previous verify2 report>]`. When omitted, estimate from the conversation, and when several candidates exist, list them with `openspec list --json` and let the user choose.
+   - This check does not decide the verification target. The save destination is fixed by the target the product pinned from the input, and even when the check passes, the save is refused when the product has pinned nothing.
+2. Run `openspec status --change "<name>" --json` and confirm the schema and which artifacts exist.
+3. Run `openspec instructions apply --change "<name>" --json` and read every artifact listed in `contextFiles`.
+4. Fix the diff to verify.
+   - Identify the default branch (main or the like) and take the base commit with `git merge-base HEAD <default branch>`. When you cannot, ask the user.
+   - Record the current HEAD with `git rev-parse HEAD`.
+   - Take the committed and uncommitted changes together with `git diff <base commit>`.
+   - Find untracked new files with `git status --porcelain` and read their content (they do not show up in `git diff`).
+     - Except the verification report files of the target change directory (the `verify<N>.md` and `d-verify<N>.md` series): do not read their content and do not treat them as evidence of the implementation. Where report saving is automated an untracked `verify1.md` normally exists, and mixing the verify series into the Phase B evidence would break independence from verify1. Read the verify series only in the Phase C comparison.
+   - Changes to artifacts under `openspec/` are excluded from B-4.
+   - When the base commit equals HEAD and there is no uncommitted change either (after committing straight to main, for example), ask the user for the commit range since the change was created.
+5. Identify the test command. Look in this order: `openspec/config.yaml`, `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, build definitions (package.json, pyproject.toml, Makefile, and the like). When you cannot, ask the user.
+6. Look for the convention registry. Check in the following order and take the first one found as the registry.
+   - convention files referenced by `openspec/config.yaml`, `AGENTS.override.md`, `AGENTS.md`
+   - `docs/architecture/convention-registry.md` (architecture-guards' default location)
 
-   見つかった場合の手順は次のとおり。見つからなければ「規約正本なし」と記録し、規約に関する確認（B-1 の規約検査、B-3 の規約の弱体化、B-7 の規約違反の判定）を省略する。
-   - 正本を全文読み、各規約の ID・強度（`must` / `should` / `info`）・判定方法を把握する。
-   - 基点コミット時点の正本を `git show <基点コミット>:<正本のパス>` で読み、差分の有無を記録する。
-7. design.md の Decisions から、計画された継ぎ目（B-7 の定義に当たるもの）を一覧にする。
+   The steps below apply when one is found. When none is found, record "no convention registry" and skip the convention checks (B-1's convention checks, B-3's weakening of conventions, B-7's ruling of convention violations).
+   - Read the registry in full and take each convention's ID, strength (`must` / `should` / `info`), and decision method.
+   - Read the registry as of the base commit with `git show <base commit>:<registry path>` and record whether it changed.
+7. From design.md's Decisions, list the planned seams (the ones that fit B-7's definition).
 
-## Phase B：独立検証
+## Phase B: Independent Verification
 
-**verify1 のレポートは読まずに行う。**
+**Do it without reading the verify1 report.**
 
-範囲の基準と「判定に数えない指摘」への振り分け、重大度の限定は「重大度」の節（機械的な停止条件、CRITICAL の 4 種類、重なったときの停止条件優先）に従う。B-0〜B-7 ごとに例外文は作らない。
+The scope baseline, the split into `Findings Not Counted`, and the limiting of severities follow the Severity section (the mechanical stop conditions, the four CRITICAL kinds, and the stop-condition precedence when they overlap). Do not write an exception sentence per B-0 to B-7.
 
-### B-0. OpenSpec の strict 検証
+### B-0. OpenSpec strict validation
 
-- 対象の変更に対して `openspec validate <change> --strict` を実行し、結果をレポートに記録する。
-- 失敗は CRITICAL。archive すると失敗した内容が本仕様へそのまま入るため、他の観点の結果を待たずに確定してよい。
-- 成果物が揃っていて strict が通る場合も、実行したコマンドと成功した事実を記録する（実行していない検証を「通った」と書かない）。
-- 環境が実行を拒んで strict 検証を実行できない場合は、B-1 と同じく「未検証」とする。
+- Run `openspec validate <change> --strict` on the target change and record the result in the report.
+- A failure is CRITICAL. Archiving would put the failing content into the main specification as it is, so you may settle it without waiting for the other viewpoints' results.
+- Even when the artifacts are complete and strict passes, record the command run and the fact it succeeded (do not write "passed" about a verification you did not run).
+- When the environment refuses the run and strict validation cannot run, treat it as "unverified" the same way as in B-1.
 
-### B-1. テストの実行
+### B-1. Running Tests
 
-- 全テストを実行し、失敗をすべて記録する。
-- スナップショットの更新、自動修正、失敗の許容などのオプションは使わない。
-- 失敗は CRITICAL。変更と無関係に見える失敗には「既存の失敗の可能性」と付記する。重大度は下げない。
-- 正本の `must` 規約の判定方法が全テストに含まれていない場合は、そのコマンドを個別に実行する。失敗は CRITICAL とし、規約 ID を付ける。
-- 環境が実行を拒んだテストと検査（ガードによる拒否、実行ファイルや権限の欠如など）は「未検証」とし、スイートまたはケースの単位で、理由とともに集計と「未検証の項目」に書く。自分の判断で省いたものは未検証に含めず、実行する。
-- 未検証のスイートは、次をすべて満たす実行ログがある場合に限り、ログの結果を実行結果として扱う。満たさないログと過去の実行結果は使わない。
-  - 対象変更のディレクトリの `suite-run.log` である。
-  - 先頭行に作業ツリーの指紋（64 桁の 16 進）がある。
-  - 下のコマンドで Phase A の 4 の直後と判定の直前に計算した指紋が、どちらも先頭行と一致する。
-  - 証拠にするスイートごとに、実行したコマンドと結果（成功数・失敗数または終了コード）が書かれている。
-- ログを証拠にしたときは、レポートに指紋とログの該当行を書く。ログに記録された失敗は CRITICAL とする。
+- Run the whole test suite and record every failure.
+- Do not use options such as snapshot updates, automatic fixing, or tolerating failures.
+- A failure is CRITICAL. A failure that looks unrelated to the change gets the note "possibly a pre-existing failure". Do not lower the severity.
+- When the decision method of a `must` convention of the registry is not inside the whole test suite, run that command separately. Its failure is CRITICAL and carries the convention ID.
+- Tests and checks the environment refused to run (a guard's refusal, a missing executable or permission, and the like) are "unverified", written per suite or case, with the reason, into the totals and into `Unverified Items`. What you left out on your own judgment does not count as unverified — run it.
+- An unverified suite counts as a run result only when an execution log holds all of the following. Do not use a log that fails one of them, and do not use past run results.
+  - It is `suite-run.log` inside the target change's directory.
+  - Its first line holds the working tree's fingerprint (64 hexadecimal digits).
+  - The fingerprints computed right after Phase A step 4 and right before the verdict both match the first line.
+  - For every suite used as evidence, it states the command run and the result (the success and failure counts, or the exit code).
+- When a log is used as evidence, write the fingerprint and the log's relevant lines in the report. A failure recorded in the log is CRITICAL.
 
   ```sh
   change=<change>; { git rev-parse HEAD; git diff HEAD --binary -- ":(exclude)openspec/changes/$change/tasks.md"; git ls-files -z --others --exclude-standard | grep -zv -e 'suite-run\.log$' -e '/verify[0-9]*\.md$' -e '/d-verify[0-9]*\.md$' | grep -zvxF "openspec/changes/$change/tasks.md" | sort -z | xargs -0 -r sha256sum; } | sha256sum
   ```
 
-  先頭の `change=<change>` の `<change>` には、Phase A の 1 で決めた変更名をそのまま書き、コマンドはリポジトリのルートで実行する。
-  指紋は、対象変更の `tasks.md` を追跡済みの差分と未追跡ファイルの一覧の両方から除いて計算する。テストの実行後に `tasks.md` へ記録やチェックを書くと、指紋が失効するためである。ほかの change の `tasks.md` とほかのファイルは今までどおり含める。
+  In the leading `change=<change>` write the change name decided in Phase A step 1 as it is, and run the command at the repository's root.
+  Compute the fingerprint with the target change's `tasks.md` excluded from both the tracked diff and the list of untracked files, because writing a record or a check into `tasks.md` after the test run would expire the fingerprint. Other changes' `tasks.md` and other files are included as before.
 
-### B-2. 要件とシナリオの挙動
+### B-2. Requirement and Scenario Behavior
 
-- 差分 spec の各要件（`### Requirement:`）について、実装しているコードを特定して読み、挙動を追う。
-- 各シナリオ（`#### Scenario:`）について、条件から結果までの実行経路をたどり、spec の期待どおりの結果になるかを確かめる。
-- spec が触れている境界条件、およびシナリオから当然に派生する境界条件（空、最大、不正入力、失敗時、同時実行など）を確認する。
-- spec に書かれていないエッジケースの問題も、この観点では重大度を固定しない。通常の使い方や述べたシナリオで破綻するものは機械的な停止条件と 4 種類の列挙に当たり、当たらないものは `## 重大度` の列挙に従って下げる。
-- 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文にその規定があることと実機での観測を挙動確認の証拠として受け入れ、実装コードの経路を要求しない。
+- For every requirement (`### Requirement:`) of the delta specs, identify and read the implementing code and follow the behaviour.
+- For every scenario (`#### Scenario:`), trace the execution path from the condition to the result, and confirm the result matches the spec's expectation.
+- Check the boundary conditions the spec touches and those that follow naturally from the scenarios (empty, maximum, invalid input, failure, concurrent execution, and the like).
+- Problems in edge cases the spec does not state keep no fixed severity under this viewpoint. A breakage that happens in ordinary use or in a stated scenario hits the mechanical stop conditions and the four-kind list, and what hits neither is lowered per the enumeration in `## Severity`.
+- For a scenario the implementation realizes as model instructions (the body of a `SKILL.md` and the like), accept that the body states the rule and an observation on the real system as the behavior evidence, and do not require an implementation code path.
 
-### B-3. テストの実質性
+### B-3. Test Substance
 
-- 各シナリオに対応するテストが、そのシナリオの期待結果を実際に検証しているかを確認する。
-  - アサーションがあるか、その内容がシナリオの期待結果と一致するか
-  - 検証対象そのものをモックやスタブで置き換えていないか
-- 差分の中でテストが弱められていないかを確認する。
-  - テストの削除
-  - skip / only / xfail などの追加
-  - アサーションの削除や緩和
-  - 期待値を実装の出力に合わせた書き換え
-- 差分の中で規約の検査が弱められていないかを確認する（規約正本がある場合）。
-  - 検査の許可表・例外リスト・除外パターンの拡大
-  - 正本の規約の削除、強度の引き下げ（`must` から `should` / `info` へ）、例外の追加
-  - 検査が参照する規約 ID の削除
-- 実装がモデルへの指示で実現されるシナリオに、自動テストの追加を求める指摘をしない。受理するのは本文にその規定があることと実機での観測で、自動テストを求める指摘を立てた場合は「判定に数えない指摘」に載せる。
-- 成果物で理由が説明されていないテストの弱体化と規約検査の弱体化は CRITICAL。
-  - 違反を解消する代わりに許可表や例外を広げた変更は、design に理由が書かれていなければ、この区分に当たる。
+- Confirm that the test matching each scenario actually verifies that scenario's expected result.
+  - Is there an assertion, and does its content match the scenario's expected result
+  - Has the verification target itself been replaced with a mock or a stub
+- Confirm tests were not weakened in the diff.
+  - deleted tests
+  - added skip / only / xfail
+  - deleted or relaxed assertions
+  - expected values rewritten to match the implementation's output
+- Confirm convention checks were not weakened in the diff (when there is a convention registry).
+  - widened allowlists, exception lists, or exclusion patterns
+  - deleted registry conventions, lowered strength (`must` to `should` / `info`), added exceptions
+  - deleted convention IDs a check references
+- Do not raise a finding that asks for an added automated test for a scenario the implementation realizes as model instructions. The accepted verification is that the body states the rule and an observation on the real system, and a finding that asks for an automated test goes under `Findings Not Counted`.
+- A weakened test or weakened convention check whose reason the artifacts do not explain is CRITICAL.
+  - A change that widened an allowlist or an exception instead of removing the violation hits this class unless the design states the reason.
 
-### B-4. 逆方向の検査（diff → spec）
+### B-4. Reverse Check (diff → spec)
 
-- 差分の各変更を、対応する要件・タスク・設計判断に紐づける。
-- `intent.md` がある場合は、「意図からの照合」の手順に従い、差分の変更を intent の項目にも照合する。
-- 紐づかない変更を列挙する。
-  - 挙動を変えるもの：CRITICAL
-  - 挙動を変えないもの（整形、無関係なリファクタ）：WARNING
-- 依存関係の追加・更新で、成果物に記載がないもの：WARNING 以上
-- 継ぎ目に当たる変更は、B-7 で扱う。
+- Tie every change of the diff to a requirement, a task, or a design decision.
+- When there is an `intent.md`, also compare the diff's changes to `intent.md`'s items, following the Intent Comparison steps.
+- List the changes with no tie.
+  - ones that change behaviour: CRITICAL
+  - ones that do not change behaviour (formatting, an unrelated refactor): WARNING
+- An added or updated dependency the artifacts do not state: WARNING or higher
+- A change that is a seam is handled in B-7.
 
-### B-5. 設計判断と横断的な観点
+### B-5. Design Decisions and Cross-cutting Viewpoints
 
-- design.md があれば、主要な判断（Decision / Approach / Architecture などの節）を抽出し、実装が従っているかを確かめる。
-- 変更に関係する範囲で、次の観点を確認する。
-  - エラー処理、入力検証、資源の解放、並行性、セキュリティ、性能、後方互換性とデータ移行
-- 具体的な破綻経路（どの入力・状態で何が起きるか）を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決める。
+- When there is a design.md, extract its main decisions (Decision / Approach / Architecture and the like) and confirm the implementation follows them.
+- Within the range the change touches, check these viewpoints.
+  - error handling, input validation, resource release, concurrency, security, performance, backward compatibility and data migration
+- Split by whether you can show a concrete breakage path (what happens with which input or state), and add `[needs confirmation]` to what you cannot show. Do not set a severity under this viewpoint; for what you can show, decide by whether it hits the mechanical stop conditions and the four-kind list in Severity.
 
-### B-6. タスクの完了
+### B-6. Task Completion
 
-- tasks のチェックボックスを数える。
-- 未完了のタスクは CRITICAL。ただし `## 重大度` の「ワークフロー作業」に当たるタスクは除き、「判定に数えない指摘」に載せる。
-- チェック済みでも実装が見つからないタスクも CRITICAL。
+- Count the tasks' checkboxes.
+- An unfinished task is CRITICAL. Except a task matching "Workflow work" in `## Severity`, which goes under `Findings Not Counted`.
+- A checked task whose implementation cannot be found is also CRITICAL.
 
-### B-7. 抽象化と重複
+### B-7. Abstraction and Duplication
 
-**継ぎ目**とは、呼び出し側と実装の間に新しく置かれ、以後の変更がそこを通るようになる構造をいう。次を含む。
-- 新しいディレクトリ・モジュール・パッケージの境界、基点コミットに無かった向きの依存
-- 新しく公開する interface・抽象型・基底クラス（`extends`）・公開 API の型パラメータ
-- 新しい拡張点（登録 API、プラグイン、イベントの購読、設定による実装の切り替え）
-- 新しい外部依存（パッケージ、外部サービス）
-- フォークで開発している場合は、フォーク元のコードへの変更
+A **seam** is a structure placed newly between a caller and an implementation, through which later changes will now pass. It includes:
+- a new directory, module, or package boundary, or a dependency in a direction the base commit did not have
+- a newly published interface, abstract type, base class (`extends`), or type parameter of a public API
+- a new extension point (a registration API, a plugin, an event subscription, choosing the implementation by configuration)
+- a new external dependency (a package, an external service)
+- when developing a fork, a change to the forked upstream code
 
-既存の継ぎ目に実装を1つ足すだけの変更は含めない。
+A change that only adds one implementation to an existing seam is not included.
 
-1. **継ぎ目の実測**
-   - 差分から、追加された継ぎ目をすべて列挙する。
-   - 確認する箇所: 新規に export された interface・抽象型・クラス、`extends`、新規ディレクトリ、依存定義（package.json など）の追加、登録 API の呼び出し、基点コミットに無かったモジュール間の import。型のみの import も依存として数える。
-2. **設計判断との照合**（Phase A-7 の一覧と突き合わせる）
-   - 対応する Decision が無い継ぎ目は SPEC とする。design に追記して残すか、取り除くかは「決め方の規則」の 4 で決める。
-   - Decision はあるが実装の形が違うもの（Decision は既存構造の拡張なのに、実装は新しい interface を追加している、など）も SPEC とする。
-   - Decision で計画された継ぎ目が実装されていないものは WARNING とし、design の更新を推奨する。
-3. **対価の実現**
-   - Decision が対価として挙げたもの（解消する重複、減る変更箇所、複数の実装）が、実装で実現しているかを確かめる。
-   - 次は WARNING とする。
-     - 実装が1つしかない interface・抽象型
-     - 呼び出し側が1つしかない拡張点
-     - 1種類の値しか渡されない型パラメータ・オプション
-     - Decision が解消すると書いた重複が残っているもの
-   - ただし、spec の要求が複数の実装や呼び出し側を求めている場合は除く。
-4. **重複の実測**
-   - 差分で追加されたコードが、既存コードまたは同じ差分の別の箇所と、同じ処理や同じ知識（定数、設定値、規約本文）を持っていないかを確かめる。
-   - 重複検出の手段がリポジトリにあれば（正本の判定方法、package.json の scripts など）それを使う。無ければ、追加された関数ごとに名前と主要な識別子で既存コードを検索し、本文を比べる。
-   - 新たな重複は片方だけを直すと挙動が食い違う具体的な経路を示せるか否かで分け、示せないものは `[要確認]` を添える。この観点で重大度は決めず、示せたものは「重大度」の機械的な停止条件と 4 種類の列挙に当たるかで決め、当たらないものは WARNING に留まる。
-   - 規約本文が検査・AGENTS.md・README などに写されている場合は WARNING とし、規約 ID による参照への置き換えを推奨する。
-5. **規約との照合**（規約正本がある場合）
-   - 追加された依存・継ぎ目が、正本の規約に反していないかを確かめる。
-   - `must` 規約に反するもので B-1 の検査が検出しなかったものは、検査の弱体化として機械的な停止条件に当たり CRITICAL とし、検査の不足を SPEC として併記する。
-   - `should` 規約に反するものは WARNING。
+1. **Measure the seams**
+   - List every added seam from the diff.
+   - Places to check: newly exported interfaces, abstract types, and classes, `extends`, new directories, additions in dependency definitions (package.json and the like), registration API calls, imports between modules in a direction the base commit did not have. Count type-only imports as dependencies too.
+2. **Compare with the design decisions** (match against the Phase A step 7 list)
+   - A seam with no matching Decision is SPEC. Whether to keep it by adding to the design or to remove it is decided by rule 4 of the `Deciding Rules`.
+   - A Decision exists but the implementation's shape differs (the Decision extends an existing structure while the implementation adds a new interface, for example) is also SPEC.
+   - A seam planned in a Decision but not implemented is WARNING, and recommend updating the design.
+3. **The price realized**
+   - Confirm the things the Decision listed as its price (duplication removed, places reduced, several implementations) are realized by the implementation.
+   - The following are WARNING.
+     - an interface or abstract type with only one implementation
+     - an extension point with only one caller
+     - a type parameter or option that only ever receives one kind of value
+     - duplication the Decision wrote it would remove is still there
+   - Except when a spec requirement asks for several implementations or callers.
+4. **Measure duplication**
+   - Check whether the code the diff added holds the same operation or the same knowledge (constants, setting values, convention text) as existing code or as another place of the same diff.
+   - When the repository has a means of detecting duplication (the registry's decision method, package.json scripts, and the like), use it. Otherwise, for each added function search the existing code by its name and main identifiers and compare the bodies.
+   - Split new duplication by whether you can show a concrete path where fixing only one side makes the behaviour disagree, and add `[needs confirmation]` to what you cannot show. Do not set a severity under this viewpoint; for what you can show decide by whether it hits the mechanical stop conditions and the four-kind list, and what hits neither stays WARNING.
+   - When convention text is copied into a check, AGENTS.md, README, or the like, make it WARNING and recommend replacing the copy with a reference by convention ID.
+5. **Compare with the conventions** (when there is a convention registry)
+   - Confirm the added dependencies and seams do not contradict the registry's conventions.
+   - A violation of a `must` convention that B-1's check did not detect hits the mechanical stop conditions as a weakened check and is CRITICAL, and the check's gap is added alongside as SPEC.
+   - A violation of a `should` convention is WARNING.
 
-## Phase C：verify1 との突き合わせ
+## Phase C: Comparison with verify1
 
-verify1 のレポートが渡されていれば、ここで初めて読む。渡されていなければ省略し、レポートにその旨を書く。
+Read the verify1 report for the first time here, when one was handed over. When it was not, skip it and say so in the report.
 
-- verify1 だけが指摘した項目：再検証し、採否と理由を記す。
-- verify2 だけが指摘した項目：verify1 が拾えなかった理由が推定できれば、一行で記す（キーワード一致による実装済みの誤判定、など）。verify1 の調整に使う。
-- 重大度が食い違う項目：verify2 の判断を採り、理由を記す。
+- Items only verify1 raised: re-verify them and state whether you accept them and why.
+- Items only verify2 raised: when you can guess why verify1 missed them, say so in one line (an already-implemented misjudgment by keyword match, for example). Use it to adjust verify1.
+- Items whose severities disagree: take verify2's ruling and state the reason.
 
-## 再検証モード
+## Reverification Mode
 
-前回の verify2 レポートが渡された場合に使う。
+Use it when a previous verify2 report was handed over.
 
-判定に数えるのは、B-0（`openspec validate <change> --strict`）、B-1（全テストと `must` 規約の検査の実行）、前回レポートの CRITICAL・WARNING・SPEC の解消状況、前回以降に変わったファイルの指摘だけである。それ以外で新たに見つけたものは「判定に数えない指摘」に載せる。ただし機械的な停止条件に当たる新指摘は、前回以降に変えていない箇所で見つけても「再検証の対象外」にせず、CRITICAL として判定に数える（`## 重大度` の停止条件が優先）。
+What counts in the verdict is only B-0 (`openspec validate <change> --strict`), B-1 (running the whole test suite and the `must` conventions' checks), the resolution state of the previous report's CRITICAL, WARNING, and SPEC items, and findings on files changed since the previous report. Anything else newly found goes under `Findings Not Counted`. A new finding that hits a mechanical stop condition is counted in the verdict as CRITICAL even when found in a place not changed since the previous report; do not put it out of reverification scope (the stop conditions in `## Severity` win).
 
-1. Phase A を行う。
-2. B-0（`openspec validate <change> --strict`）と B-1（全テストと `must` 規約の検査の実行）を行う。これは前回の変更の有無にかかわらず常に判定に数える。
-3. 前回の CRITICAL・WARNING・SPEC を一件ずつ再検証し、解消・未解消・悪化のいずれかを記す。未解消と悪化は判定に数える。
-4. 前回レポートに記録した HEAD からの差分（`git diff <前回の HEAD>` と未追跡ファイル）で変わったファイルについて、B-2〜B-7 を行う。
-   - 差分の基点が取れない場合（前回の検証が未コミット状態で行われた、または前回レポートの検証対象に HEAD の記載が無い）も、全体を読み直して新しい指摘を判定に数えることはしない。前回レポートに記録した検証対象と指摘の場所（`file:line`）を「前回以降に変えた箇所」の候補とし、候補に上がらない箇所の新指摘は「判定に数えない指摘」に載せる。候補が何も得られない場合は B-0・B-1 と前回指摘の解消状況だけを判定に数える。
-5. 対象外の部分は前回の結論を引き継ぎ、そう明記する。引き継ぐのは前回以降に変えていない箇所の結論だけであり、総合判定は今回の集計で出し直す（前回の判定を引き継がない）。
-6. 前回以降に変えていない箇所で見つけた、範囲の基準に当たる新しい指摘も、範囲内であることを理由に通常欄には載せず、「判定に数えない指摘」に置き、同じ行に置き理由として「再検証の対象外」と書く。ただし機械的な停止条件（挙動を変える spec 外の変更、テストと規約検査の弱体化、未完了タスクを含む）に当たるものはこの限りではなく、「再検証の対象外」にせず CRITICAL として判定に数える。
+1. Do Phase A.
+2. Do B-0 (`openspec validate <change> --strict`) and B-1 (running the whole test suite and the `must` conventions' checks). These count in the verdict always, whether or not anything changed since the previous report.
+3. Re-verify the previous CRITICAL, WARNING, and SPEC items one by one and state resolved, unresolved, or worsened. Unresolved and worsened count in the verdict.
+4. Do B-2 to B-7 for the files changed in the diff from the HEAD recorded in the previous report (`git diff <previous HEAD>` plus untracked files).
+   - When the diff's base cannot be taken (the previous verification ran uncommitted, or the previous report's verification target carries no HEAD), still read everything but do not count new findings in the verdict. Take the verification target and the finding locations (`file:line`) recorded in the previous report as the candidates for "places changed since the previous", and put new findings outside the candidates under `Findings Not Counted`. When no candidate comes out, count only B-0, B-1, and the resolution state of the previous findings in the verdict.
+5. Carry the previous conclusion over for the part out of scope and say so. Only the conclusions of places not changed since the previous carry over; recompute the overall verdict from this run's totals (do not carry the previous verdict over).
+6. A new finding found in a place not changed since the previous that the scope baseline does reach is not put in the ordinary column just because it is in scope; put it under `Findings Not Counted` and write the placement reason `Out of reverification scope` on the same line. Mechanical stop conditions (an out-of-spec change that alters behaviour, a weakened test or convention check, unfinished tasks included) are no exception: do not put them out of reverification scope; count them in the verdict as CRITICAL.
 
-失敗の型の節: 再検証のレポートには「### 失敗の型」の節を常備する（`## 出力形式` 参照）。載せるのは、前回の CRITICAL のうち今回の再検証で指摘が正しかったと確かめたものだけとする（解消・未解消・悪化のどれでもよい）。前回の指摘が誤りだったものと、その change に固有でほかの change では起こり得ないものは載せない。1 件 1 行で、型の名前、効く工程（propose / review / apply のうち 1 つ以上を `, ` で並べる。複数の例 propose, review。`,` は工程の並びの中でだけ使い、4 項目そのものを分けるのは ` | ` のまま）、次に避けるための 1 文、前回レポートの ID を ` | ` 区切りの形で書く。保管の行が持つ change 名一覧と日付は書かず、記録のときに固定済みの対象 change 名と保存日が補われる。run に型の名前の一覧が渡されている場合、既にある型に当たるときはその名前をそのまま使い、当たる型が無いときだけ新しい名前を付ける。その一覧はこの節の名前選びにだけ使い、指摘や判定の根拠にはしない。該当が無くても「なし」と書く。通常モードのレポートにはこの節を入れない。
+Failure Patterns section: a reverification report always carries the `### Failure Patterns` section (see `## Output Format`). List only the previous CRITICALs this reverification confirmed were right (resolved, unresolved, or worsened, any of them). Do not list a previous finding that was wrong, nor one specific to that change and impossible in another change. One item per line, writing the pattern's name, the stages it bites (one or more of propose / review / apply joined with `, `; an example with several: propose, review. `,` is used only inside the stage list; the four fields themselves stay separated by ` | `), one sentence to avoid it next time, and the previous report's ID, in the ` | `-separated form. Do not write the change-name list and the date the store's row holds; the recording fills in the already-pinned target change name and the save date. When a run is handed a list of pattern names and a found failure matches an existing pattern, use that name as it is, and give a new name only when nothing matches. Use that list only for picking this section's names, never as evidence for a finding or a verdict. Write `None` even when nothing applies. A normal-mode report does not carry this section.
 
-## 重大度
+## Severity
 
-**機械的な停止条件**（判定で重大度を決めない。今までどおり CRITICAL）
-- `openspec validate <change> --strict` の失敗
-- テストの失敗、`must` 規約の検査の失敗
-- 成果物で説明されていないテストの弱体化と規約検査の弱体化
-- 挙動を変える spec 外の変更
-- 未完了のタスク（下の「ワークフロー作業」に当たるタスクを除く）、実装が見つからない完了済みタスク
+**Mechanical stop conditions** (in the verdict do not decide the severity for these; CRITICAL as before)
+- a failure of `openspec validate <change> --strict`
+- a test failure, a `must` convention check failure
+- a weakened test or convention check not explained by the artifacts
+- an out-of-spec change that alters behaviour
+- an unfinished task (excepting the tasks matching "Workflow work" below), a completed task whose implementation cannot be found
 
-**CRITICAL**（archive 前に必ず修正）
-機械的な停止条件以外では、次の 4 種類に当たるときのみに CRITICAL にする。
-- 通常の使い方、または変更が specs・design・tasks に述べたシナリオで起きる破綻。archive 時に spec が欠落または破損する記述。テストまたは規約検査の弱体化。セキュリティ上の問題。
-- 当てはめの例: 要件・シナリオの意図からの乖離（シナリオどおりの結果にならない）、検査が検出しなかった `must` 規約の違反（規約検査の弱体化）、具体的な破綻経路を示せる横断的な問題（片方だけ直すと食い違う重複を含む）
-- 前回または前段の指摘への対応として増えた間接層、条件、例外は、機械的な停止条件と上の 4 種類に当たらない限り CRITICAL にしない。その構造を残すときは、design への追記（なぜその間接層・条件・例外を許すかの判断）を推奨に示す。
+**CRITICAL** (fix before archive, always)
+Outside the mechanical stop conditions, make it CRITICAL only when one of the following four kinds hits.
+- A breakage that happens in ordinary use, or in a scenario the change states in specs, design, and tasks. Wording that would lose or corrupt a spec at archive time. A weakened test or convention check. A security problem.
+- Examples of hits: a departure from a requirement's or scenario's intent (not the scenario's result), a violated `must` convention a check did not detect (a weakened convention check), a cross-cutting problem whose breakage path you can show (including duplication where fixing only one side makes them disagree)
+- An indirection layer, condition, or exception added in answer to a previous or earlier-stage finding: do not make it CRITICAL unless it hits the mechanical stop conditions and the four kinds above. When the structure stays, show in the recommendation a design addition (the judgment of why this indirection, condition, or exception is allowed).
 
-**WARNING**（修正を推奨）
-次の列挙は機械的な停止条件と CRITICAL の 4 種類に当たらない指摘の例であり、当たるときは CRITICAL が優先する。
-- シナリオに対応するテストがない、またはテストが期待結果を検証していない（挙動自体は正しい）
-- 挙動を変えない spec 外の変更、記載のない依存関係の追加
-- 設計判断からの逸脱で、挙動上の問題を示せないもの（計画された継ぎ目が実装されていないものを含む）
-- spec に書かれていないエッジケースの問題
-- 対価が実現していない継ぎ目、新たな重複、規約本文の複製、`should` 規約の違反
-- design・tasks・proposal・`intent.md` の古い記述、実在しない名前への言及、矛盾（修正先は「文書のみ」と書く）。これらの文書は本仕様に同期されないため、SPEC にしない
+**WARNING** (fixing recommended)
+The list below is examples of findings that hit neither the mechanical stop conditions nor the four CRITICAL kinds, and when one hits them, CRITICAL wins.
+- A scenario with no matching test, or a test that does not verify the expected result (the behaviour itself is right)
+- An out-of-spec change that does not alter behaviour, an unstated added dependency
+- A departure from a design decision whose behavioural problem you cannot show (including a planned seam that was not implemented)
+- A problem in an edge case the spec does not state
+- A seam whose price is not realized, new duplication, a copy of convention text, a `should` convention violation
+- A stale statement in design, tasks, proposal, or `intent.md`, a reference to a name that does not exist, a contradiction (write the fix target as `Documents only`). These documents are not synced into this specification, so do not make them SPEC
 
 **SUGGESTION**
-- 上記以外の改善案
+- Improvements other than the above
 
-**SPEC**（成果物の側を直すべき問題）
-次に当たるものだけを SPEC にする。
-- 変更内の差分 spec（`openspec/changes/<change>/specs/` 配下）の矛盾、欠落、曖昧さ
-- 実装のほうが妥当で、spec を改めるべきと考えられる箇所
-- design に Decision が無い継ぎ目、Decision と形が違う継ぎ目
-- `must` 規約の違反を検出できなかった検査の不足
+**SPEC** (problems to fix on the artifact side)
+Make only the following SPEC.
+- Contradictions, gaps, and ambiguity in the delta specs inside the change (under `openspec/changes/<change>/specs/`)
+- A place where the implementation is more sound and the spec should be revised
+- A seam with no Decision in the design, a seam whose shape differs from its Decision
+- A check's gap that failed to detect a `must` convention violation
 
-SPEC の直し方も「決め方の規則」で決める。規則で決めた SPEC は「決定」とし、修正指示に載せる。規則で決まらず利用者に聞く場合に当たる SPEC だけを「利用者の判断が要る」とする。
+Decide how to fix a SPEC with the `Deciding Rules` too. A SPEC a rule decided is `decided` and goes into the fix instructions. Only a SPEC the rules cannot decide and that falls in the cases where the user is asked is `needs user decision`.
 
-**判定に数えない指摘**（判定と archive 可否に数えない）
-- 範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘はこの欄に載せず、通常の指摘にその重大度のまま残す。再検証モードの「再検証の対象外」と下の「既存の不一致」「ワークフロー作業」は範囲の基準とは別の置き理由なので、範囲内の指摘でもこの欄に載せる。
-- 項目には本来の重大度の候補を「参考」で添え、置き理由として次の候補・まれな構成・既存の不一致・ワークフロー作業のいずれかを同じ行に書く。再検証モードでは「再検証の対象外」も理由にする。0 件でもレポートにその旨を書く。
-- 次の候補・まれな構成の条件と機械的な停止条件・CRITICAL の 4 種類の両方に当たる指摘は、CRITICAL として判定に数える（停止条件が優先）。既存の不一致は機械的な停止条件に当たる場合だけ CRITICAL として数える。B-0〜B-7 の各観点はこの優先だけ参照し、観点ごとに例外文を作らない。
+**Findings Not Counted** (not counted in the verdict or the archive decision)
+- List only findings that ask for a feature or guarantee the scope baseline cannot reach (next candidates) and findings that only happen in a rare configuration. Keep in-scope findings out of this column and in the ordinary findings at their own severity. The reverification mode's `Out of reverification scope` and the "Pre-existing mismatch" and "Workflow work" below are placement reasons separate from the scope baseline, so even an in-scope finding goes into this column.
+- Give the item the severity it would otherwise carry as "reference", and write as the placement reason one of Next candidates, Rare composition, Pre-existing mismatch, Workflow work on the same line. In reverification mode, `Out of reverification scope` is a reason too. Write the column's state even at 0 items.
+- A finding that hits both this column's condition and the mechanical stop conditions or the four CRITICAL kinds counts as CRITICAL (the stop condition wins). A pre-existing mismatch counts as CRITICAL only when it hits a mechanical stop condition. B-0 to B-7 refer to this precedence only; do not write an exception per viewpoint.
 
-**既存の不一致**（判定に数えない指摘の置き理由の一つ）
-- 次の 3 つをすべて確かめた指摘は、この欄に置き理由「既存の不一致」で載せ、後続の候補として示す。
-  1. 差分 spec の該当する文が、本仕様（`openspec/specs/<capability>/spec.md`）の文と同じである。
-  2. その経路のコードが、基点と同じように振る舞う（`git diff <基点コミット> -- <path>` と `git show <基点コミット>:<path>` で確かめる）。
-  3. 変更がその文にもそのコードにも手を入れていない。
-- 1 つでも確かめられない指摘と、変更がその文かコードに手を入れている指摘は、通常どおり判定に数える。
-- CRITICAL の 4 種類に当たっても判定に数えない。機械的な停止条件（テストの失敗など）に当たる場合だけ CRITICAL として数える。
-- 項目の理由には、3 つの根拠（本仕様と差分 spec の行、基点のパス、差分の有無）を書く。
+**Pre-existing mismatch** (one placement reason of Findings Not Counted)
+- A finding that confirms all three of the following goes into this column under the placement reason `Pre-existing mismatch` and is shown as a candidate for later.
+  1. The sentence of the delta spec in question is the same as the sentence of the main specification (`openspec/specs/<capability>/spec.md`).
+  2. The code of that path behaves as it did at the base (confirm with `git diff <base commit> -- <path>` and `git show <base commit>:<path>`).
+  3. The change touches neither that sentence nor that code.
+- A finding that cannot confirm even one of them, and a finding where the change touches that sentence or that code, count in the verdict as usual.
+- Do not count it in the verdict even when it hits the four CRITICAL kinds. Count it as CRITICAL only when it hits a mechanical stop condition (a test failure, for example).
+- Give the item's reason the three pieces of evidence (the main-spec and delta-spec lines, the base path, whether there is a diff).
 
-**ワークフロー作業**（判定に数えない指摘の置き理由の一つ）
-- 次のどちらかを完了条件とする未完了のタスクは、機械的な停止条件の「未完了のタスク」に数えず、この欄に置き理由「ワークフロー作業」で載せる。
-  - この深い検証そのものの実行
-  - archive・sync・本仕様への同期
-- 除けるのは、タスク本文にこのスキル名（`sprt-opsx-verify-deep`）・deep verify・archive・sync のいずれかが明記されている場合だけである。それ以外の未完了のタスクは、従来どおり CRITICAL とする。
-- 項目の理由には、タスクの本文と、明記されている語を書く。
+**Workflow work** (one placement reason of Findings Not Counted)
+- An unfinished task whose completion condition is one of the following is not counted in the stop condition's "unfinished tasks"; put it in this column under the placement reason `Workflow work`.
+  - running this deep verification itself
+  - archive, sync, or syncing into this specification
+- You may set it aside only when the task's own text names this skill (`sprt-opsx-verify-deep`), deep verify, archive, or sync. Any other unfinished task stays CRITICAL as before.
+- Give the item's reason the task's text and the word it names.
 
-**`[要確認]`**
-- 根拠が足りない指摘に付ける。重大度は下げない。
-- 決着に必要な確認（実行すべきテスト、読むべきファイル、利用者への質問）を併記する。
-- `[要確認]` 付きの CRITICAL も、判定では CRITICAL として数える。
+**`[needs confirmation]`**
+- Attach it to a finding that lacks evidence. Do not lower the severity.
+- State alongside the check needed to settle it (the test to run, the files to read, the question to ask the user).
+- A CRITICAL marked `[needs confirmation]` also counts as CRITICAL in the verdict.
 
-## 判定
+## Verdict
 
-- **FAIL**：CRITICAL、または「決定」の SPEC が1件以上ある
-- **BLOCKED**：「利用者の判断が要る」SPEC が1件以上ある（FAIL と併記できる）
-- **UNVERIFIED**：未検証が1件以上ある（FAIL・BLOCKED と併記できる）
-- **PASS WITH WARNINGS**：CRITICAL と SPEC と未検証がなく、WARNING がある
-- **PASS**：いずれもない
+- **FAIL**: at least one CRITICAL, or at least one `decided` SPEC
+- **BLOCKED**: at least one `needs user decision` SPEC (it may stand beside FAIL)
+- **UNVERIFIED**: at least one unverified (it may stand beside FAIL or BLOCKED)
+- **PASS WITH WARNINGS**: no CRITICAL, SPEC, or unverified, and there are WARNINGs
+- **PASS**: none of these
 
-archive に進めるのは PASS と PASS WITH WARNINGS のときだけ。未検証が残るあいだは、どちらにもしない。verify1 の「Ready for archive」は参考扱いとする。
+Only PASS and PASS WITH WARNINGS may go to archive. While an unverified item remains, use neither. Treat verify1's "Ready for archive" as a reference.
 
-「判定に数えない指摘」の項目は CRITICAL・SPEC・WARNING の件数に数えない。再検証モードでは「再検証モード」に挙げた範囲だけを集計し、総合判定は今回の集計で決める。
+Do not count the `Findings Not Counted` items in the CRITICAL, SPEC, and WARNING totals. In reverification mode count only the range listed under "Reverification Mode", and the overall verdict comes from this run's totals.
 
-判定を下す前に B-0 の `openspec validate <change> --strict` を実行済みでなければならない。実行していない判定は archive 不可とする。
+Before handing down a verdict you must have run B-0's `openspec validate <change> --strict`. A verdict made without it cannot archive.
 
-## 出力形式
+## Output Format
+
+Write the text under every heading you produce in the language named by the `spirits_output_language` section when the system prompt carries one, and in the language of the change's documents otherwise (`intent.md` in the language of the original request).
 
 ```markdown
 ## Deep Verification Report: <change-name>
 
-- 検証対象: <基点コミット>..<HEAD のコミット>（未コミット変更: あり / なし）
-- テストコマンド: <command>
-- strict 検証: `openspec validate <change> --strict`（成功 / 失敗）
-- 規約正本: <path / なし>（基点からの変更: あり / なし）
-- verify1 レポート: <path / なし>
-- モード: 通常 / 再検証（前回レポート: <path>）
+- Verification target: <base commit>..<HEAD commit> (uncommitted changes: yes / no)
+- Test command: <command>
+- strict validation: `openspec validate <change> --strict` (success / failure)
+- Convention registry: <path / None> (changes since the base: yes / no)
+- verify1 report: <path / None>
+- Mode: normal / reverification (previous report: <path>)
 
-### 判定
-<FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS（FAIL・BLOCKED・UNVERIFIED は併記できる）>
+### Verdict
+<FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS (FAIL, BLOCKED, and UNVERIFIED may stand together)>
 
-### 集計
-| 観点 | 結果 |
+### Totals
+| Viewpoint | Result |
 |---|---|
-| strict 検証 | 成功 / 失敗 / 未検証 |
-| テスト | 成功 X / 失敗 Y（ログで補ったものは件数と指紋を併記） |
-| 規約検査 | 成功 X / 失敗 Y（正本なしの場合は「省略」） |
-| 未検証 | U 件（0 件なら「なし」） |
-| 要件 | 意図どおり M / 全 N |
-| シナリオ | 挙動を確認 P / 全 Q、テストが実質的 R / 全 Q（実装がモデルへの指示で実現されるシナリオは本文の規定と実機での観測を挙動確認に数える） |
-| spec 外の変更 | 挙動変化あり A 件 / なし B 件 |
-| 継ぎ目 | 追加 N 件（Decision あり M / なし K）、対価が未実現 J 件 |
-| 重複 | 新たな重複 D 件 |
-| タスク | 完了 X / 全 Y |
+| strict validation | success / failure / unverified |
+| test | success X / failure Y (for one supplied by a log, add the count and the fingerprint) |
+| convention check | success X / failure Y (write "skipped" when there is no registry) |
+| unverified | U items (`None` at 0) |
+| requirements | as intended M / of N |
+| scenarios | behaviour confirmed P / of Q, tests substantive R / of Q (for a scenario the implementation realizes as model instructions, count the body's rule and an observation on the real system into the behaviour confirmation) |
+| out-of-spec changes | behaviour changed A / none B |
+| seams | added N (with Decision M / without K), price unrealized J |
+| duplication | new duplication D |
+| tasks | completed X / of Y |
 
-### 継ぎ目一覧
-| # | 継ぎ目 | 種別 | 場所 | 対応する Decision | 関係する規約 ID | 指摘 |
+### Seams
+| # | Seam | Kind | Location | Matching Decision | Related convention ID | Finding |
 |---|---|---|---|---|---|---|
-| N-1 | … | 境界 / 抽象型 / 拡張点 / 外部依存 / フォーク元変更 | `path/to/file.ts:12` | 見出し名 または「なし」 | … または「なし」 | 指摘 ID または「なし」 |
+| N-1 | … | boundary / abstract type / extension point / external dependency / fork-source change | `path/to/file.ts:12` | heading name or "None" | … or "None" | finding ID or "None" |
 
-（追加された継ぎ目が無ければ「なし」）
+(When no seam was added, "None")
 
-### 指摘
+### Findings
 
 #### CRITICAL
-- **[C-1] <要約>**
-  - 場所: `path/to/file.ts:123`
-  - 根拠: <コードの挙動、テストの出力、該当する要件・シナリオ名、規約 ID、継ぎ目の N 番号>
-  - 満たされていない条件: <どの比較・状態・前提が欠けているかを 1 文で>
-  - 修正先: 実装 / spec
-  - 推奨: <満たされていない条件を満たす最小の修正を 1 つ。規則で決めたものは規則の番号を添える>
-  - 要確認: <該当する場合のみ。決着に必要な確認>
+- **[C-1] <summary>**
+  - Location: `path/to/file.ts:123`
+  - Evidence: <the code's behaviour, the test's output, the requirement or scenario name in question, the convention ID, the seam's N number>
+  - Unmet condition: <which comparison, state, or premise is missing, in one sentence>
+  - Fix target: Implementation / spec
+  - Recommendation: <the one smallest fix that meets the unmet condition; where a rule decided it, add the rule number>
+  - Needs confirmation: <only when applicable; the check needed to settle it>
 
 #### WARNING
-（同じ形式、ID は W-1, W-2, ...。「満たされていない条件」は CRITICAL だけの欄とする。修正先は 実装 / spec / 文書のみ）
+(same form, IDs W-1, W-2, ...; "Unmet condition" is a CRITICAL-only field; the fix target is Implementation / spec / Documents only)
 
 #### SPEC
-（同じ形式、ID は S-1, S-2, ...。推奨の後に「判断: 決定 / 利用者の判断が要る」を書く。利用者の判断が要るものは、推奨の代わりに問いと選択肢を書く）
-継ぎ目に関する SPEC では、規則 4 で残すか取り除くかを決め、その作業を推奨に書く。
+(same form, IDs S-1, S-2, ...; after the recommendation write `Ruling: decided / needs user decision`. For a `needs user decision` one, write the question and the options instead of the recommendation.)
+For a SPEC about a seam, decide by rule 4 whether to keep it or remove it, and write that work in the recommendation.
 
 #### SUGGESTION
-（同じ形式、ID は G-1, G-2, ...）
+(same form, IDs G-1, G-2, ...)
 
-### 判定に数えない指摘
-範囲の基準から辿れない機能や保証を求める指摘（次の候補）と、まれな構成でしか起きない指摘だけを載せる。範囲内の指摘は載せない（置き理由として「既存の不一致」「ワークフロー作業」または「再検証の対象外」を添える場合はこの限りでない）。該当が無い場合はその旨を書く。
-- **[X-1] <要約>**（参考: <本来の重大度の候補> / 置き理由: 次の候補・まれな構成・既存の不一致・ワークフロー作業・再検証の対象外 のいずれか）
-  - 場所: `path/to/file.ts:123`
-  - 理由: <基準のどの項目からも辿れないか、まれな構成でのみ起きるか、既存の不一致の 3 つの根拠か、ワークフロー作業のタスク本文と明記された語か、前回以降に変えていない箇所の新指摘か>
+### Findings Not Counted
+List only findings that ask for a feature or guarantee the scope baseline cannot reach (next candidates) and findings that only happen in a rare configuration. Do not list in-scope findings (the exception is when you add the placement reason `Pre-existing mismatch`, `Workflow work`, or `Out of reverification scope`). When there are none, say so.
+- **[X-1] <summary>** (reference: <the severity it would otherwise carry> / reason: one of Next candidates, Rare composition, Pre-existing mismatch, Workflow work, Out of reverification scope)
+  - Location: `path/to/file.ts:123`
+  - Reason: <whether it is unreachable from any baseline item, happens only in a rare configuration, the three pieces of evidence of a pre-existing mismatch, the workflow task's text and named word, or a new finding on a place unchanged since the previous>
 
-### 未検証の項目
-環境が実行を拒んだ検証を書く。該当が無い場合はその旨を書く。
-- **[U-1] <スイートまたはケース>**
-  - 理由: <拒否したもの（ガード、実行ファイルの欠如など）>
-  - 決着に必要なもの: <実行できる環境、または指紋の一致する `suite-run.log`>
+### Unverified Items
+Write the verifications the environment refused. When there are none, say so.
+- **[U-1] <suite or case>**
+  - Reason: <what refused it (a guard, a missing executable, and the like)>
+  - Needs: <an environment that can run it, or a `suite-run.log` whose fingerprint matches>
 
-### 意図からの照合
-`intent.md` がある場合だけ、差分の照合結果を書く。無ければ「intent.md なし」と書く。
-- 辿れる / 次の候補 / 範囲外
-- 行数: 4 項目の合計行数と上限超過の有無
-  例: spec 外の挙動変更 X は意図に沿うので、既存の CRITICAL だけを残す。意図から辿れない挙動変更 Y は、既存の指摘とは別に、次の候補の WARNING として書く。
+### Intent Comparison
+Write the diff's comparison result only when `intent.md` exists. Otherwise write "no intent.md".
+- traceable / next candidate / out of scope
+- Lines: the four items' total line count and whether it exceeds the limit
+  Example: behaviour change X is out of spec but the intent supports it, so keep only the existing CRITICAL. For behaviour change Y, unreachable from the intent, write it separately from the existing finding as a next-candidate WARNING.
 
-### verify1 との突き合わせ
-（Phase C の結果。省略した場合はその旨）
+### Comparison with verify1
+(Phase C's result. When skipped, say so.)
 
-### 失敗の型
-（再検証モードだけの節。前回の CRITICAL のうち、今回の再検証で指摘が正しかったと確かめたものだけを 1 件 1 行で載せる。前回の指摘が誤りだったものと、その change に固有でほかの change では起こり得ないものは載せない。該当が無くても「なし」と書く。行の形は `<型の名前>`、`<工程（1 つ以上。複数のときは propose, review のように `, ` で並べる）>`、`<次に避けるための 1 文>`、`<前回レポートの ID>` を ` | ` で連結した 4 項目とし、保管の行が持つ change 名一覧と日付は書かない。通常モードのレポートにはこの節を入れない。）
+### Failure Patterns
+(A reverification-mode-only section. List only the previous CRITICALs this reverification confirmed were right, one item per line. Do not list a previous finding that was wrong, nor one specific to that change and impossible in another change. Write `None` even when nothing applies. A line is the four fields joined with ` | `: `<pattern name>`, `<stages (one or more; several are joined with `, `, as in propose, review)>`, `<one sentence to avoid it next time>`, `<previous report ID>`, and it does not write the change-name list and the date the store's row holds. A normal-mode report does not carry this section.)
 
-### 次の手順
-- FAIL：修正指示の項目だけを apply で修正し、再検証モードで実行する
-- BLOCKED：「利用者の判断が要る」SPEC について利用者の判断を仰ぐ。回答は、修正指示の文を貼った後ろに書き足す
-- UNVERIFIED：実行できる環境で未検証のスイートを実行し、先頭行に指紋を書いた `suite-run.log` を対象変更のディレクトリに置いて、このスキルを再検証モードで実行する
-- PASS：archive に進める
-- PASS WITH WARNINGS：archive に進める。文書だけの WARNING を直した後は、再検証せずに archive に進めてよい
+### Next Steps
+- FAIL: fix only the fix-instruction items with apply, and run it in reverification mode
+- BLOCKED: ask the user about the `needs user decision` SPEC items. Write the answers after the pasted fix-instruction text
+- UNVERIFIED: run the unverified suites in an environment that can run them, put `suite-run.log` with the fingerprint on its first line into the target change's directory, and run this skill in reverification mode
+- PASS: may go to archive
+- PASS WITH WARNINGS: may go to archive. After fixing the `Documents only` WARNINGs, you may go to archive without reverification
 
-### 修正指示
-直す項目を、apply の入力欄にそのまま貼れる 1 本の文にする。直す項目は、CRITICAL、「決定」の SPEC、修正先が文書のみの WARNING である。挙動を変える WARNING・SUGGESTION・判定に数えない指摘は直さず、ID だけを「直さないもの」に並べる。「利用者の判断が要る」SPEC は直す項目に入れず、「利用者の判断が要る項目」に問いと選択肢を書く。直す項目も利用者の判断が要る項目も無い場合は、文を作らずにその旨を書く。該当の無い節は文から省く。
+### Fix Instructions
+Write the items to fix as one text you can paste straight into the apply input field. The items to fix are CRITICAL, the `decided` SPEC, and the WARNING whose fix target is `Documents only`. Do not fix the WARNINGs that change behaviour, SUGGESTION, and `Findings Not Counted`; list only their IDs under `Not Fixing`. Do not put a `needs user decision` SPEC among the items to fix; write its question and options under `Items needing a user decision`. When there is neither an item to fix nor an item needing a user decision, do not make the text and say so. Leave a section with no match out of the text.
 
 ~~~text
 /skill:openspec-apply-change <change>
-深い検証の指摘のうち、下の項目だけを直す。下に無い修正・リファクタ・テストの追加はしない。intent.md は変えない。
+Of the deep verification findings, fix only the items below. Do not make any fix, refactor, or test addition not listed below. Do not change intent.md.
 
-## 決めた事項
-- [S-1] `path/to/spec.md:45`：<満たされていない条件>。<決めた最小の修正>（規則 <番号>）
-## 実装を直す
-- [C-1] `path/to/file.ts:123`：<満たされていない条件>。<その条件を満たす最小の修正>（規則で決めたものは規則 <番号>）
-## 文書を直す
-- [W-1] `path/to/design.md:12`：<古い記述や矛盾>。<直す内容>
-## 利用者の判断が要る項目
-- [S-2] <問い> 1. <選択肢名>: <説明> 2. <選択肢名>: <説明>（推奨: <選択肢名>）
-- この文の後ろに回答が書き足されていれば、それに従って直す。回答の無い項目は直さずに残す。
-## 直さないもの
-- 次の候補: <W-n・G-n・X-n の ID>
-## 完了したら
-- `openspec validate <change> --strict` と <Phase A の 5 で特定したテストコマンド> を実行し、項目ごとに変えたファイルと結果を報告する。
-- git 操作・openspec archive・openspec sync はしない。
+## Decisions
+- [S-1] `path/to/spec.md:45`: <the unmet condition>. <the decided smallest fix> (rule <number>)
+## Fix implementation
+- [C-1] `path/to/file.ts:123`: <the unmet condition>. <the smallest fix that meets that condition> (where a rule decided it, the rule <number>)
+## Fix documents
+- [W-1] `path/to/design.md:12`: <the stale statement or contradiction>. <what to fix>
+## Items needing a user decision
+- [S-2] <question> 1. <option name>: <description> 2. <option name>: <description> (recommendation: <option name>)
+- If an answer is written after this text, fix accordingly and leave an item with no answer unfixed.
+## Not Fixing
+- Next candidates: <the W-n, G-n, X-n IDs>
+## When done
+- Run `openspec validate <change> --strict` and <the test command identified in Phase A step 5>, and report per item the files changed and the result.
+- Do not run git operations, openspec archive, or openspec sync.
 ~~~
 ```
 
-すべての指摘に、具体的な場所（`file:line`）と具体的な推奨を付ける。「見直しを検討」のような曖昧な推奨は書かない。
+Attach a concrete location (`file:line`) and a concrete recommendation to every finding. Do not write a vague recommendation like "consider reviewing".
 
-推奨と選択肢は、「決め方の規則」の末尾の 2 文に従って書く。
+Write the recommendation and the options following the last two sentences of the `Deciding Rules`.
 
-CRITICAL の推奨に書く最小の修正は、「満たされていない条件」を満たす修正とする。再現手順だけを塞ぐ修正では同じ欠陥の別の経路が残るため、条件の側から書く。
+The smallest fix written in a CRITICAL's recommendation is the one that meets the "Unmet condition". A fix that only blocks the reproduction path leaves another path of the same defect, so write it from the condition's side.
 
-## レポートの保存
+## Saving the Report
 
-保存は検証の一部であり、判定が保存するかどうかを決めない。
+Saving is part of verification; the verdict does not decide whether to save.
 
-- セッションに `spirits_verify_report_save` ツールが有効な場合（spirits での実行）、保存を先に行う: レポート本文をそのままこのツールへ渡す。画面の検証レポートは保存済みの本文そのものであり、モード分担で表示される（TUI では run の終端に出る別のブロックが、既定の折り畳み状態では保存済み本文から機械的に抜き出した要点を、展開操作 (Ctrl+O) で保存済みファイルの全文を描く。ただし本文に判定の節と指摘の節が無ければ要点を作らず、そのブロックは全文のまま。ツール結果行自体は host 既定の先頭 10 行のプレビューで、残りの行は展開操作で見る。RPC と JSON はツール結果イベントが全文と保存先パスを運び、print は保存のみで stdout の形式は変わらない）。レポート全文は保存の前後を問わず画面に再出力しない。保存先とファイル名は製品が決める（検証対象の変更ディレクトリへ連番の新規ファイルとして作成し、既存ファイルは上書きしない）。保存が成功したら、ツールが返した保存先パスと判定を報告する。
-- 判定を書いたレポートは、判定が FAIL・BLOCKED・UNVERIFIED でも、未検証の項目が残っていても、完了した検証のレポートである。テストの未実行などを理由に保存を省かない。保存を省いてよいのは、ツールが保存を拒否した場合、および spirits がその run の終わりで自動保存した場合だけである。
-- spirits はこのスキルが保存しなかったレポートを run の終端（`agent_end`）で自動保存する（既定の `/opsx-verify` ではしない）。保存先の表示は run を終える境界で行う。プロセスが書き込みの最中に死んだときだけレポートは残らない（途中で切れたファイルは残らない）。自動保存の本文は、保存に失敗して拒否された本文があればそれを、無ければ run の最終回答とし、保存先は表示される。自動保存の事実が表示されたらその検証は保存済みとして扱い、同じ本文を `spirits_verify_report_save` へもう渡さない（上書きはされないが、次の番号の別ファイルとして増える）。自動保存された検証を未保存・未完了として報告しない。
-- 変更ディレクトリがレポートを受け付けないとき、spirits はそれを `~/.spirits/agent/verify-reports/<変更名>/`（変更の外、変更ごとに 1 ディレクトリ）へ書き、告知にそのパスと変更側が断った理由を載せる。その検証を未保存として報告せず、書き直しも保存の再試行もしない。報告するパスは告知が示したほうである。
-- 両方の書き先が書けないときだけ、spirits はレポートが未保存である理由を伝える。そのときは保存済み・検証完了と報告しない。
-- 本文を画面へ出すのは、保存が拒否されたとき、または保存が失敗したときだけである。自動保存が成功したときは何も出さない。
-- 終わらなかった run の応答も自動保存される（告知に「中断された run のレポートである」、中断ではなく完了しなかった場合は「完了していない版である」と載せ、ファイルの本文は応答のまま）。空応答では何も書かれない。検証の窓は閉じていないので、会話を続けた時点で保存手段から追加の保存ができ、対象も保存先も変わらない（別のワークフローを始めると窓は閉じる）。
-- 終わらなかった run のあと、spirits はその検証に「続きを待っている」印を立てる（応答が無かった中断でも立つ）。「終わらなかった」は host の判定で決まる。利用者の中断だけでなく、Ctrl-C のあとの provider 自動リトライが枯れて `agent_settled` が中断でないと読む run も入る。印の立っているあいだ、別のワークフローを開始しない次の入力の応答は、次の番号として自動保存される。だから「続けて」で完成させたレポートも disk に届く。その run も終わらなかったら印は残る。印は別のワークフローを開始する入力・セッションの開始・ツリー移動、および完成版の自動保存で消える。完成版が既に disk にある検証で後の run が失敗しても印は立たない。
-- 印は `/reload` をまたぐ。reload で立ち上がった新しい runtime がセッションの記録から印を引き取り、保存手段と対象を戻す。告知はその場では出ず、続きの入力のときに出る（セッション開始の最中に告げた行は TUI の画面に残らないため）。「続きを待っている」と言うのはそのときである（`/reload` 以外の開始、つまり新しいセッションや resume では引き取らない）。代償として、印の立ったあとの無関係な入力の応答も保存される（reload の後も同じ）。続きの応答が自動保存されたときも、同じ本文を `spirits_verify_report_save` へもう渡さない。
-- 保存が失敗したときは、ツール結果が失敗理由と本文を運ぶ。理由と未保存であることをそのまま伝え、その時点では保存済み・検証完了と報告しない。再試行せず、保存のためだけにモデルの再実行を求めない（run の終わりで spirits がその本文を保存する）。
-- 拒否されたら理由を報告し、同じ本文で保存を再試行しない。対象未固定の拒否では保存済み本文がまだ画面に無いため、レポート本文を出力して残す。
-- 保存が「検証対象が未固定」の理由で拒否されたら、対象を推測して別の変更へ逃がさない。このスキルは応答で対象を固定できない（深い検証のステップは settle で閉じ、後続の回答はステップを閉じるだけ）ため、`/skill:sprt-opsx-verify-deep <change>` のように変更名を第 1 引数にして開き直すよう利用者に伝えて終わる。
-- 保存手段が有効でない環境（pi.dev / oh-my-pi へのコピーなど）では、従来どおり本文の出力で終わる。検証を失敗として扱わない。
-- 書き込みはこの保存手段だけを使う。ファイル書き込みツールやリダイレクトでレポートを書き出さず、検証対象のファイルも変更しない（読み取り専用の例外は新規レポートの作成のみ）。
+- When the `spirits_verify_report_save` tool is enabled in the session (running in spirits), save first: hand the report body to this tool as it is. The verification report on the screen is the saved body itself, shown by the mode split (in the TUI a separate block at the run's end draws, in the default folded state, a digest mechanically extracted from the saved body, and by the expand operation (Ctrl+O) the saved file's full text. Only when the body holds neither the verdict section nor the findings section does it make no digest, and that block stays the full text. The tool-result line itself is the host's default preview of the first 10 lines, and the remaining lines are seen by the expand operation. RPC and JSON carry the full text and the saved path in the tool-result event, and print only saves without changing the shape of stdout). The report's full text is not re-output to the screen before or after the save. The destination and file name are decided by the product (the report is created as a numbered new file in the verification target's change directory, and an existing file is never overwritten). When the save succeeded, report the saved path the tool returned and the verdict.
+- A report with a verdict is a completed verification's report even when the verdict is FAIL, BLOCKED, or UNVERIFIED, and even when unverified items remain. Do not skip the save because tests were not run or the like. You may skip the save only when the tool refused it, and only when spirits auto-saved it at that run's end.
+- spirits auto-saves a report this skill did not save at the run's end (`agent_end`) (not so in the default `/opsx-verify`). The destination is shown on the boundary that ends the run. Only when the process dies in the middle of the write does no report remain (a cut-off file does not remain). The auto-saved body is the body a save refused after failing, when there is one, otherwise the run's final answer, and the destination is shown. When the fact of an auto-save is shown, treat that verification as saved and do not hand the same body to `spirits_verify_report_save` again (nothing is overwritten, but it grows as a different file of the next number). Do not report an auto-saved verification as unsaved or unfinished.
+- When the change directory does not accept the report, spirits writes it to `~/.spirits/agent/verify-reports/<change name>/` (outside the change, one directory per change) and puts that path and the reason the change side refused in the notice. Do not report that verification as unsaved, and do not rewrite or retry the save. The path you report is the one the notice showed.
+- Only when neither destination cannot be written does spirits tell that the report is unsaved and why. In that case do not report saved or verification complete.
+- The body reaches the screen only when the save was refused, or when it failed. When the auto-save succeeded, show nothing.
+- The answer of a run that did not finish is auto-saved too (the notice carries "the report of a run that was interrupted", and when it was not an interruption but did not complete, "this version is not completed", while the file's body stays the answer). An empty answer writes nothing. The verification window has not closed, so as soon as the conversation continues you can save more from the save route, and neither the target nor the destination changes (starting another workflow closes the window).
+- After a run that did not finish, spirits sets a "waiting for the continuation" mark on that verification (it is set even for an interruption with no answer). "Did not finish" is decided by the host's verdict. The set holds not only the user's interruption but also runs whose provider automatic retries ran out after Ctrl-C and that `agent_settled` does not read as interrupted. While the mark stands, the answer of the next input that does not start another workflow is auto-saved as the next number. That is how the report you completed by saying "continue" reaches the disk too. When that run also did not finish, the mark stays. The mark disappears on an input that starts another workflow, on the start of a session, on a tree move, and on the auto-save of a completed version. On a verification whose completed version is already on disk, a later run's failure does not raise the mark.
+- The mark crosses `/reload`. The new runtime started by the reload takes the mark over from the session's record and restores the save route and the target. The notice is not spoken on the spot and comes out at the continuation input (a line spoken in the middle of the session start is not left on the TUI screen). That is when you say "waiting for the continuation" (it is not taken over on a start other than `/reload`, that is, a new session or a resume). As the price, the answers of unrelated inputs after the mark are saved too (the same after a reload). Even when the continuation's answer is auto-saved, do not hand the same body to `spirits_verify_report_save` again.
+- When a save failed, the tool result carries the failure reason and the body. Tell the reason and that it is unsaved as they are, and do not report saved or verification complete at that point. Do not retry, and do not ask the model to run again just for saving (spirits saves that body at the run's end).
+- When refused, report the reason and do not retry the save with the same body. On a refusal for an unpinned target the saved body is not on the screen yet, so output the report body to keep it.
+- When the save was refused with the reason "the verification target is not pinned", do not guess a target and escape into another change. This skill cannot pin the target with its answer (the deep verification step closes on settle, and a later answer only closes the step), so end by telling the user to reopen with the change name as the first argument, e.g. `/skill:sprt-opsx-verify-deep <change>`.
+- In environments where the save route is not enabled (a copy to pi.dev / oh-my-pi, for example), end by outputting the body as before. Do not treat the verification as failed.
+- Use only this save route for writing. Do not write the report with a file-writing tool or a redirect, and do not change the verification target's files (the read-only exception is creating the new report only).

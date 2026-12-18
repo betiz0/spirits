@@ -54,7 +54,7 @@
  * A report that reached a file is also a candidate for the project's failure-pattern store (design
  * Decision 4 of `add-failure-patterns`): each run's successful saves — the save tool's and the auto-save's,
  * the fallback's included — are held until `agent_settled` of a run the host did not stop, where the
- * re-verification reports' real `### 失敗の型` sections are merged into `openspec/failure-patterns.md` once per
+ * re-verification reports' real `### Failure Patterns` sections are merged into `openspec/failure-patterns.md` once per
  * body. Not `agent_before_settle`, which is where the announcements and the nudge live: the host takes an
  * interruption while that handler is awaited and fires `agent_settled(aborted)` after it, and a settled
  * boundary can continue the run, so a store written there would keep rows of a run the user stopped — the

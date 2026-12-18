@@ -170,7 +170,7 @@ function renderVerifyReportTranscript(
 			box.addChild(new Text(theme.fg("accent", `${title}${VERIFY_REPORT_TRANSCRIPT_COLLAPSED_SUFFIX}`), 0, 0));
 			// A report written with CRLF line endings keeps its sections in the digest; escaping them as-is
 			// would print a visible `\x0d` at the end of every line, including inside the paste material of
-			// `### 修正指示` (d-verify1 C-4). The file and the entry keep what they hold.
+			// `### Fix Instructions` (d-verify1 C-4). The file and the entry keep what they hold.
 			box.addChild(new Markdown(escapeTerminalControlChars(digest.replace(/\r\n/gu, "\n"), { keepNewlines: true }), 0, 0, getMarkdownTheme()));
 			return box;
 		}

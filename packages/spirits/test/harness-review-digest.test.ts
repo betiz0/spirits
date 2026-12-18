@@ -28,7 +28,7 @@ import { buildReviewDigest } from "../src/harness/review/digest.ts";
 import { sessionEntryToContextMessages, SessionManager } from "./pi-runtime/session-manager.ts";
 import { asExtensionApi, assistantMessage, customEntry, fakeContext, fakeSessionManager, fakeUi, nextEntryId } from "./host/fake-pi.ts";
 import { FakePi, makeInputEvent } from "./routing/fake-pi.ts";
-import { NESTED_FENCE_FIXTURE, REVIEW_REPORT_IDS, REVIEW_REPORT_SAMPLE } from "./review-fixtures.ts";
+import { LEGACY_JAPANESE_FIXTURE, NESTED_FENCE_FIXTURE, REVIEW_REPORT_IDS, REVIEW_REPORT_SAMPLE } from "./review-fixtures.ts";
 
 // ---------------------------------------------------------------------------
 // 3.1 the composition
@@ -49,7 +49,7 @@ test("the add-openspec-bootstrap review digest lists all eighteen findings, its 
 	}
 	// The question is quoted with its ask and its full option list (spec 省略しない), and a merged line has
 	// no business in a budget-fit digest at all.
-	expect(digest).toContain("- 問い:");
+	expect(digest).toContain("- Question:");
 	expect(digest).toContain("1. 予約を受け入れる:");
 	expect(digest).toContain("2. 対象外にする:");
 	expect(digest).not.toContain(`- ${REVIEW_DIGEST_MERGED_GROUP}:`);
@@ -70,21 +70,21 @@ test("the overview is quoted and the unquoted fields stay out", () => {
 test("the parts come in the fixed order: overview, question, then the one-line findings", () => {
 	const digest = sampleDigest ?? "";
 	const at = (needle: string): number => digest.indexOf(needle);
-	expect(at("## 総評")).toBeGreaterThanOrEqual(0);
-	expect(at("### [Q-1] R-2")).toBeGreaterThan(at("## 総評"));
-	expect(at("- 問い:")).toBeGreaterThan(at("### [Q-1] R-2"));
-	expect(at("- R-1 (Blocker)")).toBeGreaterThan(at("- 選択肢:"));
+	expect(at("## Summary")).toBeGreaterThanOrEqual(0);
+	expect(at("### [Q-1] R-2")).toBeGreaterThan(at("## Summary"));
+	expect(at("- Question:")).toBeGreaterThan(at("### [Q-1] R-2"));
+	expect(at("- R-1 (Blocker)")).toBeGreaterThan(at("- Options:"));
 	// The findings keep the report's own order, severities mixed as written.
 	expect(at("- R-15 (Major)")).toBeGreaterThan(at("- R-14 (Blocker)"));
 	expect(at("- R-18 (Minor)")).toBeGreaterThan(at("- R-17 (Major)"));
 });
 
-// The heading-inside-a-fence rule reaches the digest through the shared reading: a `## 総評` and findings
+// The heading-inside-a-fence rule reaches the digest through the shared reading: a `## Summary` and findings
 // quoted in a fence are content, not sections.
 test("a quote holding headings gives no overview, and a report without one has no digest", () => {
-	// NESTED_FENCE_FIXTURE has a `## 指摘` whose only real finding is R-1 — but no overview section at all.
+	// NESTED_FENCE_FIXTURE has a `## Findings` whose only real finding is R-1 — but no overview section at all.
 	expect(buildReviewDigest(NESTED_FENCE_FIXTURE)).toBeUndefined();
-	const fenced = `## 総評\n\n- 実装開始: NO。\n\n~~~md\n## 総評\n\n### [R-8] Minor | B6\n- 問題: 引用の中なので指摘ではない。\n~~~\n\n## 指摘\n\n### [R-1] Major | B6\n- 問題: 本物の指摘。\n`;
+	const fenced = `## Summary\n\n- 実装開始: NO。\n\n~~~md\n## Summary\n\n### [R-8] Minor | B6\n- Problem: 引用の中なので指摘ではない。\n~~~\n\n## Findings\n\n### [R-1] Major | B6\n- Problem: 本物の指摘。\n`;
 	const digest = buildReviewDigest(fenced) ?? "";
 	expect(digest).toContain("- R-1 (Major) 本物の指摘。");
 	// The quoted finding never becomes an item of its own; the fence itself survives inside the quoted
@@ -95,29 +95,35 @@ test("a quote holding headings gives no overview, and a report without one has n
 
 // spec シナリオ「節が見つからなければブロックを出さない」: no overview or no findings, no summary.
 test("a report without the overview or the findings section gets no digest", () => {
-	// Findings with real blocks, but no 総評 at all — that is NESTED_FENCE_FIXTURE above; this is its mirror.
-	expect(buildReviewDigest("## 総評\n\n- 実装開始: YES。\n")).toBeUndefined();
+	// Findings with real blocks, but no Summary at all — that is NESTED_FENCE_FIXTURE above; this is its mirror.
+	expect(buildReviewDigest("## Summary\n\n- 実装開始: YES。\n")).toBeUndefined();
 	// The shape of a run whose answer was prose: neither anchor exists.
 	expect(buildReviewDigest("レビューしました。問題はありません。")).toBeUndefined();
 	expect(buildReviewDigest("")).toBeUndefined();
+});
+
+// spec `output-language` / 旧い日本語の見出しは読まない: the report the untranslated skill wrote holds the
+// same content under headings no reader names any more, so it is prose and gets no digest at all.
+test("a report under the old Japanese headings gets no digest", () => {
+	expect(buildReviewDigest(LEGACY_JAPANESE_FIXTURE)).toBeUndefined();
 });
 
 // spec シナリオ「問題の文が取れない指摘は ID だけ」: no severity either on such a line, and the neighbour
 // whose title carries none keeps `ID 問題` without parentheses.
 test("a finding without a problem line is the ID alone, and one without a severity has no parentheses", () => {
 	const report = [
-		"## 総評",
+		"## Summary",
 		"",
 		"- 実装開始: NO。",
 		"",
-		"## 指摘",
+		"## Findings",
 		"",
 		"### [R-1] Major | B6",
-		"- 対象: design.md Decision 2",
-		"- 判断: 要判断",
+		"- Target: design.md Decision 2",
+		"- Ruling: needs decision",
 		"",
 		"### [R-2] Minor | C1",
-		"- 問題: 文のある指摘。",
+		"- Problem: 文のある指摘。",
 		"",
 	].join("\n");
 	const digest = buildReviewDigest(report) ?? "";
@@ -126,7 +132,7 @@ test("a finding without a problem line is the ID alone, and one without a severi
 	expect(digest).not.toContain("R-1 (Major)");
 	expect(digest).toContain("- R-2 (Minor) 文のある指摘。");
 
-	const noSeverity = "## 総評\n\n- ok。\n\n## 指摘\n\n### [R-3]\n- 問題: 重大度を書かない報告。\n";
+	const noSeverity = "## Summary\n\n- ok。\n\n## Findings\n\n### [R-3]\n- Problem: 重大度を書かない報告。\n";
 	expect(buildReviewDigest(noSeverity) ?? "").toContain("- R-3 重大度を書かない報告。");
 });
 
@@ -140,23 +146,23 @@ function reviewReport(blockers: number, majors: number, minors: number, pad: num
 	const filler = "x".repeat(pad);
 	const items = (prefix: string, severity: string, count: number, first: number): string[] => {
 		const out: string[] = [];
-		for (let index = 0; index < count; index += 1) out.push(`### [R-${first + index}] ${severity} | B6`, `- 問題: ${filler}。`, "");
+		for (let index = 0; index < count; index += 1) out.push(`### [R-${first + index}] ${severity} | B6`, `- Problem: ${filler}。`, "");
 		return out;
 	};
 	return [
-		"## 総評",
+		"## Summary",
 		"",
 		"- **実装開始: NO。** synthetic.",
 		"",
-		"## 利用者の判断事項",
+		"## User Decisions",
 		"",
 		"### [Q-1] R-1",
-		"- 問い: 予算の向こうの問い。",
-		"- 選択肢:",
+		"- Question: 予算の向こうの問い。",
+		"- Options:",
 		"  1. あい: 説明",
 		"  2. いう: 説明",
 		"",
-		"## 指摘",
+		"## Findings",
 		"",
 		...items("b", "Blocker", blockers, 1),
 		...items("m", "Major", majors, blockers + 1),
@@ -187,7 +193,7 @@ test("over the budget the Major and Minor lines collapse into one merged line", 
 	}
 	// The kept parts: overview line, the question with its options, and both Blocker lines.
 	expect(digest).toContain("**実装開始: NO。** synthetic.");
-	expect(digest).toContain("- 問い: 予算の向こうの問い。");
+	expect(digest).toContain("- Question: 予算の向こうの問い。");
 	expect(digest).toContain("- R-1 (Blocker)");
 	expect(digest).toContain("- R-2 (Blocker)");
 	// And the merged result is where the budget applies.
@@ -195,24 +201,24 @@ test("over the budget the Major and Minor lines collapse into one merged line", 
 });
 
 // spec opsx-review-digest / レビュー要点の内容と順序 + Major と Minor が統合される (d-verify1 S-1): the
-// ID-only shape belongs to the unmerged summary, so a Major whose `- 問題:` line cannot be read still goes
+// ID-only shape belongs to the unmerged summary, so a Major whose `- Problem:` line cannot be read still goes
 // into the merged line rather than keeping a second line beside it.
 test("over the budget even an ID-only Major joins the merged line", () => {
 	const pad = "x".repeat(90);
 	const report = [
-		"## 総評",
+		"## Summary",
 		"",
 		"- **実装開始: NO。** synthetic.",
 		"",
-		"## 指摘",
+		"## Findings",
 		"",
 		"### [R-1] Blocker | B6",
-		`- 問題: ${pad}。`,
+		`- Problem: ${pad}。`,
 		"",
 		"### [R-2] Major | B6",
-		"- 対象: 同じ段落の別の行",
+		"- Target: 同じ段落の別の行",
 		"",
-		...Array.from({ length: 33 }, (_, index) => [`### [R-${index + 3}] Major | B6`, `- 問題: ${pad}。`, ""]).flat(),
+		...Array.from({ length: 33 }, (_, index) => [`### [R-${index + 3}] Major | B6`, `- Problem: ${pad}。`, ""]).flat(),
 	].join("\n");
 
 	const digest = buildReviewDigest(report) ?? "";
@@ -267,7 +273,7 @@ function rendererOf(pi: FakePi): ReturnType<FakePi["entryRenderers"]["get"]> {
 }
 
 const DIGEST_TAIL = "要点の行です（要点専用）。";
-const SAMPLE_DIGEST = `## 総評\n\n- **実装開始: NO。** synthetic.\n\n- R-1 (Blocker) 壊れている。\n\n${DIGEST_TAIL}`;
+const SAMPLE_DIGEST = `## Summary\n\n- **実装開始: NO。** synthetic.\n\n- R-1 (Blocker) 壊れている。\n\n${DIGEST_TAIL}`;
 
 test("the digest entry draws its heading and body, and expansion changes nothing", () => {
 	// `getMarkdownTheme()` is a proxy over the theme a running session initializes, so a test that draws
@@ -307,7 +313,7 @@ test("the renderer neutralizes control characters in the change name and the bod
 	const renderer = rendererOf(bareLayer());
 	const entry = customEntry(
 		REVIEW_DIGEST_TRANSCRIPT_ENTRY_TYPE,
-		{ changeName: "add\u001b[31m-one", digest: `## 総評\n\n- R-1 (Blocker) \u001b[31mred\u001b[0m。\n` },
+		{ changeName: "add\u001b[31m-one", digest: `## Summary\n\n- R-1 (Blocker) \u001b[31mred\u001b[0m。\n` },
 		nextEntryId(),
 	);
 
@@ -434,5 +440,5 @@ test("the restored record redraws the same block", async () => {
 	// marker and the ID, so the finding lines are matched without their dash.)
 	expect(lines).toContain("R-1 (Blocker)");
 	// The heading of the quoted overview loses its `##` to the markdown theme but keeps its text.
-	expect(lines).toContain("総評");
+	expect(lines).toContain("Summary");
 });
