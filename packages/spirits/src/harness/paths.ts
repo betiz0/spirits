@@ -10,7 +10,13 @@
 
 import path from "node:path";
 import { getAgentDir as piGetAgentDir } from "@earendil-works/pi-coding-agent";
-import { MEMORY_NOTES_FILE_NAME } from "../constants.ts";
+import {
+	MEMORY_ARCHIVE_DIR_NAME,
+	MEMORY_ARCHIVE_FILE_EXTENSION,
+	MEMORY_ARCHIVE_FILE_PREFIX,
+	MEMORY_ARCHIVE_TIME_SEPARATOR_PATTERN,
+	MEMORY_NOTES_FILE_NAME,
+} from "../constants.ts";
 
 /** Directory that holds the memory Markdown files. */
 const MEMORY_DIR_NAME = "memory";
@@ -47,6 +53,27 @@ export function memoryDir(agentDir: string): string {
 /** `<agentDir>/memory/notes.md`. */
 export function notesPath(agentDir: string): string {
 	return path.join(memoryDir(agentDir), MEMORY_NOTES_FILE_NAME);
+}
+
+/**
+ * `<agentDir>/memory/archive/`.
+ *
+ * Deliberately a subdirectory, not `memory/` itself: everything directly under `memory/` is
+ * summarized and size-checked, so a stored original would leak into the summary (design D4).
+ */
+export function memoryArchiveDir(agentDir: string): string {
+	return path.join(memoryDir(agentDir), MEMORY_ARCHIVE_DIR_NAME);
+}
+
+/** `notes-<UTC basic form with milliseconds>.md`, the archive name for one compaction start. */
+export function notesArchiveFileName(time: Date): string {
+	const basic = time.toISOString().replace(MEMORY_ARCHIVE_TIME_SEPARATOR_PATTERN, "");
+	return `${MEMORY_ARCHIVE_FILE_PREFIX}${basic}${MEMORY_ARCHIVE_FILE_EXTENSION}`;
+}
+
+/** `<agentDir>/memory/archive/notes-<UTC basic form with milliseconds>.md`. */
+export function notesArchivePath(agentDir: string, time: Date): string {
+	return path.join(memoryArchiveDir(agentDir), notesArchiveFileName(time));
 }
 
 /** `<agentDir>/skills/`. */

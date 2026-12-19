@@ -11,7 +11,9 @@
  * link, and the type is then read off **the opened handle**, so what was inspected is what gets read.
  */
 
-import { constants as fsConstants, open, type FileHandle } from "node:fs/promises";
+import { constants as fsConstants, lstat, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 /** The flags every open here passes: no final symlink, and no blocking on a device or fifo. */
 const NO_FOLLOW = fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
@@ -164,6 +166,130 @@ export async function createRegularFileExclusive(filePath: string, content: stri
 	} finally {
 		await handle.close().catch(() => {});
 	}
+}
+
+/** Where a test can intervene in an atomic rewrite to reproduce a failure on the real write path. */
+export type AtomicRewritePhase = "temp-created" | "temp-written";
+
+/**
+ * Test seam called between the phases of an atomic rewrite, with the temp path.
+ *
+ * The failures a rewrite must survive — a body that cannot be written, a rename that cannot land — are
+ * the ones no caller can arrange from outside, so the seam lets a test replace the temp file or lock the
+ * directory at the exact phase and watch the real `open` / `rename` path fail. Production callers omit
+ * it; the phases then run back to back.
+ */
+export type AtomicRewriteFailpoint = (phase: AtomicRewritePhase, tempPath: string) => Promise<void> | void;
+
+/** Prefix of the temp file, hidden from listings a person reads, and its separator before the uuid. */
+const TEMP_PREFIX = ".";
+const TEMP_INFIX = ".tmp-";
+
+/**
+ * Replace or create a file through a temp file in the same directory, so no reader sees a half state.
+ *
+ * `writeRegularFile` truncates at open: a write that dies halfway leaves the file shorter or empty.
+ * Here the whole body lands in a temp file first (`O_EXCL`, so the name is this call's alone), and only
+ * then does `rename` switch it in — a reader sees either the whole old file or the whole new one, and a
+ * failed write leaves the old file byte-identical. The temp body is filled by re-opening the path with
+ * `O_NOFOLLOW`: a temp replaced by a symlink or a directory between reserving the name and filling it is
+ * refused there, and only a regular file can be guessed into that name (the uuid is this process's).
+ *
+ * Replace requires the target to be a regular file **as lstat sees it** — a link, a directory, or an
+ * absent path is refused with the target untouched, because `rename` would replace the entry itself.
+ * Create requires the target to be absent; a name that appeared since the caller checked is an original
+ * this writer never read and is refused, same as {@link createRegularFileExclusive}. On any failure the
+ * temp file is removed best-effort; a temp the test turned into a directory stays where it is (removal
+ * is never recursive), but it is never the final name, which is what the callers rely on.
+ */
+async function rewriteAtomically(
+	filePath: string,
+	content: string,
+	requireAbsentTarget: boolean,
+	failpoint?: AtomicRewriteFailpoint,
+): Promise<boolean> {
+	const tempPath = join(dirname(filePath), `${TEMP_PREFIX}${basename(filePath)}${TEMP_INFIX}${randomUUID()}`);
+	const reserved = await open(
+		tempPath,
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | NO_FOLLOW,
+	).catch(() => undefined);
+	if (reserved === undefined) return false;
+	await reserved.close().catch(() => {});
+	await failpoint?.("temp-created", tempPath);
+	const filled = await fillTempFile(tempPath, content);
+	if (!filled) {
+		await removeTemp(tempPath);
+		return false;
+	}
+	await failpoint?.("temp-written", tempPath);
+	// `null` means nothing stands at the target, `undefined` means the question could not be answered.
+	const target = await lstat(filePath).catch((error: unknown) =>
+		(error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? null : undefined,
+	);
+	if (target === undefined) {
+		await removeTemp(tempPath);
+		return false;
+	}
+	const acceptable = requireAbsentTarget ? target === null : target !== null && target.isFile();
+	if (!acceptable) {
+		await removeTemp(tempPath);
+		return false;
+	}
+	try {
+		await rename(tempPath, filePath);
+		return true;
+	} catch {
+		await removeTemp(tempPath);
+		return false;
+	}
+}
+
+/** Write the whole body into the reserved temp path, refusing a path that is no longer openable as a file. */
+async function fillTempFile(tempPath: string, content: string): Promise<boolean> {
+	const handle = await open(tempPath, fsConstants.O_WRONLY | fsConstants.O_TRUNC | NO_FOLLOW).catch(() => undefined);
+	if (handle === undefined) return false;
+	try {
+		await handle.writeFile(content, "utf8");
+		return true;
+	} catch {
+		return false;
+	} finally {
+		await handle.close().catch(() => {});
+	}
+}
+
+/** Remove the temp file, ignoring any failure: the target is already safe at this point. */
+async function removeTemp(tempPath: string): Promise<void> {
+	await unlink(tempPath).catch(() => {});
+}
+
+/**
+ * Replace a regular file's whole text atomically, or refuse without touching the target.
+ *
+ * False means the target was not a regular file as `lstat` saw it, or the temp write or the rename
+ * failed; in every case the target keeps the exact bytes it had (spec 書き換えの失敗時の原文保持).
+ */
+export async function replaceRegularFileAtomically(
+	filePath: string,
+	content: string,
+	failpoint?: AtomicRewriteFailpoint,
+): Promise<boolean> {
+	return rewriteAtomically(filePath, content, false, failpoint);
+}
+
+/**
+ * Create a file with this content atomically, refusing any path where something already stands.
+ *
+ * The content is complete in the temp file before the final name appears, so a failed creation never
+ * leaves a half-written file under the final name — which is what lets a name-based reader (the archive
+ * name scan, design D4) never adopt a file whose content was never finished.
+ */
+export async function createRegularFileAtomically(
+	filePath: string,
+	content: string,
+	failpoint?: AtomicRewriteFailpoint,
+): Promise<boolean> {
+	return rewriteAtomically(filePath, content, true, failpoint);
 }
 
 /**

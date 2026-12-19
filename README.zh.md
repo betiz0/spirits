@@ -12,7 +12,7 @@ spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化
 
 - **持久化 TypeScript REPL** — 主要工具是 `tsrepl`。单元格经 `Bun.Transpiler` 转换后在 `node:vm` 上下文中执行；对 `globalThis` 的赋值跨单元格持久。`return` / `out()` 设置返回值，`print()` 的输出会被捕获，错误会附带出错行和修正提示；`use()` 可导入 `node:` / `bun:` 内置模块和相对于 cwd 的模块；`tool()` 通过宿主工具执行管线调用其他工具。
 - **递归子代理** — `await rlm("prompt")` 在进程内运行子代理并以字符串返回其最终回答。深度上限（默认 2）、同一 REPL 的调用串行化、中断向子代理传播，每次调用记录一条 `rlm_usage`（用于 token 与成本统计）。
-- **Continual Harness** — `note()` 追加跨会话记忆，`goal()` 管理当前分支的目标，codemode 工具管理技能（`spirits_skill_*`），并可覆盖 code-mode 提示词（`spirits_prompt_set`）。
+- **Continual Harness** — `note()` 以 `- <ISO 8601> [<name>] <text>` 格式追加跨会话记忆到 `memory/notes.md`（名字是会话工作目录的最后一个元素），`goal()` 管理当前分支的目标，codemode 工具管理技能（`spirits_skill_*`），并可覆盖 code-mode 提示词（`spirits_prompt_set`）。TUI 会话启动时若 `memory/notes.md` 超过摘录行数的两倍，会在后台自动整理：原文保存到 `memory/archive/`，结果用一行报告。
 - **会话 TODO 与非破坏性清空** — `manage_todos` 管理与当前会话分支绑定的 TODO，并在编辑器和页脚之间显示面板；`/spirits-clear` 在保留模型、思考等级和扩展状态的同时开始新的对话分支。
 - **变更名补全** — 在输入框中，`%` 打开 pi 对未归档 OpenSpec change 名的补全列表（每个补全请求重新读取会话目录的 `openspec list --json`，按键之间不保留任何状态），随输入收窄，选中时只替换那个 `%` 词 — Tab 和 Enter 是插入而不是提交整行。离开自然打开的 `%` 词会关闭列表；确认只在列表出现的处所写入。Tab 打开的列表是例外：pi 会强制再次请求它，越过该词后可能转交给文件列表、下一次 Enter 直接提交。`%` 只在词边界计数，`100%` 和 `变更%` 仍是普通文本；未闭合的 `@"…"` 附件内的 `%` 保持为文件路径；`@` / `/` 补全不受影响；以 `%` 开头的文件名通过 `@` 访问。`openspec` 缺失或目录没有 OpenSpec 根时不提供任何内容。
 - **分块 apply** — `/spirits-apply [change] [附加指令]` 把 OpenSpec change 按每次一个 `## N.` 任务组推进，块与块之间用和 `/spirits-clear` 相同的会话边界切断对话；change 名来自上面的 `%` 补全，不认识的名字什么都不开始，每个块都按 `opsx-apply` 步骤的角色运行。它需要同内置技能，因此 `SPIRITS_BUNDLED_SKILLS=0` 下不可用。

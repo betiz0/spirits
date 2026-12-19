@@ -6,22 +6,25 @@
  * so a large memory directory cannot inflate the system prompt without bound. When the
  * cap bites, `notes.md` drops its oldest lines first (the newest notes stay), other
  * files lose their tail, and cuts never split a surrogate pair.
+ *
+ * The append runs inside the host's `withFileMutationQueue(notesPath, …)`, the same queue the
+ * compaction's archive and commit use (`notes-compaction.ts`): an append requested while a rewrite
+ * holds the queue completes after the replace and lands at the new end instead of being lost
+ * (design D7).
  */
 
 import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { MEMORY_NOTES_FILE_NAME } from "../constants.ts";
 import type { MemoryLimits } from "../config.ts";
 import type { HostFnCallable, HostFnEntry, HostFnScope } from "../repl/registry.ts";
 import { buildNoteGuidance } from "./guidance.ts";
+import { formatNoteLine, splitNoteLines } from "./notes-compaction.ts";
 import { memoryDir, notesPath } from "./paths.ts";
 
 /** Only Markdown files are summarized. */
 const MEMORY_FILE_EXTENSION = ".md";
-
-/** Prefix of every appended note line. */
-const NOTE_LINE_PREFIX = "- ";
 
 /** Newlines normalized to a single space. CRLF first so it becomes one replacement. */
 const NEWLINE_PATTERN = /\r\n|\r|\n/g;
@@ -107,7 +110,7 @@ export function createNoteHostFn(options: CreateNoteHostFnOptions): HostFnEntry 
 	return {
 		name: "note",
 		description: buildNoteGuidance(),
-		create(_scope: HostFnScope): HostFnCallable {
+		create(scope: HostFnScope): HostFnCallable {
 			return async (text: unknown): Promise<string> => {
 				if (typeof text !== "string") {
 					throw new Error("note: text は文字列でなければなりません。");
@@ -118,25 +121,38 @@ export function createNoteHostFn(options: CreateNoteHostFnOptions): HostFnEntry 
 				const normalized = text.replace(NEWLINE_PATTERN, NEWLINE_REPLACEMENT);
 				const timestamp = now().toISOString();
 				const file = notesPath(agentDir);
-				await mkdir(memoryDir(agentDir), { recursive: true });
-				const handle = await open(file, "a+");
-				try {
-					// Appending to a file that does not end in a newline would join the
-					// lines; read only the last byte and prepend a separator when needed.
-					const { size } = await handle.stat();
-					let separator = "";
-					if (size > 0) {
-						const lastByte = Buffer.alloc(1);
-						await handle.read(lastByte, 0, 1, size - 1);
-						if (lastByte[0] !== NEWLINE_BYTE) {
-							separator = NOTE_LINE_SEPARATOR;
+				// One queue with the compaction's archive and commit: an append requested while a
+				// rewrite holds the queue waits for it, so it lands after the replace (design D7).
+				await withFileMutationQueue(file, async () => {
+					await mkdir(memoryDir(agentDir), { recursive: true });
+					const handle = await open(file, "a+");
+					try {
+						// Appending to a file that does not end in a newline would join the
+						// lines; read only the last byte and prepend a separator when needed.
+						const { size } = await handle.stat();
+						let separator = "";
+						if (size > 0) {
+							const lastByte = Buffer.alloc(1);
+							await handle.read(lastByte, 0, 1, size - 1);
+							if (lastByte[0] !== NEWLINE_BYTE) {
+								separator = NOTE_LINE_SEPARATOR;
+							}
 						}
+						// The name is the last element of the calling session's working directory;
+						// an empty basename (root) or one holding `]` is written without a name
+						// (spec note によるメモリ追記, design D2).
+						const line =
+							formatNoteLine({
+								timestamp,
+								name: path.basename(scope.toolContext.cwd),
+								count: 1,
+								body: normalized,
+							}) + NOTE_LINE_SEPARATOR;
+						await handle.write(`${separator}${line}`);
+					} finally {
+						await handle.close();
 					}
-					const line = `${NOTE_LINE_PREFIX}${timestamp} ${normalized}${NOTE_LINE_SEPARATOR}`;
-					await handle.write(`${separator}${line}`);
-				} finally {
-					await handle.close();
-				}
+				});
 				pi.appendEntry(MEMORY_ENTRY_TYPE, { text: normalized, timestamp, file });
 				return `メモリに追記しました: ${file}`;
 			};
@@ -169,7 +185,7 @@ export async function buildMemorySummary(
 		const absolutePath = path.join(dir, name);
 		try {
 			const content = await readFile(absolutePath, "utf8");
-			files.push({ name, path: absolutePath, lines: splitLines(content) });
+			files.push({ name, path: absolutePath, lines: splitNoteLines(content) });
 		} catch {
 			// A single unreadable file must not hide the rest.
 		}
@@ -292,15 +308,6 @@ function fitNotesBlock(notes: NotesExcerpt, space: number): FittedNotes | undefi
 	const partial = roomForLine > 0 ? cutAt(newest, roomForLine) : "";
 	const block = partial === "" ? heading : `${heading}${BLOCK_SEPARATOR}${partial}`;
 	return { block, complete: false };
-}
-
-/** Split on `\n`, dropping the single empty element created by a trailing newline. */
-function splitLines(content: string): string[] {
-	const lines = content.split("\n");
-	if (lines.length > 0 && lines[lines.length - 1] === "") {
-		lines.pop();
-	}
-	return lines;
 }
 
 /** The last `previewLines` lines (or all lines when the file is shorter). */

@@ -11,8 +11,7 @@
  * child session that never had a chance to route.
  */
 
-import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import type { ExtensionModelRegistry, PiModel, ThinkingLevel } from "../types/host.ts";
+import type { ChildModelContext, ExtensionModelRegistry, PiModel, ThinkingLevel } from "../types/host.ts";
 import {
 	MODEL_ROLE_NORMAL,
 	MODEL_ROLE_STRONG,
@@ -53,7 +52,7 @@ export interface ChildModelDeps {
 }
 
 /** Catalog view the resolution needs. `ctx.modelRegistry` satisfies it. */
-type ChildModelLookup = ModelLookup & Pick<ExtensionToolContext["modelRegistry"], "find">;
+type ChildModelLookup = ModelLookup & Pick<ChildModelContext["modelRegistry"], "find">;
 
 /**
  * Build the child-model resolver the entry layer injects into `rlm`.
@@ -62,10 +61,14 @@ type ChildModelLookup = ModelLookup & Pick<ExtensionToolContext["modelRegistry"]
  * targets: the strong target while the phase is strong and the target is usable, the normal target
  * otherwise. A virtual model spirits does not route, and an `spirits/auto` with no usable target,
  * throw without starting a child.
+ *
+ * The context is the {@link ChildModelContext} subset because a `session_start` handler — the automatic
+ * `notes.md` compaction — meets the same resolution with an `ExtensionContext`, which carries no
+ * `executeTool()`. An `rlm` call hands over its `ExtensionToolContext`, a superset, unchanged.
  */
 export function createChildModelResolver(
 	deps: ChildModelDeps,
-): (parentModel: PiModel, ctx: ExtensionToolContext) => ChildTarget {
+): (parentModel: PiModel, ctx: ChildModelContext) => ChildTarget {
 	return (parentModel, ctx) => {
 		// A physical parent selection passes through with no thinking level of its own, so the child
 		// keeps the session's level: spirits changes nothing about a session it does not route.

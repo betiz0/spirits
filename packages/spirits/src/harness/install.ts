@@ -9,14 +9,25 @@
  * The handler only adds its own sections: other sections and `forceSystemPrompt` are left
  * untouched so pi's default prompt survives. Memory read failures inside
  * `buildMemorySummary` skip the file instead of failing the agent start.
+ *
+ * The second subscription, `session_start`, is the automatic `notes.md` compaction. It checks four
+ * things synchronously — the mode, the reason, the session's model, and whether a compaction already
+ * runs — and hands everything else to a background promise, because the host awaits an event handler
+ * and a session start must not pay for a file read, an archive write, and a model call (design D5).
  */
 
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { EXTENSION_MODE_TUI } from "../constants.ts";
 import { loadConfig } from "../config.ts";
 import type { HostFnEntry } from "../repl/registry.ts";
 import { createGoalHostFn } from "./goal.ts";
 import { buildMemorySummary, createNoteHostFn } from "./memory.ts";
+import {
+	notesCompactionNotice,
+	runNotesCompaction,
+	type NotesCompactionModelResolver,
+} from "./notes-compaction.ts";
 import { resolveCodeModePrompt } from "./prompt.ts";
 import { createHarnessTools } from "./tools.ts";
 
@@ -47,7 +58,18 @@ export interface ContinualHarnessOptions {
 	 * (design Decision 4). Undefined means unset and the handler adds no section.
 	 */
 	outputLanguage?: string;
+	/**
+	 * Resolve the compaction's child model from the session's selection (design D1 N-4).
+	 *
+	 * The entry layer injects the resolution an `rlm` child gets, because the harness layer cannot import
+	 * the routing layer. Without it the compaction has no way to reach a physical model and never runs;
+	 * everything else in the harness works the same.
+	 */
+	resolveChildModel?: NotesCompactionModelResolver;
 }
+
+/** The two session-start reasons that compact: a fresh process and `/new`. */
+const COMPACTION_START_REASONS = new Set<string>(["startup", "new"]);
 
 /**
  * The three lines of the output language section, naming the tag exactly as the settings file spells it
@@ -85,6 +107,37 @@ export function registerContinualHarness(
 
 	const goal = createGoalHostFn({ pi });
 	const note = createNoteHostFn({ pi, agentDir });
+
+	// One compaction per process at a time: a `/new` that arrives while one runs must not start a second
+	// writer of `notes.md` (spec 整理中に新しい開始が来ても 2 本目を走らせない).
+	let compactionRunning = false;
+	const resolveChildModel = options.resolveChildModel;
+	pi.on("session_start", (event, ctx) => {
+		// The synchronous half only — nothing here reads a file (design D5).
+		if (ctx.mode !== EXTENSION_MODE_TUI || !COMPACTION_START_REASONS.has(event.reason)) return;
+		if (ctx.model === undefined || resolveChildModel === undefined || compactionRunning) return;
+		compactionRunning = true;
+		const model = ctx.model;
+		void runNotesCompaction({
+			agentDir,
+			previewLines: config.memory.previewLines,
+			cwd: ctx.cwd,
+			model,
+			modelContext: ctx,
+			resolveChildModel,
+		})
+			.then((outcome) => {
+				// A session that already moved on may miss the line; that is the price of not waiting (D8).
+				const notice = notesCompactionNotice(outcome);
+				if (notice !== undefined) ctx.ui.notify(notice.message, notice.level);
+			})
+			.catch(() => {
+				// The compaction reports its own failures; a rejection here has nobody left to tell.
+			})
+			.finally(() => {
+				compactionRunning = false;
+			});
+	});
 
 	// Resolved once, above: the request-time handler reads nothing but this value, which is what keeps a
 	// settings edit off the current load (design Decision 4).

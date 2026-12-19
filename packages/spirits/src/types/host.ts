@@ -42,6 +42,18 @@ export type ExtensionMode = ExtensionContext["mode"];
 export type ExtensionModelRegistry = ExtensionContext["modelRegistry"];
 
 /**
+ * The part of a context a child-model resolution reads: the catalog, the session branch, and the
+ * session's thinking level.
+ *
+ * The resolution runs both for an `rlm` call, which receives an `ExtensionToolContext`, and for a
+ * `session_start` handler, which receives an `ExtensionContext` and therefore has no `executeTool()`.
+ * Naming only the three members the resolution actually reads is what lets one resolver serve both meet
+ * points while each keeps the host's own member types
+ * (design D1 of add-notes-compaction).
+ */
+export type ChildModelContext = Pick<ExtensionContext, "modelRegistry" | "sessionManager" | "thinkingLevel">;
+
+/**
  * One model the session has in scope, as the host reports that scope on `ctx.scopedModels`.
  *
  * The scope comes from `--models` / `enabledModels` and is what pi's `/model` and its model selector

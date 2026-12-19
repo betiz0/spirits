@@ -415,22 +415,28 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// output language of the harness's prompt section, and the TODO config further down: none of them
 	// re-reads, so an edit lands on the next `/reload`.
 	const globalSettings = readGlobalSettings();
+	// One child-model resolution for the process, shared by the two features that start a child session:
+	// an `rlm` delegation and the automatic `notes.md` compaction. Sharing it is what makes the spec's
+	// `spirits/auto` scenario true — the compaction child lands on the model an `rlm` child would get.
+	const childModelResolver = createChildModelResolver({
+		phase: routing.phase,
+		readSettings: roleSettings.readRouting,
+	});
 	const rlm = createRlmHostFn({
 		pi,
 		depth: 0,
 		maxDepth: DEFAULT_MAX_DEPTH,
 		spawn: spawnChildSession,
 		maxChildDurationMs: resolveRlmChildDurationMs(globalSettings),
-		resolveChildModel: createChildModelResolver({
-			phase: routing.phase,
-			readSettings: roleSettings.readRouting,
-		}),
+		resolveChildModel: childModelResolver,
 	});
 	// The output language reaches the harness as a resolved value, not as a reader: the harness keeps no
 	// route to a settings file, so the section a request gets is the one this load decided (design D4).
 	const harnessHostFns = registerContinualHarness(pi, {
 		agentDir: getAgentDir(),
 		outputLanguage: resolveOutputLanguage(globalSettings),
+		// The compaction reads no settings of its own, so the same resolution instance is enough here.
+		resolveChildModel: childModelResolver,
 	});
 	registerBundledSkills(pi, { agentDir: getAgentDir() });
 	// The OpenSpec layer's one gate: the resolved config decides for detection, the prompt supply, and the

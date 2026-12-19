@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — add-notes-compaction</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — add-notes-compaction</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent
+
+## Anchor
+
+1. `notes.md` は追記のみで、モデルに見えるのは抜粋の行数(既定 20)の末尾だけなので、その前の行が見えないまま溜まる。重複した行と、新しい行に置き換わった古い行を spirits が自動で整理する。
+2. `note()` の行は `- &lt;ISO 8601&gt; [&lt;名前&gt;] &lt;text&gt;` の形とし、名前はセッションの作業ディレクトリの最後の要素。名前の無い既存の行はそのまま残す。
+3. 整理は TUI セッションの開始(startup と new)で、(a) 行数が抜粋の行数の 2 倍を超える、(b) 前回の整理より後の追記が行が抜粋の行数以上、の両方を満たすとき、セッションを待たせず裏で行う。
+4. 整理を始めるときに元の全文を `memory/archive/notes-&lt;時刻&gt;.md` に保存し、その時刻を前回の整理の時刻とする。結果がどうでも次の整理は条件を満たすまで行わない。
+5. モデルには番号付きの行を渡し、統合と削除の 2 操作だけを決まった形で答えさせ、ファイルは spirits が書き換える。統合は元の行のうち最も新しい行の位置と時刻に `(×n)` 付きで置き、統合と削除は同じ名前の行の間だけ、名前の無い行には統合だけ当てる。
+6. これは continual-harness の「行数上限を超えたファイルを自動で削除・変更してはならない」を notes.md についてだけ改める変更で、MODIFIED は「note によるメモリ追記」と「メモリの整理候補」。
+
+## In and Out of Scope
+
+In scope:
+
+- `note()` の行への名前の付与
+- TUI セッション開始(startup / new)での整理の起動条件、裏での実行、モデルが無いときのスキップ
+- `memory/archive/notes-&lt;時刻&gt;.md` への原文保存と前回の整理の時刻
+- モデルへの統合・削除の指示(英語)と、まとめた後の本文を元の行の言語で書かせること
+- 操作の適用規則(最新の行の位置と時刻、`(×n)`、同じ名前限定、不正操作の破棄、書き換え前の読み直し、行间違いで書き込まない)
+- 成功と失敗を 1 行で知らせる通知
+- docs/spirits-m4-harness.md、docs/spirits-design.md、README 各言語版の実態との一致
+
+Out of scope:
+
+- 利用回数の数えることと、どの行が役立ったかの記録
+- 要約の抜粋の取り方・並び順・文字数上限、整理候補の表示、notes.md 以外の memory/ のファイル、スキルの保存
+- 重複と置き換え以外の理由で行を消すことと、行数を決まった数まで減らすこと
+- openspec/failure-patterns.md と、その記録・供給
+- archive の自動削除、整理をやり直すコマンド、設定項目、新しい層、外部依存、埋め込みによる類似判定
+- 通常の使い方で起きない構成のための仕組みとテスト
+
+## Completion Criteria
+
+- `note()` で書いた行に名前が付く
+- 条件を満たす notes.md で TUI を起動すると、重複した行が `(×n)` 付きの 1 行になって最も新しい行の位置へ移り、置き換わった古い行が消え、ほかの行と整理の間に追記された行は残る
+- 元の全文が memory/archive/ にあり、要約に archive の内容が入らず、notes.md 以外の要約は今と同じ
+- 名前の違う行どうしの操作と、名前の無い行の削除は当たらない
+- 条件を満たさない起動、print と RPC のセッション、モデルの無いセッションでは、モデルを呼ばず、ファイルも変わらない
+- モデルが失敗したときや答えを読めないときは notes.md が変わらず、次に条件を満たすまで整理しない
+- 結果と失敗が 1 行で知らせる
+- `bash scripts/test-clean-env.sh check test` と `openspec validate add-notes-compaction --strict` が通る
+
+## Open Questions
+
+- 無し
+
+## Original Request
+
+```
+add-notes-compaction
+
+## 依頼
+Continual Harness の memory/notes.md は追記するだけで、モデルに見えるのは末尾の 20 行(SPIRITS_MEMORY_PREVIEW_LINES)だけ。それより前の行は見えないまま溜まり、整理候補に挙がるのは 200 行を超えてから。重複した行と、新しい行に置き換わった古い行を、spirits が自動で整理する。
+
+## 決めたこと
+1. 行に名前を付ける: note() は `- &lt;ISO 8601&gt; [&lt;名前&gt;] &lt;text&gt;` の形で書く。名前はセッションの作業ディレクトリの最後の要素。名前の無い既存の行はそのまま残す。
+2. 整理する条件: TUI のセッションの開始(startup と new)で、次の両方を満たすとき。セッションを待たせず裏で行う。
+   - notes.md の行数が、抜粋の行数(既定 20)の 2 倍を超える
+   - 前回の整理より後に追記された行が、抜粋の行数以上ある(整理したことが無ければ全行を数える)
+3. 整理を始めるときに、元の全文を memory/archive/notes-&lt;時刻&gt;.md に保存し、その時刻を前回の整理の時刻とする。結果がどうでも、次の整理は 2 の条件を再び満たすまで行わない。
+4. モデルには番号付きの行を渡し、次の 2 種類の操作だけを決まった形で答えさせる。ファイルは spirits が書き換え、モデルに全文を書き直させない。
+   - 統合: 同じ内容の複数の行を 1 行にまとめる(まとめた後の本文はモデルが書く)
+   - 削除: 新しい行に置き換わった古い行を消す(置き換えた行の番号を添える)
+5. spirits は次の規則で操作を当てる。
+   - 統合した行は、元の行のうち最も新しい行の位置と時刻に置く。名前の後ろ(名前の無い行では時刻の後ろ)に `(×n)` を付ける。n は元の行の n の合計で、印の無い行は 1 と数える
+   - 統合と削除は、同じ名前の行の間だけに当てる。名前の無い行には統合だけを当て、削除は当てない
+   - 番号が存在しない操作、ほかの操作と行が重なる操作、規則に合わない操作は当てず、残りの操作だけを当てる
+   - 当てる前にファイルを読み直し、整理の間に追記された行は消さずに残す。操作する行が読み直したファイルに見つからなければ、何も書かない
+6. 整理には、rlm の子と同じく、セッションのモデルと思考レベルを使う。モデルが無ければ整理しない。モデルへの指示は英語で書き、まとめた後の本文は元の行と同じ言語で書かせる。
+7. 結果は 1 行で知らせる(行数の変化と archive のパス)。失敗したら notes.md を変えず、それを 1 行で知らせる。
+
+これは、continual-harness の「行数上限を超えたファイルを自動で削除・変更してはならない」を notes.md についてだけ改める変更である。「note によるメモリ追記」と「メモリの整理候補」を MODIFIED で改める。
+
+## やらないこと
+- 利用回数は数えない。どの行が役立ったかの記録も作らない
+- 要約の抜粋の取り方・並び順・文字数上限、整理候補の表示、notes.md 以外の memory/ のファイル、スキルの保存は変えない
+- 重複と置き換え以外の理由では行を消さない。行数を決まった数まで減らすことはしない
+- openspec/failure-patterns.md と、その記録・供給は変えない
+- archive の自動削除、整理をやり直すコマンド、設定項目、新しい層、外部依存、埋め込みによる類似判定は足さない
+- 通常の使い方で起きない構成のための仕組みとテストは足さない
+
+## 既にあるもの
+- note() と要約の注入: packages/spirits/src/harness/memory.ts、install.ts、paths.ts
+- 子セッションの作り方: packages/spirits/src/rlm/spawn.ts
+- ファイルの読み書き: packages/spirits/src/shared/regular-file.ts
+
+## 完了条件
+- note() で書いた行に名前が付く
+- 条件を満たす notes.md で TUI を起動すると、次のようになる
+  - 重複した行は (×n) 付きの 1 行になり、最も新しい行の位置へ移る
+  - 置き換わった古い行が消える
+  - ほかの行と、整理の間に追記された行は残る
+  - 元の全文が memory/archive/ にある
+- 名前の違う行どうしの操作と、名前の無い行の削除は当たらない
+- 条件を満たさない起動、print と RPC のセッション、モデルの無いセッションでは、モデルを呼ばず、ファイルも変わらない
+- モデルが失敗したときや答えを読めないときは notes.md が変わらず、次に条件を満たすまで整理しない
+- 要約に archive の内容が入らず、notes.md 以外の要約は今と同じ
+- docs/spirits-m4-harness.md、docs/spirits-design.md、README 各言語版が実態と一致する
+- bash scripts/test-clean-env.sh check test と openspec validate add-notes-compaction --strict が通る
+
+## タスクの書き方
+git 操作、openspec の archive・sync、レビューや深い検証の実行をタスクに入れない。
+```
+</pre>
+    
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `add-notes-compaction`（修正後の再レビュー）
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/add-notes-compaction/`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `config.yaml`: rules あり
+- `status`: 全 artifact が done、実装タスク **0/19**
+- `instructions`: 全4件取得
+- `validate --strict`: exit 0
+- 他の active change: なし
+- 規約正本: `docs/architecture/convention-registry.md`（全9規約が SHALL）
+
+読み取り対象:
+
+- change 配下の `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、`specs/continual-harness/spec.md`
+- `openspec/config.yaml`
+- `openspec/specs/continual-harness/spec.md`（存在確認済み）
+- `docs/architecture/convention-registry.md`
+- `packages/spirits/src/` の `index.ts`、`config.ts`、`constants.ts`、`harness/{memory,install,paths,guidance}.ts`、`rlm/{spawn,hostfn}.ts`、`routing/child.ts`、`shared/regular-file.ts`、`repl/registry.ts`
+- 固定版 Pi 1.10.0 のイベント型、公開 SDK、ファイル操作キュー
+- 既存テストと関連設計書の該当箇所
+
+既存実装の検索範囲は `packages/spirits/src/`、`packages/spirits/test/`、固定版ホスト。検索語は `createChildModelResolver`、`createAgentSession`、`session_start`、`notes.md`、`inFlight`、`replacedBy`、`splitLines`、`appendRegularFileLine`、`createRegularFileExclusive`、`rename`、`escapeTerminalControlChars`、`withFileMutationQueue` など。
+
+git 履歴がないため `ls -l` で更新順を確認。
+
+`intent.md` → proposal → design → specs → tasks → `intent.html`
+
+## validate Result
+
+指摘なし。
+
+```text
+Change 'add-notes-compaction' is valid
+```
+
+## Intent Comparison
+
+| 比較 | 判定 |
+|---|---|
+| 原依頼 → Anchor 6項目 | すべて追跡可能 |
+| 原依頼 → In scope | すべて追跡可能 |
+| 原依頼 → Completion Criteria | すべて追跡可能 |
+| intent → proposal | すべて追跡可能 |
+| Out of scope との矛盾 | なし |
+
+- 前回 Q-1 は利用者が選択肢3を採用済み。旧形式の `[名前] ` の誤認リスクは承認済みとして扱う。
+- 次候補: なし
+- 行数: **30 / 60 行**。上限以内。
+
+## Seams
+
+| # | 継ぎ目 | 種類 | 出典 | 対応 Decision | 関連規約 ID | 指摘 |
+|---|---|---|---|---|---|---|
+| N-1 | `harness/notes-compaction.ts` | モジュール境界 | Impact、1.2 | D1・D3 | ARCH-SPIRITS-LAYER、ARCH-CYCLE | R-8 |
+| N-2 | 整理用 `session_start` 購読 | 拡張点 | 3.3 | D1・D5 | ARCH-PI-BOUNDARY | R-8 |
+| N-3 | `memory/archive/` | ディレクトリ境界 | 1.1・2.4 | D4 | なし | R-8 |
+| N-4 | harness への子モデル解決関数の注入 | 拡張点 | Impact、3.2 | D1 | ARCH-SPIRITS-LAYER | R-1・R-8 |
+
+前回の整理専用 SDK interface は撤廃済み。新しい層、外部依存、ホストソース変更はない。
+
+## Findings
+
+### [R-1] Blocker | A5・C5・E3
+
+- **対象:** `design.md:30` D1、`tasks.md:23` 3.2、proposal Impact
+- **問題:** 既存の子モデル解決関数をそのまま `session_start` から呼ぶ計画は、ホストの型と一致しない。
+- **根拠:** N-4「rlm とまったく同じ形」「同じ `createChildModelResolver` の解決関数」。
+- **比較先:**
+
+| 箇所 | コンテキスト型 |
+|---|---|
+| `src/routing/child.ts:68` | `ExtensionToolContext` |
+| Pi `extensions/types.d.ts:1247` のイベントハンドラ | `ExtensionContext` |
+| 同 `types.d.ts:295` | `ExtensionToolContext extends ExtensionContext` |
+
+`session_start` にはツール実行用の `executeTool` などがない。現在の resolver は実際にはモデルレジストリ、セッション履歴、思考レベルしか参照していない。
+
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** `routing/child.ts` の resolver が受けるコンテキストを、実際に必要な `ExtensionContext` の範囲へ狭める。proposal Impact、D1、3.2 に変更と既存 rlm 経路の回帰確認を加える。（規則 2・4）
+
+前回の物理モデル解決方針には賛成。ただし、そのままでは計画どおりの配線が型検査を通らない。
+
+### [R-2] Blocker | B4・D3・E3
+
+- **対象:** delta `:148–150`「整理の間に追記された行は残る」、`design.md:72` D7、`tasks.md:15` 2.3
+- **問題:** Scenario が要求する実行順は、採用した直列化によって発生しなくなる。
+- **根拠:** 「最終読み直しが済んだ後に `note()` が行を追記し、その後に置換が行われる」。
+- **比較先:** D7「整理がロックを保持している間は追記は待ってから書き」。
+
+```text
+Scenario: 再読込 → 追記完了 → 置換
+D7:       再読込 → 追記要求 → 置換 → 追記完了
+```
+
+前者を再現すると、直列化が効いていないことになる。
+
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** Scenario と 2.3 を「再読込後に追記を要求し、置換後に追記が完了して末尾に残る」に合わせる。整理開始後、最終読み直し前に完了した追記の保持も確認する。（規則 1・2）
+
+仕様に明記した Scenario と設計が両立しないため Blocker。
+
+### [R-3] Blocker | B5・C5・E3
+
+- **対象:** `design.md:45–48,56–57` D4・D5、`tasks.md:16` 2.4
+- **問題:** archive 書き込み失敗後に、不完全なファイルを次回の整理時刻として採用する経路がある。
+- **根拠:** 「名前順の最新から読み」「archive が書けた瞬間から次回起動の条件 (b) の基準が動く」。
+- **比較先:** `src/shared/regular-file.ts` の `createRegularFileExclusive` は、作成後の `writeFile` が失敗すると false を返すが、作成したファイルを除去しない。
+
+```text
+archive の作成に成功
+→ 全文書き込みに失敗
+→ 空または不完全な archive が残る
+→ 次回起動がその名前を前回の整理時刻に採用
+```
+
+原文が保存されていないにもかかわらず、保存済みとして扱われる。
+
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 全文の書き込みが成功したものだけを、前回時刻の復元対象となる archive 名で確定する。2.4 に保存失敗後の再起動確認を含める。（規則 1・3）
+
+archive 保存失敗は今回明示された検証対象であり、原文保存の成立条件に関わるため判定対象に含める。
+
+### [R-4] Major | B5・E1・E3
+
+- **対象:** delta「統合行の位置と形」、`design.md` D2、`tasks.md` 1.2
+- **問題:** 前回 Q-1=3 の決定が、archive 後に残る仕様に明示されていない。
+- **根拠:** 記載なし（検索: delta 全文の「旧形式」「旧行」「先頭の `[名前]`」）。
+- **比較先:** proposal と D2 は、旧形式かどうかにかかわらず `[名前] ` を名前として解釈すると明記している。1.2 もその検証を要求する。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** ADDED「統合行の位置と形」に旧形式の本文先頭が `[名前] ` の場合も名前付きとして扱う Scenario を追加する。（規則 2）
+
+MODIFIED の500字制約とは独立して追加できる。既存の決定について再質問する必要はない。
+
+### [R-5] Major | D3
+
+- **対象:** `tasks.md:14,16,25` 2.2・2.4・3.4
+- **問題:** 実際の書き込み失敗と原子的置換の失敗が、書き込み先ディレクトリの拒否だけで代替されている。
+- **根拠:** 2.2「書き込み不可のディレクトリで失敗しても元ファイルの内容が変わらないこと」。
+- **比較先:** delta「書き込みの失敗で原文が変わらない」は一時ファイルへの書き込み失敗と置換失敗を対象にする。書き込み不可のディレクトリでは一時ファイルの作成前に停止し得る。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 2.2 に一時ファイル作成後の書き込み失敗と置換失敗をそれぞれ発生させ、元ファイル不変を確認する検証を加える。3.4 ではその失敗が通知まで届くことを確認する。（規則 4）
+
+### [R-6] Major | D3・E3
+
+- **対象:** `tasks.md` 3.1・3.3・3.4
+- **問題:** 主要な起動経路と失敗後の再試行条件の一部が、検証項目に明記されていない。
+- **根拠:** 記載なし（検索: 3.1〜3.4 の検証部分）。
+
+| 不足する確認 | 対応要件 |
+|---|---|
+| `new` 単独での正常起動 | 起動条件 |
+| 読み取り不能なモデル回答後、条件を再充足するまで再試行しない | archive と前回時刻 |
+| 成功通知の archive パスに制御文字がある場合 | 結果の知らせ |
+| 201行の `notes.md` の整理候補表示 | MODIFIED メモリの整理候補 |
+
+- **比較先:** delta の起動条件、archive、結果通知、整理候補の各要件。特に現在の3.3は `new` が実装説明にあるが、正常起動の検証を `startup` と区別していない。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 対応する既存タスクに上記の確認を追加する。整理候補は要約生成時点で201行の場合を検証する。（規則 4）
+
+### [R-7] Major | D6
+
+- **対象:** `tasks.md` 2.4・3.2・3.4
+- **問題:** 失敗通知を実装する前のタスクが、失敗通知の表示を検証する。
+- **根拠:** 2.4「失敗の 1 行だけが出ること」、3.2「失敗の 1 行が出ること」、3.4「結果の知らせを実装する」。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 2.4・3.2 の通知表示に依存する検証作業を3.4の後へ移し、移動先グループの番号で振り直す。（規則 4）
+
+### [R-8] Major | C1・F2
+
+- **対象:** `design.md` D1・D4・D5
+- **問題:** 継ぎ目の判断記録は追加されたが、各継ぎ目の代替案・費用・撤去条件が揃っていない。
+- **根拠:** N-1〜N-4。記載なし（検索: Decisions 全文の各継ぎ目に対応する代替案・コスト・撤去条件）。
+
+| 継ぎ目 | 不足する記録 |
+|---|---|
+| N-1 専用モジュール | 既存の `memory.ts` 内に置く案との比較 |
+| N-2 イベント購読 | 既存ハンドラへの統合案、購読自体の費用と撤去条件 |
+| N-3 archive ディレクトリ | 保存先を分ける費用と撤去条件 |
+| N-4 resolver 注入 | 注入しない案との比較、追加配線の費用と撤去条件 |
+
+D1 の「seam を足さない案」には `SpawnSdk` の複製が含まれるが、その案自体が抽象型を追加する。
+
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** D1・D4・D5 に各継ぎ目の不足する判断根拠を追記し、既存の実装箇所または対象 Scenario と結び付ける。（規則 4）
+
+対応 Decision は存在するので、Decision 欠落の Blocker には該当しない。
+
+### [R-9] Major | F4・C1
+
+- **対象:** `design.md:72` D7、`tasks.md:15` 2.3
+- **問題:** ファイル更新のプロセス内直列化を、固定版ホストに同じ責務の公開実装があるにもかかわらず新設する。
+- **根拠:** 「harness 層内のプロセス内ロック（1 本の Promise チェーン）」。
+- **比較先:** Pi 1.10.0 の公開 export `withFileMutationQueue`。
+
+```ts
+withFileMutationQueue&lt;T&gt;(
+  filePath: string,
+  fn: () =&gt; Promise&lt;T&gt;
+): Promise&lt;T&gt;
+```
+
+既存実装は同一ファイルへの操作をプロセス内で直列化し、失敗時もキューを解放する。`src/commands/settings-store.ts:13` がこれを採用しなかった理由はプロセス間排他が必要だったためであり、今回の非目標とは逆である。
+
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 独自の Promise チェーンを設けず、公開 `withFileMutationQueue` に追記と最終読み直しから置換までを渡す。proposal Impact に使用する export を加える。（規則 4）
+
+### [R-10] Major | B4・B5・D3
+
+- **対象:** `design.md` D6・D7、delta「操作の検証順」、`tasks.md` 2.5・3.1
+- **問題:** モデルが返す統合後本文の検証条件が不足し、1操作で複数行を生成できる。
+- **根拠:** 「`merge` は対象番号と統合後本文」。本文の空文字・改行・型に対する扱いは記載なし（検索: D6・D7、操作検証要件、2.5）。
+- **比較先:** 「統合行の位置と形」は複数行を1行にすることを要求し、既存の `note()` は改行の正規化と空白のみの入力の拒否を行う。
+
+例えば、正常な JSON 配列でも統合後本文が `"first\nsecond"` なら、そのまま組み立てると新たな行が生じる。
+
+- **確度:** confirmed（検証条件の欠落）
+- **判定:** mechanical
+- **修正方向:** 統合後本文が空白のみでない文字列かつ1行であることを単独妥当性に含め、違反操作だけを捨てる。2.5 で有効操作との混在を確認する。（規則 1・4）
+
+### [R-11] Major | C3・C5・D4
+
+- **対象:** `design.md:97` Migration Plan
+- **問題:** 記載された復元手順では archive の原文が復元されず、追記を重複させる可能性がある。
+- **根拠:** 「最新の archive を読み」「整理後に追記された行…を現ファイルへ手元で付け戻す」。
+- **比較先:** 整理後の現ファイルには、その追記が既に存在する。復元の基礎にすべきなのは整理前の archive である。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 現ファイルを退避し、復元対象の archive を基礎に、現ファイルにだけ存在する整理後の追記を保持して復元する手順へ直す。3.5 に手順の整合確認を含める。（規則 3）
+
+### [R-12] Minor | B10
+
+- **対象:** delta `:141–146`「書き換えの原子性と追記との直列化」
+- **問題:** 外部から観測する保証ではなく、内部の書き換え手順を仕様として固定している。
+- **根拠:** 「同じディレクトリの一時ファイルへ書いてから」「プロセス内で直列化」。
+- **比較先:** CLI の specs instruction と `openspec/config.yaml` は、内部実装の選択を design に置くよう求めている。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** spec には書き換え失敗時の原文保持、途中状態の非露出、同一プロセスの追記保持を記載し、一時ファイルと直列化方式は D7 に残す。（規則 2）
+
+### [R-13] Minor | C1・C5・E3
+
+- **対象:** `design.md` D9、Risks、Migration Plan
+- **問題:** 設計根拠と表記に前回修正の残りがある。
+- **根拠:** 「note は 1 行に正規化された短文」「復元需要的な手順」「窗口」「ルート目录」。D9 の代替案は記載なし。
+- **比較先:** `src/harness/memory.ts` の `note()` に本文長の制限はない。1行であることから短文とは断定できない。
+- **確度:** confirmed
+- **判定:** mechanical
+- **修正方向:** 長さの前提を削除し、モデルの入力上限を超えた場合も既存の失敗処理に従うと記す。D9 に現状維持の代替案と理由を補い、誤記を修正する。（規則 2・4）
+
+## Findings Not Counted
+
+- **[X-1]** 独立した複数プロセス間でのファイル更新の排他制御。（参考: Major / Next candidates）
+- **[X-2]** 自動整理のモデル入力を分割する仕組み、入力上限の新設。（参考: Major / Next candidates）
+
+いずれも今回の通常利用と原依頼の完了条件を超える。入力上限超過時に原文を維持すること自体は既存の失敗要件に含まれる。
+
+## User Decisions
+
+なし。
+
+前回 Q-1=3 は回答済み。今回の指摘はすべて mechanical であり、新しい利用者判断は不要。
+
+## Viewpoint Check
+
+指摘のない観点:
+
+| 観点 | 判定 |
+|---|---|
+| A1・A2・A3 | 問題なし。BREAKING 表示済み |
+| A4 | capability と delta の対応、既存 spec の存在を確認 |
+| A6 | 変更項目の対応に問題なし |
+| B1・B2・B3 | 9要件・42 Scenario。見出しと規範表現に問題なし |
+| B6 | MODIFIED 2件の見出し一致、既存 Scenario 全件保持 |
+| B7・B8・B9 | 該当操作なし |
+| B11・B12・B13 | 競合、同名衝突、全要件削除なし |
+| C2・C4 | 動機との対応、未決事項に問題なし |
+| D1・D2 | 4グループ19タスク。形式と検証方法の記載あり |
+| D5・D7 | タスクの根拠と粒度に問題なし |
+| E2 | 未承認の利用者判断なし |
+| F1 | 継ぎ目4件を列挙済み |
+| F3 | 専用 SDK interface の撤廃を確認 |
+| F5・F6 | 層の許可方向と規約 ID 参照に問題なし |
+
+規約正本の `ARCH-LAYER`、`ARCH-LAYER-UNKNOWN`、`ARCH-REPL`、`ARCH-SPIRITS-LAYER`、`ARCH-PI-BOUNDARY`、`ARCH-SRC-DEV`、`ARCH-RESOLVE`、`ARCH-CYCLE`、`ARCH-DUP` を照合済み。許可表の変更は不要。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | **3件 — R-1、R-2、R-3** |
+| Major | 8件 — R-4〜R-11 |
+| Minor | 2件 — R-12、R-13 |
+| 判定対象外 | 2件 |
+| needs decision | なし |
+| 継ぎ目 | 4件。判断待ちなし |
+| validate | PASS |
+| **実装開始** | **NO** |
+
+未確認事項: 固定版ホストの型・公開 API・関連実装は確認済み。実行検証は読み取り専用レビューのため実施していない。
+
+前回の主要な修正方針は妥当です。ただし、**resolver の型不一致、直列化と Scenario の矛盾、不完全な archive の採用**が残っています。
+
+また、公開 `withFileMutationQueue` の再利用により、独自ロックを追加せずに追記保護を実現できます。
+
+ファイルは変更していません。</pre>
+    <script type="application/json" id="review-data">{"changeName":"add-notes-compaction","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

@@ -898,10 +898,11 @@ test("a host that refuses the completion subscription loses only that layer", as
 	const pi = new HostWithoutCompletionSubscription();
 	expect(() => spiritsExtension(asExtensionApi(pi))).not.toThrow();
 	expectCoreRegistered(pi);
-	// The nine other `session_start` subscriptions (header, degraded notice, the session cwd capture,
+	// The ten other `session_start` subscriptions (header, degraded notice, the session cwd capture,
 	// routing, the chunked apply loop — a start ends the orchestration it was mid-way through — commands,
-	// TODO panel, verify save, and the OpenSpec setup offer) landed; only the completion's was refused.
-	expect(pi.handlersFor("session_start")).toBe(9);
+	// TODO panel, verify save, the OpenSpec setup offer, and the `notes.md` compaction) landed; only the
+	// completion's was refused.
+	expect(pi.handlersFor("session_start")).toBe(10);
 
 	const first = fakeCatalog();
 	await pi.fire("session_start", { reason: "startup" }, first.ctx);

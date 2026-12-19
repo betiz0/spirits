@@ -174,6 +174,30 @@ export const SETTINGS_KEY_OUTPUT_LANGUAGE = "language";
 /** File `note()` appends to. Also the only file whose excerpt is taken from the tail. */
 export const MEMORY_NOTES_FILE_NAME = "notes.md";
 
+/** Prefix of the merge-count marker written after a compacted note line's name, e.g. `(×3) body`. */
+export const MEMORY_NOTES_MERGE_MARKER_PREFIX = "(×";
+
+/** Suffix of the merge-count marker. */
+export const MEMORY_NOTES_MERGE_MARKER_SUFFIX = ")";
+
+/** Subdirectory of `memory/` holding one pre-compaction original of `notes.md` per compaction. */
+export const MEMORY_ARCHIVE_DIR_NAME = "archive";
+
+/** Prefix of an archive file name: `notes-<UTC basic form with milliseconds>.md` (design D4). */
+export const MEMORY_ARCHIVE_FILE_PREFIX = "notes-";
+
+/** Extension of an archive file name. */
+export const MEMORY_ARCHIVE_FILE_EXTENSION = ".md";
+
+/**
+ * Shape of the time embedded in an archive file name: the note-line timestamp (`Date#toISOString()`)
+ * with its `-` and `:` separators removed, e.g. `20261218T114043.123Z` (design D4).
+ */
+export const MEMORY_ARCHIVE_TIME_PATTERN = /^\d{8}T\d{6}\.\d{3}Z$/;
+
+/** The separators removed from `Date#toISOString()` to get the {@link MEMORY_ARCHIVE_TIME_PATTERN} form. */
+export const MEMORY_ARCHIVE_TIME_SEPARATOR_PATTERN = /[-:]/g;
+
 /** Maximum skill name length. Unit: characters. Agent Skills spec (same limit as pi). */
 export const SKILL_NAME_MAX_LENGTH = 64;
 

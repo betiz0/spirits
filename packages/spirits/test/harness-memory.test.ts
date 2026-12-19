@@ -5,7 +5,7 @@ import path from "node:path";
 import { DEFAULT_MEMORY_FILE_LINE_LIMIT, DEFAULT_MEMORY_INJECTION_CHAR_LIMIT, DEFAULT_MEMORY_PREVIEW_LINES } from "../src/constants.ts";
 import type { MemoryLimits } from "../src/config.ts";
 import { buildMemorySummary, createNoteHostFn } from "../src/harness/memory.ts";
-import { memoryDir, notesPath } from "../src/harness/paths.ts";
+import { memoryArchiveDir, memoryDir, notesPath } from "../src/harness/paths.ts";
 import type { HostFnEntry } from "../src/repl/registry.ts";
 import { makeScope } from "./support.ts";
 
@@ -54,8 +54,9 @@ function noteEntry(agentDir: string, pi: FakePi): HostFnEntry {
 	return createNoteHostFn({ pi, agentDir, now: () => FIXED_NOW });
 }
 
-async function callNote(entry: HostFnEntry, text: unknown): Promise<string> {
-	return (await entry.create(makeScope().scope)(text)) as string;
+/** Default cwd for note calls: basename `acme`, the name written into the line. */
+async function callNote(entry: HostFnEntry, text: unknown, cwd = "/work/acme"): Promise<string> {
+	return (await entry.create(makeScope({ cwd }).scope)(text)) as string;
 }
 
 function hasLoneSurrogate(text: string): boolean {
@@ -313,6 +314,38 @@ test("limit below truncation notice returns plain prefix", async () => {
 	expect(summary).not.toContain("切り詰め");
 });
 
+test("archive files stay out of the summary", async () => {
+	const agentDir = await makeAgentDir();
+	await writeMemoryFile(agentDir, "notes.md", ["notes-summary-marker"]);
+	await writeMemoryFile(agentDir, "other.md", ["other-summary-marker"]);
+	const before = await summaryOf(agentDir);
+	const archiveDir = memoryArchiveDir(agentDir);
+	await mkdir(archiveDir, { recursive: true });
+	await writeFile(
+		path.join(archiveDir, "notes-20261218T114043.123Z.md"),
+		"archived-original-marker\n",
+	);
+	const after = await summaryOf(agentDir);
+	// The summary of notes.md and the other files is byte-identical with the archive present,
+	// and neither the archive file name nor its body leaks into the injected section.
+	expect(after).toBe(before);
+	expect(after).not.toContain("archived-original-marker");
+	expect(after).not.toContain("notes-20261218T114043.123Z.md");
+	expect(after).not.toContain(archiveDir);
+});
+
+test("oversized notes.md is still listed as a cleanup candidate", async () => {
+	const agentDir = await makeAgentDir();
+	const lines = Array.from(
+		{ length: DEFAULT_MEMORY_FILE_LINE_LIMIT + 1 },
+		(_, i) => `- ${FIXED_NOW.toISOString()} [acme] note-${i}`,
+	);
+	await writeMemoryFile(agentDir, "notes.md", lines);
+	const summary = await summaryOf(agentDir);
+	expect(summary).toContain("整理候補");
+	expect(summary).toContain(`- notes.md（${DEFAULT_MEMORY_FILE_LINE_LIMIT + 1} 行）`);
+});
+
 test("truncation keeps cleanup candidates before notes", async () => {
 	const agentDir = await makeAgentDir();
 	const bigLines = Array.from({ length: DEFAULT_MEMORY_FILE_LINE_LIMIT + 1 }, (_, i) => `big-${i}`);
@@ -374,7 +407,7 @@ test("note starts a new line when notes.md lacks a trailing newline", async () =
 	const content = await readFile(file, "utf8");
 	expect(content.split("\n")).toEqual([
 		"prior note",
-		`- ${FIXED_NOW.toISOString()} new note`,
+		`- ${FIXED_NOW.toISOString()} [acme] new note`,
 		"",
 	]);
 });
@@ -388,7 +421,7 @@ test("note adds no blank line after a trailing newline", async () => {
 	const content = await readFile(file, "utf8");
 	expect(content.split("\n")).toEqual([
 		"prior note",
-		`- ${FIXED_NOW.toISOString()} new note`,
+		`- ${FIXED_NOW.toISOString()} [acme] new note`,
 		"",
 	]);
 });
@@ -427,6 +460,27 @@ test("note entry records normalized text", async () => {
 	expect(data.text).toBe("a b c");
 	expect(data.timestamp).toBe(FIXED_NOW.toISOString());
 	expect(data.file).toBe(notesPath(agentDir));
+});
+
+test("note names the line after the cwd basename", async () => {
+	const agentDir = await makeAgentDir();
+	await callNote(noteEntry(agentDir, new FakePi()), "named note", "/home/dev/projects/acme");
+	const content = await readFile(notesPath(agentDir), "utf8");
+	expect(content.split("\n")).toEqual([`- ${FIXED_NOW.toISOString()} [acme] named note`, ""]);
+});
+
+test("note writes no name when the cwd basename is empty", async () => {
+	const agentDir = await makeAgentDir();
+	await callNote(noteEntry(agentDir, new FakePi()), "x", "/");
+	const content = await readFile(notesPath(agentDir), "utf8");
+	expect(content.split("\n")).toEqual([`- ${FIXED_NOW.toISOString()} x`, ""]);
+});
+
+test("note writes no name when the cwd basename contains ]", async () => {
+	const agentDir = await makeAgentDir();
+	await callNote(noteEntry(agentDir, new FakePi()), "x", "/work/bad]dir");
+	const content = await readFile(notesPath(agentDir), "utf8");
+	expect(content.split("\n")).toEqual([`- ${FIXED_NOW.toISOString()} x`, ""]);
 });
 
 test("note writes nothing on invalid", async () => {
