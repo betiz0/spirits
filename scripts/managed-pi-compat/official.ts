@@ -18,7 +18,7 @@ import {
 	MANAGED_PI_SET_MANIFEST_NAME,
 } from "../../packages/spirits/src/constants.ts";
 import { hostDescriptor } from "../../packages/spirits/src/managed-pi/host.ts";
-import { loadManagedManifest, type ManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
+import { type LegacyManagedManifest, loadManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
 import { sha256Hex } from "../../packages/spirits/src/managed-pi/overlay.ts";
 import type { CompatState } from "./runner.ts";
 
@@ -47,7 +47,12 @@ export interface OfficialIdentity {
 
 /** A verified official artifact set extracted into an isolated area. */
 export interface OfficialArtifact {
-	manifest: ManagedManifest;
+	/**
+	 * The stored manifest's members every shape pins. The runner measures the Pi artifact and the
+	 * bundle, never the runtime, so a manifest from before the Bun member still identifies both
+	 * (design D8); requiring the member belongs to the install routes.
+	 */
+	manifest: LegacyManagedManifest;
 	manifestPath: string;
 	manifestSha256: string;
 	artifactTarballPath: string;
@@ -84,7 +89,7 @@ export function assertOfficialArtifactSha(manifestSha256: string | undefined): v
 
 /** Compare the requested bundle with the extension digest the manifest records. */
 export function classifyOfficialBundleSha(
-	manifest: ManagedManifest,
+	manifest: LegacyManagedManifest,
 	bundleSha256: string,
 ): {
 	state: CompatState;
@@ -101,7 +106,7 @@ export function classifyOfficialBundleSha(
 }
 
 /** Throw when the requested bundle is not the extension the manifest records. */
-export function assertOfficialBundleSha(manifest: ManagedManifest, bundleSha256: string): void {
+export function assertOfficialBundleSha(manifest: LegacyManagedManifest, bundleSha256: string): void {
 	const result = classifyOfficialBundleSha(manifest, bundleSha256);
 	if (result.state !== "confirmed") throw new OfficialArtifactError(result.detail);
 }
@@ -144,7 +149,9 @@ export async function loadOfficialArtifact(options: {
 	manifestPath?: string;
 }): Promise<OfficialArtifact> {
 	const manifestPath = options.manifestPath ?? join(options.artifactRoot, MANAGED_PI_SET_MANIFEST_NAME);
-	const manifest = await loadManagedManifest(manifestPath);
+	// The measurement needs the members every stored shape pins (pi, extension, overlay); a
+	// pre-Bun manifest identifies them and is measured as the set without Bun it is (design D8, D10).
+	const manifest = (await loadManagedManifest(manifestPath)).manifest;
 	assertOfficialArtifactSha(manifest.pi.artifact.sha256);
 	const manifestSha256 = await fileSha256(manifestPath);
 	const artifactTarballPath = join(options.artifactRoot, tarballName(manifest.pi.artifact.url));
@@ -227,7 +234,7 @@ export function createOfficialLaunchVerifier(
 
 /** Build the identity evidence recorded with an official run. */
 export function buildOfficialIdentity(input: {
-	manifest: ManagedManifest;
+	manifest: LegacyManagedManifest;
 	manifestSha256: string;
 	artifactSha256: string;
 	executableSha256: string;

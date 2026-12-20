@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CHILD_ARGS, CHILD_SHUTDOWN_GRACE_MS, CHILD_TMPDIR_PREFIX, type ChildHandle, type ChildStop } from "../src/repl/supervisor.ts";
+import { CHILD_ARGS, CHILD_SHUTDOWN_GRACE_MS, CHILD_TMPDIR_PREFIX, childExecutable, type ChildHandle, type ChildStop } from "../src/repl/supervisor.ts";
 import { ChildSupervisor } from "../src/repl/supervisor.ts";
 import {
+	CHILD_CELL_BUN_ENV,
 	CHILD_PROTOCOL_VERSION,
 	type CellCommand,
 	type CellReport,
@@ -157,6 +158,20 @@ mkdirSync(sessionDir, { recursive: true });
 writeFileSync(path.join(sessionDir, ".env"), "SPIRITS_PROBE=from-dotenv\n");
 
 const runOptions = { cwd: sessionDir, toolContext: makeToolContext({ cwd: sessionDir }) };
+
+describe("子の実行ファイルの選び方", () => {
+	test("環境変数が設定されていれば一式の Bun を使う", () => {
+		expect(childExecutable({ [CHILD_CELL_BUN_ENV]: "/set/bun" }, "/running/bun")).toBe("/set/bun");
+	});
+
+	test("未設定のときは実行中の Bun を使う", () => {
+		expect(childExecutable({}, "/running/bun")).toBe("/running/bun");
+	});
+
+	test("空文字の環境変数は未設定として扱う", () => {
+		expect(childExecutable({ [CHILD_CELL_BUN_ENV]: "" }, "/running/bun")).toBe("/running/bun");
+	});
+});
 
 describe("tsrepl 子プロセスの監督", () => {
 	test("ツール定義作成時には起動しない", () => {

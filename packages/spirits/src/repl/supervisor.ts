@@ -35,6 +35,7 @@ import {
 	type ToolCallRecord,
 } from "./metrics.ts";
 import {
+	CHILD_CELL_BUN_ENV,
 	CHILD_ENTRY_ENV,
 	CHILD_PROTOCOL_ENV,
 	CHILD_PROTOCOL_VERSION,
@@ -87,7 +88,8 @@ const CHILD_WATCHDOG_FD = 5;
 /**
  * The child's command line.
  *
- * `process.execPath` is the running Bun, which is the runtime the host ships. `BUN_BE_BUN=1` makes a process
+ * The executable is the running Bun, or the managed set's bundled Bun when the route names one
+ * (`childExecutable`). `BUN_BE_BUN=1` makes a process
  * started from inside a compiled single-file binary behave as the runtime rather than as that binary.
  * `--no-env-file` keeps a `.env` from being read, and `run -` takes the body from standard input, so the child
  * needs no file on disk (design D1).
@@ -752,6 +754,20 @@ function withDuration(result: SupervisorCellResult, durationMs: number): Supervi
 }
 
 /**
+ * The executable the cell child runs on.
+ *
+ * The managed route names the set's bundled Bun through `CHILD_CELL_BUN_ENV`; everywhere else — a
+ * development `bun test`, a source run, a legacy set that recorded no Bun digest — the variable is
+ * unset, and the child runs on the running Bun (design D5). An empty value is treated as unset: a
+ * route that names no runtime must not fail a spawn on `""`. Pure so the choice is testable without
+ * starting a process.
+ */
+export function childExecutable(env: Readonly<Record<string, string | undefined>>, runningBun: string): string {
+	const bundled = env[CHILD_CELL_BUN_ENV];
+	return bundled === undefined || bundled === "" ? runningBun : bundled;
+}
+
+/**
  * Start the child process.
  *
  * `stdio` is laid out by descriptor number because the child reads and writes them by number: standard input is
@@ -760,7 +776,7 @@ function withDuration(result: SupervisorCellResult, durationMs: number): Supervi
  * the message channel (design D4 and D6).
  */
 function spawnChildProcess(body: string, cwd: string): ChildHandle {
-	const child = spawn(process.execPath, [...CHILD_ARGS], {
+	const child = spawn(childExecutable(process.env, process.execPath), [...CHILD_ARGS], {
 		cwd,
 		// Standard input carries the body and nothing else: a cell that reads standard input reads what it
 		// writes, because the body has already been delivered by then.

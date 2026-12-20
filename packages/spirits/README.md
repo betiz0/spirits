@@ -52,7 +52,7 @@ chmod 755 ~/.spirits/bin/spirits
 ## バージョン確認
 
 ```sh
-spirits --version   # spirits 0.1.0 (Bun 1.4.2)
+spirits --version   # spirits 0.1.0 (Bun 1.5.0)
 spirits -v          # 同じ出力
 ```
 
@@ -351,7 +351,7 @@ LLM は `manage_todos` ツールで、現在のセッションの現在のブラ
 
 ### 必要なもの
 
-- Bun >= 1.4.0(推奨 1.4.2。未コンパイル起動時のみバージョンゲートが働く)
+- Bun >= 1.4.0(推奨 1.5.0。未コンパイル起動時のみバージョンゲートが働く)
 - Node.js はロックファイルの gate と数本のスクリプト用到的
 - ホストの型は `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の pin した devDependencies から解決する。Pi のソースツリーはリポジトリに無い
 

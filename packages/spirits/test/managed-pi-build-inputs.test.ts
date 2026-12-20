@@ -6,7 +6,7 @@ import { ChildSupervisor } from "../src/repl/supervisor.ts";
 import { createBuiltinHostFns } from "../src/repl/hostfns.ts";
 import { HostFnRegistry } from "../src/repl/registry.ts";
 import { makeToolContext } from "./support.ts";
-import { MANAGED_PI_EXTENSION_ASSET_NAME, MANAGED_PI_MANIFEST_ASSET_NAME, RELEASE_ARTIFACT_NAME, THEME_ASSET_NAMES } from "../src/constants.ts";
+import { MANAGED_PI_EXTENSION_ASSET_NAME, MANAGED_PI_MANIFEST_ASSET_NAME, PINNED_PI, RELEASE_ARTIFACT_NAME, THEME_ASSET_NAMES } from "../src/constants.ts";
 import { firstSupportedManifest } from "../src/managed-pi/manifest.ts";
 import { sha256Hex } from "../src/managed-pi/overlay.ts";
 import {
@@ -128,6 +128,29 @@ test("the bundle carries the review paste builder's body, not only its name", as
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 60_000);
+
+// The release manifest is what an install fetches the pinned Bun from, and the build script reaches it
+// only through `firstSupportedManifest`. The written file must carry the same pinned version and digest
+// `PINNED_PI` names (task 1.3), or the release would install a runtime nothing pinned.
+test("the built manifest carries the pinned bun member", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-bun-"));
+	try {
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const written = JSON.parse(await readFile(built.manifestPath, "utf8")) as {
+			bun?: { version?: string; artifact?: { url?: string; sha256?: string } };
+		};
+		expect(written.bun?.version).toBe(PINNED_PI.bunVersion);
+		expect(written.bun?.artifact?.sha256).toBe(PINNED_PI.bunArtifactSha256);
+		const reference = firstSupportedManifest({
+			version: "9.9.9",
+			url: MANAGED_PI_EXTENSION_ASSET_NAME,
+			sha256: "0".repeat(64),
+		});
+		expect(built.manifest.bun).toEqual(reference.bun);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 30_000);
 
 test("the version check rejects a bundle built for another version", () => {
 	const bundle = `const version = "0.7.0"; export const line = () => version;`;

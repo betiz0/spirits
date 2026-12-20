@@ -36,11 +36,12 @@ import { resolveAgentDir } from "../env-defaults.ts";
 import { backupAgentDirOnce } from "./agent-backup.ts";
 import { resolveLaunchAgentDir } from "./agent-dir-arg.ts";
 import type { ManagedEnv } from "./environment.ts";
-import { readCurrentSet } from "./layout.ts";
+import { managedManifestPath, readCurrentSet } from "./layout.ts";
 import { spawnManagedSet, type ManagedSpawn } from "./launch.ts";
+import { loadManagedManifest } from "./manifest.ts";
 import { installManagedSetFromRelease } from "./release-assets.ts";
 import { releaseTagForVersion } from "../update/release.ts";
-import { assertSupportedManagedPlatform, managedRepairHint, verifyManagedSet } from "./verify.ts";
+import { assertSupportedManagedPlatform, managedRepairHint, verifyManagedSet, type VerifiedManagedSet } from "./verify.ts";
 import type { FetchLike } from "../update/types.ts";
 
 /**
@@ -141,28 +142,54 @@ export function agentBackupStatePath(root: string): string {
 	return join(root, AGENT_BACKUP_STATE_FILE_NAME);
 }
 
-/** Verify the current set, or fetch it from the launcher's own release. */
+/**
+ * Verify the current set, or fetch it from the launcher's own release.
+ *
+ * The verified set comes back so the launch names the runtime the verification just checked: a set
+ * that recorded the Bun digest gets its `<set>/bun` as the cell runtime, and a legacy set names
+ * nothing (design D10). A set installed here is verified through the same read, so the first launch
+ * of a freshly installed set names its bundled Bun too.
+ *
+ * A set whose *stored manifest* predates the Bun member is the migration of design D10: it verifies
+ * and launches as the set without Bun it is, but its cells would stay on the launcher's own Bun
+ * forever, so a compiled launcher treats it as not installed and re-resolves the manifest from its
+ * own release. Only a compiled launcher knows a release to fetch from (the missing-set rule), so a
+ * source run keeps launching the verified set without Bun, as does the isolated `spirits managed-pi`
+ * route.
+ */
 async function requireCurrentSet(
 	options: DefaultManagedStartupOptions,
 	setId: string | undefined,
-): Promise<void> {
+): Promise<VerifiedManagedSet> {
 	const io = options.io ?? DEFAULT_IO;
-	if (setId === undefined) {
+	// The shape read is the discriminator (design D10): a manifest written before the set gained Bun
+	// names no runtime. Only a compiled launcher re-resolves one, because a source run has no release
+	// to fetch from and must keep starting the set it already has. A manifest that cannot be read
+	// fails here with the same reason the verification below would have reported.
+	const legacy = options.compiled && setId !== undefined && (await loadManagedManifest(managedManifestPath(options.root, setId))).shape === "legacy";
+	if (setId === undefined || legacy) {
 		const tag = releaseTagForVersion(options.version);
-		io.out(`The managed Pi set is not installed. Installing it from ${tag}...`);
-		await installManagedSetFromRelease({
+		io.out(
+			setId === undefined
+				? `The managed Pi set is not installed. Installing it from ${tag}...`
+				: `The managed Pi set predates the bundled Bun. Reinstalling it from ${tag}...`,
+		);
+		const installed = await installManagedSetFromRelease({
 			root: options.root,
 			tag,
 			env: options.env,
 			fetch: options.fetch,
 			io,
 		});
-		return;
+		const fresh = await verifyManagedSet(options.root, installed.setId);
+		assertSupportedManagedPlatform(fresh.manifest.platform);
+		return fresh;
 	}
 	// A set that exists but does not verify is left alone. Refetching on every launch would retry a
 	// download over a disk or permission problem and would hide which file is broken.
 	const verified = await verifyManagedSet(options.root, setId);
 	assertSupportedManagedPlatform(verified.manifest.platform);
+	return verified;
 }
 
 /**
@@ -193,13 +220,16 @@ export async function runDefaultManagedStartup(
 		io.err(forkRefusal);
 		return { exitCode: 1, launched: false, agentDir };
 	}
+	// The verified set the launch runs on. The catch returns, so every path reaching the spawn has
+	// verified one, and the spawn names the runtime that verification checked (design D10).
+	let verified: VerifiedManagedSet;
 	try {
 		const setId = await readCurrentSet(options.root);
 		if (setId === undefined && !options.compiled) {
 			io.err(sourceInstallGuidance());
 			return { exitCode: 1, launched: false, agentDir };
 		}
-		await requireCurrentSet(options, setId);
+		verified = await requireCurrentSet(options, setId);
 		// A launch that names no directory stores nowhere: `--agent-dir` with no value ends in the host's
 		// own error, so neither a copy nor a record is made for a directory this launch never uses.
 		if (selection.agentDir !== undefined) {
@@ -222,6 +252,7 @@ export async function runDefaultManagedStartup(
 		agentDir: childAgentDir,
 		cwd: options.cwd,
 		spawn: options.spawn,
+		bunExecutable: verified.bunExecutable,
 	});
 	return { exitCode, launched: true, agentDir };
 }

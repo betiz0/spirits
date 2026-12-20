@@ -2,7 +2,16 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { managedCurrentPath, managedReleasesDir, managedSetDir, managedTempDir, prepareManagedRoot, readCurrentSet, switchCurrent } from "../src/managed-pi/layout.ts";
+import {
+	managedBunPath,
+	managedCurrentPath,
+	managedReleasesDir,
+	managedSetDir,
+	managedTempDir,
+	prepareManagedRoot,
+	readCurrentSet,
+	switchCurrent,
+} from "../src/managed-pi/layout.ts";
 
 const dirs: string[] = [];
 
@@ -35,6 +44,10 @@ test("failed switch keeps the previous set", async () => {
 	await switchCurrent(dir, "set-a");
 	await expect(switchCurrent(dir, "missing-set")).rejects.toThrow();
 	expect(await readCurrentSet(dir)).toBe("set-a");
+});
+
+test("the bundled Bun lives at the set root", () => {
+	expect(managedBunPath("/managed", "pi-1.10.0")).toBe(join(managedSetDir("/managed", "pi-1.10.0"), "bun"));
 });
 
 test("temporary directory stays inside the managed root", async () => {

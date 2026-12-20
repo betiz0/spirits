@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { ENV_AGENT_DIR, MANAGED_PI_MANIFEST_ASSET_NAME } from "../src/constants.ts";
 import { runDefaultManagedStartup, type DefaultManagedStartupOptions } from "../src/managed-pi/default-route.ts";
 import { installManagedSet } from "../src/managed-pi/install.ts";
+import { managedBunPath, managedInstalledStatePath } from "../src/managed-pi/layout.ts";
+import { stripBunFromInstalledSet } from "./managed-pi-fixtures.ts";
 import { makeReleaseFixture, stopManagedReleaseFixtures, type ReleaseFixture } from "./managed-pi-release-fixtures.ts";
 
 afterAll(stopManagedReleaseFixtures);
@@ -293,6 +295,25 @@ test("a missing set is fetched only for a compiled launcher", async () => {
 	expect(message).toContain("SPIRITS_MANAGED_PI_MANIFEST_URL");
 	expect(harness.fixture.requests).toEqual([]);
 	expect(await Bun.file(join(harness.root, "current")).exists()).toBe(false);
+}, 60_000);
+
+test("a legacy set is reinstalled with its bundled Bun on the first default launch", async () => {
+	// Spec scenario 「旧形式の保存済み manifest の再導入」 (design D10): a set left behind by a
+	// pre-change launcher verifies and would launch without a cell runtime, so the default route's
+	// first launch re-resolves the manifest from the running binary's release and places <set>/bun.
+	const fixture = await makeReleaseFixture();
+	const harness = await makeHarness(fixture, true);
+	await stripBunFromInstalledSet(fixture.root, fixture.manifest.setId);
+	const result = await harness.run();
+	expect(result.exitCode).toBe(0);
+	expect(result.launched).toBe(true);
+	expect(await readFile(managedBunPath(fixture.root, fixture.manifest.setId), "utf8")).toContain("bundled-bun");
+	const state = JSON.parse(
+		await readFile(managedInstalledStatePath(fixture.root, fixture.manifest.setId), "utf8"),
+	) as Record<string, unknown>;
+	expect(typeof state.bunSha256).toBe("string");
+	// The install in makeHarness fetched the tarball once; the reinstall fetched it a second time.
+	expect(fixture.requests.filter((path) => path.endsWith("/bun.tgz")).length).toBe(2);
 }, 60_000);
 
 test("SPIRITS_ROUTE=fork is refused before the host starts", async () => {

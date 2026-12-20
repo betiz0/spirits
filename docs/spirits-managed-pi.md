@@ -14,9 +14,9 @@ spirits managed-pi -- [pi の引数...]
 spirits managed-pi help
 ```
 
-- `install`: **起動役バイナリの版と同じリリース**（`spirits-v<version>`）の manifest を取得し、記録された Pi artifact、拡張 bundle、アセットを取得・検証して `~/.spirits/managed-pi/releases/<set-id>/` に配置する。最新リリースは既定にしない。`SPIRITS_MANAGED_PI_MANIFEST_URL` を設定したときはその URL の manifest を使う（fixture・ミラー用の差し替え）。成功時だけ `current` を切り替える。
+- `install`: **起動役バイナリの版と同じリリース**（`spirits-v<version>`）の manifest を取得し、記録された Pi artifact、拡張 bundle、同梱 Bun、アセットを取得・検証して `~/.spirits/managed-pi/releases/<set-id>/` に配置する。最新リリースは既定にしない。`SPIRITS_MANAGED_PI_MANIFEST_URL` を設定したときはその URL の manifest を使う（fixture・ミラー用の差し替え）。成功時だけ `current` を切り替える。
 - `update`: 同じ規則で manifest を取得し直し、同じ検証付き導入を行う。完了するまで `current` は旧 set を指す。
-- `repair`: 導入済み set の `manifest.json`（導入時に取得元 URL を絶対 URL へ解決して保存してある）を使って同じ組を再導入する。bundle の欠落や破損から復旧する。リリースの解決はしない。
+- `repair`: 導入済み set の `manifest.json`（導入時に取得元 URL を絶対 URL へ解決して保存してある）を使って同じ組を再導入する。bundle や同梱 Bun (`<set>/bun`) の欠落や破損から復旧する。リリースの解決はしない。旧形式 set の `manifest.json` には Bun が無いので、repair は Bun を取得しない。
 - 引数なしまたは `--` 以降: 管理された Pi を絶対パスで起動する。PATH 上の `pi` や既定の compiled spirits へ fallback しない。起動前に隔離 agent dir を確定し、既存 agent dir には触れない。
 - `help`: この経路の wrapper help を表示する。Pi の help は `spirits managed-pi --help` または `spirits managed-pi -- --help` で起動する。
 
@@ -33,10 +33,12 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 - `pi.artifact.url` / `pi.artifact.sha256`: 公式 Pi artifact の取得元と SHA256。url は絶対 URL または manifest URL からの相対（リリース資産名のみ）。相対で配布するのが実際のリリースの形であり、導入時には `releases/<set-id>/manifest.json` へ**絶対 URL へ解決したうえで保存**する。`repair` は保存済み manifest だけを見るため、この解決が無いと相対 URL の set を復旧できない。
 - `extension.version`: spirits 拡張 bundle の版。
 - `extension.artifact.url` / `extension.artifact.sha256`: bundle の取得元と SHA256。
+- `bun.version`: 一式に同梱する Bun の版。起動役が `PINNED_PI` (Pi の版と同じ場所) に持つ固定値で、manifest 生成と検証が同じ値を読む。
+- `bun.artifact.url` / `bun.artifact.sha256`: Bun の npm tarball (`@oven/bun-linux-x64`) の取得元と SHA256。展開して `package/bin/bun` を `<set>/bun` に置く。
 - `overlay.version` / `overlay.sha256`: 生成する overlay `package.json` の版と SHA256。
 - `assets`: 追加アセットの `name`、`url`、`sha256`。
 
-現在の対応 set は Pi `1.10.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82`、overlay `1.10.0-spirits.1` (SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c`)。直前の set は Pi `1.8.0`、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、overlay `1.8.0-spirits.1` (SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`)。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
+現在の対応 set は Pi `1.10.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82`、overlay `1.10.0-spirits.1` (SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c`)、同梱 Bun `1.5.0` (`@oven/bun-linux-x64` の tarball SHA256 `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6`)。直前の set は Pi `1.8.0`、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、overlay `1.8.0-spirits.1` (SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`)。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
 
 ## 配置とロールバック
 
@@ -44,6 +46,9 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 ~/.spirits/managed-pi/
   releases/<set-id>/
     pi/
+    pi.tar.gz               # 取得した Pi tarball (set 内に残る。起動時の検証は読まない)
+    bun                     # 同梱 Bun 実行ファイル (tsrepl の子が動くランタイム)
+    bun.tgz                 # 取得した Bun tarball (set 内に残る。起動時の検証は読まない)
     spirits-extension.js
     manifest.json
     installed.json
@@ -53,6 +58,10 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 ```
 
 導入と更新は同じ managed root 内の `.spirits-tmp-<pid>` で行い、全 checksum の検証後に `releases/` へ移す。`current` は symlink の rename で切り替える。失敗時は一時ディレクトリだけを削除し、旧 set を起動可能なまま残す。
+
+導入は `<set>/bun` の展開済み実行ファイルの digest を `installed.json` の `bunSha256` に記録し、起動時の検証はネットワークを使わずその値と `<set>/bun` を照合する。digest が欠落・改変された set は Pi を起動せず、`spirits managed-pi repair` を示して非ゼロで終了する。
+
+`bunSha256` を記録しない旧形式の set (Bun 同梱以前の起動役が導入した set) は Bun の検証対象外で、Bun 無しでそのまま起動でき、tsrepl の子は実行中の Bun (`process.execPath`) で動く。既定経路の初回起動がその set を未導入として現行バイナリのリリースから manifest を取り直して再導入し、`<set>/bun` を配置する。
 
 隔離 agent dir を作成するのは Pi 起動経路だけである。`install`、`update`、`repair`、wrapper の `help` は既存 agent dir と隔離 agent dir のどちらを作成・変更しない。これら release 操作は `releases/` と `current` だけを扱う。
 
@@ -99,6 +108,7 @@ wrapper は起動前に次を設定する。値は解決済みの隔離 agent di
 - `PI_PACKAGE_DIR`: 管理された Pi の package dir に固定する。
 - `PI_SKIP_VERSION_CHECK=1`: 常に固定する(呼び出し側の値は上書きし、通常起動と同じ扱い)。
 - `PI_TELEMETRY=0`: 未設定時だけ既定する。明示された値は保持する。
+- `SPIRITS_TSREPL_CELL_BUN`: `installed.json` に `bunSha256` を記録する set では `<set>/bun` に固定する。managed 経路の tsrepl の子プロセスはこの実行ファイルで起動する(子の起動引数 `--no-env-file run -` と標準入力で本体を渡す仕組みは変えない)。`bunSha256` を記録しない旧形式 set では立てず、外側に残った値も除去する。
 - API キー、proxy、provider 設定など保存先以外の変数は保持する。
 
 session dir を環境で固定するのは、継承値やプロジェクトの `settings.sessionDir` が隔離領域外へ保存先を切り替えられないようにするためである。起動は `<managed root>/current/pi/pi` を絶対パスで spawn し、stdio と終了コードを引き継ぐ。

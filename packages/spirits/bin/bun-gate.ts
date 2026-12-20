@@ -10,7 +10,7 @@
 const MINIMUM_BUN_VERSION = "1.4.0";
 
 /** Recommended Bun version; CI and release builds pin it (design Decision 4). */
-const RECOMMENDED_BUN_VERSION = "1.4.2";
+const RECOMMENDED_BUN_VERSION = "1.5.0";
 
 /** Exit code returned when the gate rejects the runtime (design Decision 4). */
 const REJECT_EXIT_CODE = 1;

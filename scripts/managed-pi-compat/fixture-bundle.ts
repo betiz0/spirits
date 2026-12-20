@@ -15,12 +15,13 @@
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	managedBunPath,
 	managedExtensionPath,
 	managedManifestPath,
 	managedPiDir,
 	managedSetDir,
 } from "../../packages/spirits/src/managed-pi/layout.ts";
-import { loadManagedManifest, type ManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
+import { type LegacyManagedManifest, loadManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
 import { sha256Hex } from "../../packages/spirits/src/managed-pi/overlay.ts";
 import {
 	type VerifiedManagedSet,
@@ -61,11 +62,20 @@ export async function stageFixtureBundle(options: {
 	await cp(managedPiDir(options.artifactRoot, options.setId), managedPiDir(root, options.setId), {
 		recursive: true,
 	});
-
-	const installed = await loadManagedManifest(managedManifestPath(options.artifactRoot, options.setId));
+	// Read the stored manifest before staging the runtime: the shape decides whether there is one.
+	// A set installed before the Bun member stages as the set without Bun it is (design D10), and an
+	// unreadable manifest fails with its own reason instead of an ENOENT on a missing `<set>/bun`.
+	const installedPath = managedManifestPath(options.artifactRoot, options.setId);
+	const stored = await loadManagedManifest(installedPath);
+	if (stored.shape === "current") {
+		// The staged manifest carries the installed one's bun member, so the installed runtime has to
+		// come along or the verification below fails on a missing `<set>/bun`.
+		await cp(managedBunPath(options.artifactRoot, options.setId), managedBunPath(root, options.setId));
+	}
+	const installed = stored.manifest;
 	const bytes = await readFile(options.bundle);
 	const extensionSha256 = sha256Hex(bytes);
-	const manifest: ManagedManifest = {
+	const manifest: LegacyManagedManifest = {
 		...installed,
 		extension: { ...installed.extension, artifact: { ...installed.extension.artifact, sha256: extensionSha256 } },
 	};

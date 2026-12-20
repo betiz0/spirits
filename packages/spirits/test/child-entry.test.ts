@@ -11,10 +11,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChildSupervisor } from "../src/repl/supervisor.ts";
+import { CHILD_CELL_BUN_ENV } from "../src/repl/protocol.ts";
 import { createBuiltinHostFns, createShHostFn } from "../src/repl/hostfns.ts";
 import { HostFnRegistry, type HostFnEntry } from "../src/repl/registry.ts";
 import { fakeToolCall } from "./host/fake-pi.ts";
@@ -631,6 +632,45 @@ describe("tsrepl セル用子プロセスの実行", () => {
 				secondValue: 1,
 			}),
 		]);
+	});
+
+	test("一式の Bun が無い実行の子は親の process.execPath で走る", async () => {
+		// The spec scenario 「一式が無い実行の子」: a development `bun test` has no managed set, names no
+		// cell runtime, and the child is the running Bun.
+		expect(process.env[CHILD_CELL_BUN_ENV]).toBeUndefined();
+		const child = createHarness();
+		const result = await child.run('const p = await use("node:process"); return p.execPath;');
+		expect(result.result.text).toContain(process.execPath);
+	});
+
+	test("managed 経路の子は一式の Bun で走る", async () => {
+		// The spec scenario 「managed 経路の子は一式の Bun」, observed through a real cell. The fixture's
+		// `<set>/bun` is a copy of the running Bun: the fact under test is that the child was spawned
+		// from that file, so the reported `execPath` names the copy and not the parent's binary.
+		const bundled = path.join(root, "set-bun");
+		copyFileSync(process.execPath, bundled);
+		chmodSync(bundled, 0o755);
+		process.env[CHILD_CELL_BUN_ENV] = bundled;
+		try {
+			const child = createHarness();
+			const result = await child.run('const p = await use("node:process"); return p.execPath;');
+			expect(result.result.text).toContain(bundled);
+			expect(result.result.text).not.toContain(process.execPath);
+		} finally {
+			delete process.env[CHILD_CELL_BUN_ENV];
+		}
+	});
+
+	test("空文字の cell Bun 環境変数は未設定として親の Bun で走る", async () => {
+		// A legacy set names nothing; an empty value must not fail the spawn either (design D5).
+		process.env[CHILD_CELL_BUN_ENV] = "";
+		try {
+			const child = createHarness();
+			const result = await child.run('const p = await use("node:process"); return p.execPath;');
+			expect(result.result.text).toContain(process.execPath);
+		} finally {
+			delete process.env[CHILD_CELL_BUN_ENV];
+		}
 	});
 
 	test("終了した子は消え、次のセルは新しい子で走る", async () => {

@@ -2,8 +2,11 @@
  * Managed release layout and the atomic `current` switch.
  *
  * Layout:
- *   <managed root>/releases/<set-id>/{pi,spirits-extension.js,manifest.json}
+ *   <managed root>/releases/<set-id>/{pi,bun,spirits-extension.js,manifest.json}
  *   <managed root>/current -> releases/<set-id>
+ *
+ * `bun` is the bundled runtime the managed route starts the tsrepl cell child on; a set installed
+ * before the set gained Bun has no such file (design D10 of `bundle-bun-in-managed-set`).
  *
  * The whole set is prepared in a temporary directory under the managed root and renamed into
  * `releases/`. Only a complete set becomes `current`; a failed update leaves the old link. The
@@ -17,6 +20,7 @@ import {
 	MANAGED_PI_CURRENT_LINK_NAME,
 	MANAGED_PI_RELEASES_DIR_NAME,
 	MANAGED_PI_ROOT_NAME,
+	MANAGED_PI_SET_BUN_NAME,
 	MANAGED_PI_SET_EXTENSION_NAME,
 	MANAGED_PI_SET_INSTALLED_STATE_NAME,
 	MANAGED_PI_SET_MANIFEST_NAME,
@@ -64,6 +68,11 @@ export function managedPiExecutable(root: string, setId: string, host: HostDescr
 /** Path of the extension bundle inside a set. */
 export function managedExtensionPath(root: string, setId: string): string {
 	return join(managedSetDir(root, setId), MANAGED_PI_SET_EXTENSION_NAME);
+}
+
+/** Path of the bundled Bun executable inside a set. */
+export function managedBunPath(root: string, setId: string): string {
+	return join(managedSetDir(root, setId), MANAGED_PI_SET_BUN_NAME);
 }
 
 /** Path of the installed manifest inside a set. */

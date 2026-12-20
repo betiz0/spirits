@@ -33,7 +33,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 
 | 項目 | 内容 | 状態 |
 |---|---|---|
-| ランタイム | Bun のみ。最低 >= 1.4.0、推奨 >= 1.4.2 | 確定 |
+| ランタイム | Bun のみ。最低 >= 1.4.0、推奨 >= 1.5.0 | 確定 |
 | ホスト | 公式 `@earendil-works/pi-coding-agent` の配布物 (現在 1.10.0) を `~/.spirits/managed-pi` に導入して起動する。ソースは持たない | **確定(v0.5)** |
 | 型検査 | devDependencies に公式パッケージを完全 pin し、`tsc --noEmit` でホストと同じ宣言に対して検査する。手写しの型宣言は置かない | **確定(v0.5)** |
 | 実装方式 | 拡張(Extension)+ 起動役のみ。ホストのソース差分は 0 | 確定 |
@@ -49,7 +49,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 
 - Bun 1.4.0(2026-08-19 リリース)で Node.js 26.3.0 互換を目標とする大幅な互換性向上が入り、`node:vm` は `vm.Script` / `vm.createContext` / `vm.runInContext` 等が公式互換性ページ上「完全実装」とされる。
 - ただし Bun の API リファレンス個別ページには「experimental VM modules は未実装」との古い記述が残っており、**`vm.SourceTextModule` / `importModuleDynamically` は実機検証を必須**とする。
-- Bun 1.4.2(2026-09)で「長時間稼働プロセスでの JIT クラッシュ」「`AsyncLocalStorage` のリーク」等が修正。永続 REPL を抱える長時間プロセスという spirits の性質上、**開発 CI のベースラインは 1.4.2** とする。
+- Bun 1.4.2(2026-09)で「長時間稼働プロセスでの JIT クラッシュ」「`AsyncLocalStorage` のリーク」等が修正。永続 REPL を抱える長時間プロセスという spirits の性質上、**開発 CI のベースラインは 1.5.0** とする(1.4.2 の Bun は tsrepl の子プロセス起動で panic し 1.5.0 で解消、managed 一式の同梱 Bun も 1.5.0)。
 - Bun 1.4 系の `bun build --compile` は安定しており、Pi 上流自体がコンパイル Bun バイナリを配布している実績がある。spirits はこの経路をそのまま利用する。
 
 ## 3. 全体アーキテクチャ
@@ -173,8 +173,8 @@ import 許可範囲:
 
 #### バージョンゲート
 
-- **開発時(Bun 直実行)**: 起動時に `Bun.version` を検査。`< 1.4.0` は起動拒否、`< 1.4.2` は警告
-- **コンパイルバイナリ**: ランタイムはビルド時に焼き込まれるため assert は不要。代わりに **CI のビルドジョブで Bun >= 1.4.2 を固定**し、リリースノートに内包 Bun バージョンを記載する
+- **開発時(Bun 直実行)**: 起動時に `Bun.version` を検査。`< 1.4.0` は起動拒否、`< 1.5.0` は警告
+- **コンパイルバイナリ**: ランタイムはビルド時に焼き込まれるため assert は不要。代わりに **CI のビルドジョブで Bun >= 1.5.0 を固定**し、リリースノートに内包 Bun バージョンを記載する
 - コンパイルバイナリは `PI_SKIP_VERSION_CHECK=1` を設定し、pi の最新版確認と更新通知を抑止する。`spirits --version` / `-v` は埋め込んだ spirits バージョンと内包 Bun バージョンを表示する。`spirits update` は最新 stable `spirits-v*` の解決、SHA256 検証、インストール先と同一ディレクトリの一時領域からの rename による自身の置換を行う
 
 #### install.sh
@@ -274,11 +274,11 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 ## 8. 非機能要件
 
 - **起動性能**: REPL 初期化は遅延(初回ツール呼び出し時)にして体感起動を悪化させない
-- **長時間稼働**: CI のビルド Bun は 1.4.2+ 固定(長時間稼働 JIT クラッシュ修正のため)。REPL コンテキストのメモリ肥大化対策としてセッション間でのコンテキスト再生成オプションを用意
+- **長時間稼働**: CI のビルド Bun は 1.5.0+ 固定(長時間稼働 JIT クラッシュ修正と tsrepl 子起動の panic 修正のため)。REPL コンテキストのメモリ肥大化対策としてセッション間でのコンテキスト再生成オプションを用意
 - **テスト**: `bun test`。REPL はセル評価・エラー整形・`rlm()` 深度制限をユニットテストで網羅
   - テスト実行の環境は `packages/spirits/test/preload.ts` が固定する。ホストは自分の package.json の `piConfig.name` から識別名 (=`SPIRITS_CODING_AGENT_DIR` という変数名) を導くため、`PI_PACKAGE_DIR` を渡した実行 (つまり spirits のセッションから起動した実行) と、それを渡さない実行 (CI) ではホストの識別名その物が違う。preload は呼び出し元の `PI_*` / `SPIRITS_*` を全て落としてから、製品の overlay (`managed-pi/overlay.ts`) を適用した package.json を一時ディレクトリに stage し、`PI_PACKAGE_DIR` と agent dir をそこに張る。CI と同じ条件の再実行は `bash scripts/test-clean-env.sh`
 - **CI / リリース**: GitHub Actions(linux ランナーのみ)
-  - 通常 CI: Bun 1.4.0 / 1.4.2 / latest マトリクス + `bun install --frozen-lockfile` + `bun test` + 型検査
+  - 通常 CI: Bun 1.4.0 / 1.5.0 / latest マトリクス + `bun install --frozen-lockfile` + `bun test` + 型検査
   - リリース: `spirits-v*` タグ push で linux-x64 をコンパイル → SHA256 同梱で GitHub Releases(バージョン部に `-` を含むタグは prerelease)→ install.sh は draft と prerelease を除く `spirits-v*` の先頭を latest とする
 - **コスト可視化**: `rlm` の呼び出しごとに `rlm_usage` カスタムエントリをルートセッションへ記録する。1 セッションの総量は「ルートセッション自身の usage + そのセッションの JSONL にある全 `rlm_usage`」で集計する
 

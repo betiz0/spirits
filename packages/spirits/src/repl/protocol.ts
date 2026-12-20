@@ -38,6 +38,16 @@ export const CHILD_WATCHDOG_FD_ENV = "SPIRITS_TSREPL_WATCHDOG_FD";
 export const CHILD_SYNC_REQUEST_FD_ENV = "SPIRITS_TSREPL_SYNC_REQUEST_FD";
 /** Environment variable naming the descriptor host function replies are read from. */
 export const CHILD_SYNC_RESPONSE_FD_ENV = "SPIRITS_TSREPL_SYNC_RESPONSE_FD";
+/**
+ * Environment variable naming the Bun executable the managed set bundles for cell children.
+ *
+ * The managed launcher sets it into the Pi process environment (`managed-pi/environment.ts` declares the
+ * same string, because `spirits:repl` may not import another spirits layer and may not reach
+ * `constants.ts` — design D6, kept equal by a contract test), and the supervisor reads it here when it
+ * picks the child executable. Unset or empty means no bundled runtime: the child stays on the running
+ * Bun (design D5).
+ */
+export const CHILD_CELL_BUN_ENV = "SPIRITS_TSREPL_CELL_BUN";
 
 /** Byte length of the frame prefix. */
 export const FRAME_LENGTH_BYTES = 4;

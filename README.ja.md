@@ -184,7 +184,7 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 
 ## 開発
 
-必要なもの: Bun >= 1.4.0(1.4.2 以降を推奨)。Node.js はロックファイルの gate と数本のスクリプトだけに使います。
+必要なもの: Bun >= 1.4.0(1.5.0 以降を推奨)。Node.js はロックファイルの gate と数本のスクリプトだけに使います。
 
 ```sh
 git clone https://github.com/betiz0/spirits.git

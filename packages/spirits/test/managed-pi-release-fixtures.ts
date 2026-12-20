@@ -61,6 +61,15 @@ export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): P
 	const tar = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", join(work, "source"), "."] });
 	if (tar.exitCode !== 0) throw new Error(tar.stderr.toString());
 	const archiveBytes = new Uint8Array(await Bun.file(archive).arrayBuffer());
+	// Local stand-in for the npm Bun tarball, so the default route and repair never fetch from the
+	// real registry.
+	const bunBin = join(work, "source-bun", "package", "bin");
+	await mkdir(bunBin, { recursive: true });
+	await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho bundled-bun \"$@\"\n");
+	const bunArchive = join(work, "bun.tgz");
+	const bunTar = Bun.spawnSync({ cmd: ["tar", "-czf", bunArchive, "-C", join(work, "source-bun"), "."] });
+	if (bunTar.exitCode !== 0) throw new Error(bunTar.stderr.toString());
+	const bunArchiveBytes = new Uint8Array(await Bun.file(bunArchive).arrayBuffer());
 	const overlay = createOverlayPackageJson(OFFICIAL_PACKAGE);
 
 	const requests: string[] = [];
@@ -73,6 +82,7 @@ export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): P
 				return new Response(`${JSON.stringify(manifest, null, "\t")}\n`);
 			}
 			if (path.endsWith("/pi.tar.gz")) return new Response(archiveBytes);
+			if (path.endsWith("/bun.tgz")) return new Response(bunArchiveBytes);
 			if (path.endsWith("/spirits-managed-pi-extension.js")) return new Response(EXTENSION_BODY);
 			return new Response("not found", { status: 404 });
 		},
@@ -86,6 +96,10 @@ export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): P
 	const manifest: ManagedManifest = {
 		...base,
 		pi: { version: base.pi.version, artifact: { url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) } },
+		bun: {
+			version: base.bun.version,
+			artifact: { url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
+		},
 		extension: options.relativeExtensionUrl
 			? {
 					...base.extension,

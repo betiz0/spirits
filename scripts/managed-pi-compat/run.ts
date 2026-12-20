@@ -30,7 +30,7 @@ import {
 } from "../../packages/spirits/src/constants.ts";
 import { computeManagedEnv } from "../../packages/spirits/src/managed-pi/environment.ts";
 import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-pi/layout.ts";
-import type { ManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
+import type { LegacyManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
 import { sha256Hex, writeOverlayPackage } from "../../packages/spirits/src/managed-pi/overlay.ts";
 import { managedSetFailureMessage, verifyManagedSet } from "../../packages/spirits/src/managed-pi/verify.ts";
 import { buildChildBody } from "../build-managed-pi-inputs.ts";
@@ -361,8 +361,11 @@ interface LaunchContext {
 	extensionPath: string;
 	/** The version the launched host has to report. */
 	piVersion: string;
-	/** The managed set manifest, absent for a host the caller described by hand. */
-	manifest?: ManagedManifest;
+	/**
+	 * The managed set manifest, absent for a host the caller described by hand. A set stored before
+	 * the Bun member exists is measured with the members every shape pins (design D10).
+	 */
+	manifest?: LegacyManagedManifest;
 }
 
 const USAGE =

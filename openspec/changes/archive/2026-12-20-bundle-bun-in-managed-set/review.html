@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — bundle-bun-in-managed-set</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — bundle-bun-in-managed-set</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent: bundle-bun-in-managed-set
+
+## Anchor
+
+- A1: managed 一式に Bun 1.5.0（Bun 公式リリースの Linux x64 配布物）を加え、ほかの一式の要素と同じく版と SHA256 を固定し、取得・検証・repair の対象にする。
+- A2: 版は Pi と同じく固定値として持ち、ホストの版と同じ場所で管理する。
+- A3: tsrepl の子プロセスは、managed 経路で起動したときだけ一式の Bun 1.5.0 で起動する。managed 一式が無い実行（開発時の bun test など）では今と同じ process.execPath を使う。
+- A4: 子の起動引数（--no-env-file、run -）と、標準入力で本体を渡す仕組みは変えない。
+- A5: 一式の Bun の場所は既存の managed の layout と子の環境の仕組みで渡し、新しい層は作らない。
+- A6: Bun の基準版を 1.5.0 にする。対象は .github/workflows/spirits-ci.yml と spirits-release.yml の bun-version、README 各言語と packages/spirits/README.md の推奨版と出力例、docs/spirits-design.md のランタイムの行と開発 CI のベースライン、binary-distribution spec の開発時ゲートの警告の閾値（1.4.2 → 1.5.0）。
+- A7: 旧版の起動役からの自己更新、manifest の読み込み、互換ランナーなど、既存の spec の約束は崩さない。
+
+## In and Out of Scope
+
+In scope:
+
+- managed 一式への Bun 1.5.0 の同梱（取得・検証・repair の対象として）。
+- Bun 1.5.0 の版と SHA256 を固定値としてホストの版と同じ場所に置くこと。
+- managed 経路の tsrepl 子を一式の Bun 1.5.0 で起動すること。managed 一式が無い実行では process.execPath のまま。
+- Bun の基準版を 1.5.0 へ上げ、A6 の対象箇所を更新すること。
+
+Out of scope:
+
+- Pi を npm 版にして同梱の Bun で動かすこと（Pi は今の公式バイナリのまま）。
+- 起動役をコンパイル済みの単一バイナリからスクリプトへ置き換えること。
+- OpenSpec の同梱。
+- 最低版（engines の &gt;=1.4.0、開発時ゲートの 1.4.0 未満の拒否）、@types/bun、bun.lock。
+- 過去の記録（docs/spirits-m1・m2・m3、spirits-host-upgrade.md の測定記録、同梱スキル内の As checked on Bun 1.4.2）。
+- ブランチ管理・git 操作・archive・sync。
+
+## Completion Criteria
+
+- managed 一式の取得・検証・repair が Bun 1.5.0 を含むことが、既存の managed 検証の観測で確認できる。
+- managed 経路で起動した tsrepl 子が一式の Bun 1.5.0 で動くことが、テストまたは観測で確認できる。
+- managed 一式が無い実行（bun test）で tsrepl 子が process.execPath のまま動くことが、既存テストで確認できる。
+- .github/workflows の bun-version、README の推奨版と出力例、docs/spirits-design.md の行、binary-distribution spec の閾値が 1.5.0 になっている。
+- 既存の spec の約束（自己更新・manifest・互換ランナー）に違反しない。
+
+## Open Questions
+
+- 同梱する Bun 1.5.0 の Linux x64 配布物の具体的な取得先 URL と SHA256。
+- 同梱 Bun を managed root のどのパスに置くか（既存 layout に合わせるか、新しい場所を足すか）。
+- 同梱 Bun を持たない旧版の起動役から自己更新したときの、managed 一式の Bun の扱い。
+- managed 経路の tsrepl 子が一式の Bun を使うことを、互換ランナーのどの項目で観測するか。
+
+## Original Request
+
+`````
+
+「Bun の基準版のズレ」について、方針を次のとおり決めた。前に出した「1.4.4 に揃えるパッチ」と「利用者の環境の bun に任せる change」は、どちらも行わない。 最終的には、spirits の一式（Pi・Bun・OpenSpec・spirits）を固定して同梱し、Pi も同梱の Bun で動かす。今回はその 1 段目として、次の内容で change を propose する（名前の案: bundle-bun-in-managed-set）。 決まっていること: 1. managed 一式に Bun 1.5.0（Bun 公式リリースの Linux x64 の配布物）を加える。ほかの一式の要素と同じく、版と SHA256 を固定し、取得・検証・repair の対象にする。版は Pi と同じく固定値として持ち、ホストの版と同じ場所で管理する。 2. tsrepl の子プロセスは、managed 経路で起動したときは一式の Bun 1.5.0 で起動する。managed 一式が無い実行（開発時の bun test など）では、今と同じ process.execPath を使う。子の起動引数（--no-env-file、run -）と、標準入力で本体を渡す仕組みは変えない。一式の Bun の場所は、既存の managed の layout と子の環境の仕組みを使って渡し、新しい層は作らない。 3. Bun の基準版を 1.5.0 にする。対象は .github/workflows/spirits-ci.yml と spirits-release.yml の bun-version、README 各言語と packages/spirits/README.md の推奨版と出力例、docs/spirits-design.md のランタイムの行と開発 CI のベースライン、binary-distribution spec の開発時ゲートの警告の閾値（1.4.2 → 1.5.0）。 4. 旧版の起動役からの自己更新、manifest の読み込み、互換ランナーなど、既存の spec の約束は崩さない。 対象外（今回は変えない。後の段で扱う）: - Pi を npm 版にして同梱の Bun で動かすこと（Pi は今の公式バイナリのまま） - 起動役をコンパイル済みの単一バイナリからスクリプトへ置き換えること - OpenSpec の同梱 - 最低版（engines の &gt;=1.4.0、開発時ゲートの 1.4.0 未満の拒否）、@types/bun、bun.lock - 過去の記録（docs/spirits-m1・m2・m3、spirits-host-upgrade.md の測定記録、同梱スキル内の As checked on Bun 1.4.2） tasks にはブランチ管理・git 操作・archive・sync を入れない。既存の spec の約束で必要な確認より多い計測やテストも入れない。propose まで行って止まること。
+
+`````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`design.md` D1・D7・Migration Plan、`tasks.md` 1.2・2.4・5.2、`proposal.md` What Changes</div><div class="fix">旧 parser が保持する既存の `assets` を利用して検証済み Bun 配布物を引き継ぎ、新版が旧形式の保存済み manifest・state を読んで一式を完成できる移行設計に改める。既存の自己更新 smoke を実際の旧版バイナリで実行し、再更新を挟まず起動できることを確認する。（rule 1）</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`design.md` D8・Open Questions、`tasks.md` 2.3・5.2、`proposal.md` Impact</div><div class="fix">公式モードは現行どおり Bun archive 不要と確定し、fixture の一時 set には導入済み Bun 実行ファイルもコピーする。Impact と tasks に `fixture-bundle.ts` と既存の `--mode fixture --bundle` 経路による確認を含める。（rule 1）</div></li>
+      <li><code>R-4</code> — Major<div class="where">`specs/managed-pi/spec.md`「managed 一式の Bun」、`design.md` D3、`tasks.md` 2.3</div><div class="fix">導入・repair での配布物取得と SHA256 照合、起動時の取得を伴わない実行ファイル検証を別の振る舞いとして記載し、欠落・改変時に Pi を起動せず復旧を案内する Scenario を明記する。固定値のソース内配置は design に置く。（rule 2）</div></li>
+      <li><code>R-5</code> — Major<div class="where">`design.md` D2・Risks、`tasks.md` 1.1〜1.3・2.2〜2.3</div><div class="fix">1.1 に公式 1.5.0 Linux x64 配布物の URL・SHA256 の出典と照合を含め、既存の manifest 検証で固定値と異なる Bun 版・digest を識別できるようにする。取得バイト列の検証には既存の `downloadManagedArtifact()` を使う。（rule 1）</div></li>
+      <li><code>R-6</code> — Major<div class="where">`design.md` D1・D4・D5・D6</div><div class="fix">各 Decision に、継ぎ目を追加しない案、実際の Scenario または既存パスに基づく追加コストと削減箇所、撤回条件を補う。N-2 は Q-1 で採用した場合だけ対象にする。（rule 4）</div></li>
+      <li><code>R-7</code> — Major<div class="where">`proposal.md` What Changes、`tasks.md` 4.2</div><div class="fix">`README.de-CH.md` を proposal と task 4.2 の変更対象・確認コマンドの両方に加える。（rule 1）</div></li>
+      <li><code>R-8</code> — Major<div class="where">`tasks.md` 3.1〜3.3、`design.md` D5</div><div class="fix">既存の検証を、managed 経路でセルが報告する実行ファイルの実体と `versions.bun` が一式の Bun と `1.5.0` に一致し、非 managed では親の `process.execPath` と一致する確認にする。D5 の空文字も未設定扱いに揃える。（rule 1）</div></li>
+      <li><code>R-9</code> — Major<div class="where">`tasks.md` 2.2〜2.4</div><div class="fix">2.2 の既存検証を導入済み一式に対する Bun の checksum 不一致、非ゼロ終了、元の一式の維持まで含むものにし、2.4 は復旧した一式が起動時検証を通り再起動できるところまで確認する。（rule 4）</div></li>
+      <li><code>R-10</code> — Major<div class="where">`tasks.md` 1.1〜1.3</div><div class="fix">1.1 の `firstSupportedManifest()` に依存する検証作業を 1.3 の後ろに移し、第1グループの番号に振り直す。（rule 4）</div></li>
+      <li><code>R-11</code> — Major<div class="where">`tasks.md` 2.2・5.2、`proposal.md` Impact</div><div class="fix">2.2 で既存の両 fixture に検証可能なローカル Bun 配布物を持たせ、既存の導入・更新・repair テストが実配布元へ接続しないようにする。（rule 4）</div></li>
+      <li><code>R-12</code> — Major<div class="where">`design.md` Migration Plan 5・Risks</div><div class="fix">既存の rollback 手順を参照し、旧版の起動役と同じリリースの検証済み一式を戻す計画に直す。以前の set が残ることを前提にしない。（rule 2）</div></li>
+      <li><code>R-13</code> — Minor<div class="where">`design.md` D1・D6</div><div class="fix">D1 は asset 自体の版・展開情報の不足と既存の再取得能力を区別する。D6 は `ARCH-REPL`・`ARCH-SPIRITS-LAYER` を参照し、既存 shared 経路を経由するより局所的な重複を選ぶ理由を記録する。（rule 2）</div></li>
+      <li><code>R-14</code> — Minor<div class="where">`design.md` Context・Decisions</div><div class="fix">Context から `docs/spirits-design.md`、対応する M1・M2 設計資料、既存の固定ホスト実測を参照し、確認済みの前提と今回初めて確認する前提を分ける。過去の記録は変更しない。（rule 2）</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <fieldset data-question="Q-1">
+      <legend>Q-1 — R-3</legend>
+    <p>Bun 公式 zip の展開に、現在の Linux x64 利用環境では必須でない `unzip` を新たな必須依存として許容しますか。</p>
+    <p class="muted">調査環境は Linux x64 で、PATH 上に `unzip` がない。インストール済み `bun-types@1.4.2` の `Bun.Archive` は tar / tar.gz の API を記載しており、zip 対応は確認できない。依存追加による `bun.lock` の変更は対象外。</p>
+    <p class="muted">推奨: **既存の実行環境を維持する**。既存利用者の更新を止めず、実行時の外部依存も増やさないため。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-0" name="question-0" value="0">
+      <label for="q-0-o-0">**既存の実行環境を維持する**</label>
+    </div>
+      <p>公式 zip は配布物の生成側で取得・検証・展開し、利用者側は既存の取得・検証機構で検証済みの Bun 実行ファイルを導入する。利用者側に新しい外部コマンドは不要だが、配布物生成と manifest の更新が必要になる。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-1" name="question-0" value="1">
+      <label for="q-0-o-1">**unzip を必須にする**</label>
+    </div>
+      <p>D4 を維持し、依存追加を **BREAKING** と明記する。未導入環境では `unzip` の準備が必要になり、依存条件と失敗時の復旧案内を整備する。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-2" name="question-0" value="2">
+      <label for="q-0-o-2">**Out of scope**</label>
+    </div>
+      <p>展開方法の変更を今回扱わない。既存の導入条件と重複はそのまま残るが、Bun の同梱を完成できないため、change の対象範囲の再決定が必要になる。</p>
+    <div class="option">
+      <input type="radio" id="q-0-own-radio" name="question-0" value="own">
+      <label for="q-0-own-radio">自分の案</label>
+    </div>
+    <textarea id="q-0-own" spellcheck="false" disabled></textarea>
+    <label for="q-0-supplement">補足</label>
+    <textarea id="q-0-supplement" spellcheck="false"></textarea>
+    </fieldset>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `bundle-bun-in-managed-set`
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/bundle-bun-in-managed-set/`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `openspec/config.yaml`: rules あり。審査基準に適用。
+- 規約正本: `docs/architecture/convention-registry.md`
+
+| コマンド | 結果 |
+|---|---|
+| `openspec status --change bundle-bun-in-managed-set --json` | 全成果物 `done` |
+| `openspec instructions &lt;id&gt; --change bundle-bun-in-managed-set --json` | proposal・specs・design・tasks の全件取得 |
+| `openspec validate bundle-bun-in-managed-set --strict` | 成功、終了コード 0 |
+| `openspec list --json` | active change は対象の1件のみ。実装進捗 0/16 |
+| `git log` / `ls -l` | 対象のコミット履歴なし。更新日時で順序を確認 |
+
+成果物の依存関係は `proposal → specs / design → tasks`。更新順は `.openspec.yaml → intent.md → proposal.md → 両 delta specs → design.md → tasks.md → intent.html`。
+
+**読んだファイル**
+
+- change 配下の全8ファイル: `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、`specs/{managed-pi,binary-distribution}/spec.md`
+- 現行仕様: `openspec/specs/{managed-pi,binary-distribution,self-update,managed-pi-compatibility,fixed-value-constants}/spec.md`。関連する `tsrepl`、`host-upgrade` の要件も照合。対象 capability の現行 spec に欠落なし。
+- 規約・設計: `openspec/config.yaml`、`AGENTS.md`、`docs/architecture/{convention-registry,fixed-value-constants}.md`、`docs/spirits-{design,m1-repl,m2-distribution,managed-pi,default-launch,host-upgrade}.md`
+- 製品コード: `packages/spirits/src/constants.ts`、`src/managed-pi/{manifest,release-assets,install,verify,repair,update,command,layout,environment,launch,default-route,artifact,host}.ts`、`src/repl/{supervisor,protocol,child-entry,child-source}.ts`、`src/update/{run,download,openspec-artifact}.ts`、`bin/{bootstrap,startup,bun-gate}.ts`
+- 配布・互換性: `scripts/{build-managed-pi-inputs.ts,self-update-smoke.sh,install.sh}`、`scripts/managed-pi-compat/{official,run,runner,fixture-bundle,cell-child}.ts`、両 workflow、README 全言語版、`packages/spirits/README.md`
+- テスト: `managed-pi-*.test.ts` の関連箇所、`managed-pi-{fixtures,release-fixtures}.ts`、`supervisor.test.ts`、`child-entry.test.ts`、`bun-gate.test.ts`、`preload.ts`、`runtime-env.ts`、`update-routing.test.ts`
+
+**既存実装の検索**
+
+`packages/spirits/{src,bin,test}`、`scripts/`、`.github/workflows/`、`docs/`、`openspec/specs/`、インストール済み Bun 型定義を対象に、以下を検索した。
+
+- 取得・検証: `downloadManagedArtifact`、`downloadArtifactWithDigest`、`extractTarGz`、`unzip`、`Bun.Archive`
+- 導入・更新: `parseManagedManifest`、`firstSupportedManifest`、`verifyManagedSet`、`repairManagedSet`、`installManagedSetAfterUpdate`
+- 子起動: `computeManagedEnv`、`spawnManagedSet`、`process.execPath`、`BUN_BE_BUN`、`CHILD_ARGS`
+- 互換性・基準版: `stageFixtureBundle`、`writeInstalledStateForSet`、`bun-version`、`1.4.2`、`RECOMMENDED_BUN_VERSION`
+
+規約正本の9規約はすべて SHALL（must）。依存許可表、所属表、循環検査、重複基数も確認した。
+
+## validate Result
+
+no report
+
+```text
+Change 'bundle-bun-in-managed-set' is valid
+```
+
+archive 時の拒否につながる INFO もない。
+
+## Intent Comparison
+
+| 照合 | 判定 |
+|---|---|
+| Original Request → Anchor A1〜A7 | 全項目を追跡可能 |
+| Original Request → In scope | 全4項目を追跡可能 |
+| Original Request → Completion Criteria | 全5項目を追跡可能 |
+| intent → proposal の What Changes | 全4項目を追跡可能。ただし A6 の対象に一部欠落（R-7） |
+| Out of scope との矛盾 | proposal にはなし |
+
+- needs decision: intent 自体にはなし。
+- Next candidates: なし。
+- Lines: **28 / 60 行**。上限内。
+
+旧版との互換性は A7 が明示しているため、実装上の都合で対象外にはできない。
+
+## Seams
+
+| # | Seam | Kind | Source (place in an artifact) | Matching Decision | Related convention ID | Finding |
+|---|---|---|---|---|---|---|
+| N-1 | Bun 公式 Linux x64 配布物への依存 | external dependency | proposal / What Changes、design D1・D2・D4 | D1・D2・D4 | None | R-5、R-6 |
+| N-2 | システムの `unzip` コマンドへの依存 | external dependency | design D4、tasks 2.2 | D4 | None | R-3、R-6 |
+| N-3 | managed 起動役から REPL へ実行ファイルを指定する環境変数 | extension point | design D5・D6、tasks 3.1〜3.3 | D5・D6 | ARCH-REPL、ARCH-SPIRITS-LAYER | R-6、R-8 |
+
+manifest・layout・installed state は既存の仕組みの拡張であり、独立した新しい層には数えていない。新規ディレクトリ、ホストのソース変更、新規抽象型は計画されていない。
+
+## Findings
+
+### [R-1] Blocker | A3、B5、C3、C5、D3、E3
+
+- Target: `design.md` D1・D7・Migration Plan、`tasks.md` 1.2・2.4・5.2、`proposal.md` What Changes
+- Problem: 旧版からの自己更新直後に新版の起動が失敗し、案内された `repair` でも復旧できない。
+- Evidence: D7「`spirits update` reinstalls the set of the new release, which includes Bun」、1.2「`bun` を欠く manifest を `ManagedManifestError` で拒否する」。
+- Compared with:
+  - `packages/spirits/bin/bootstrap.ts:272`、`bin/startup.ts:77-89`: バイナリ置換後も、実行中の旧版コードが managed 一式を導入する。
+  - `src/managed-pi/manifest.ts:145-162`: 旧 parser は既知のフィールドだけを返す。未知の `bun` は消える。
+  - `src/managed-pi/install.ts:143-158`: 正規化済み manifest と旧形式の installed state を保存する。
+  - `src/managed-pi/verify.ts:133`、`repair.ts:25`: どちらも保存した manifest を読む。
+  - `scripts/self-update-smoke.sh:211`: 2回目の更新より前に新版で managed 起動を検証する。
+
+  通常の更新は次の順になる。
+
+  ```text
+  旧版 spirits update
+    → 新版バイナリを配置
+    → 旧版の parser が bun を除去
+    → Bun のない一式を配置して更新成功
+    → 新版の起動時に manifest の読み込みを拒否
+    → repair も同じ manifest を拒否
+  ```
+
+  同じソースを `0.0.0-0` としてビルドする現行 release workflow の smoke では、この旧 parser を再現できない。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 旧 parser が保持する既存の `assets` を利用して検証済み Bun 配布物を引き継ぎ、新版が旧形式の保存済み manifest・state を読んで一式を完成できる移行設計に改める。既存の自己更新 smoke を実際の旧版バイナリで実行し、再更新を挟まず起動できることを確認する。（rule 1）
+
+### [R-2] Blocker | A5、C4、C5、D3、D4
+
+- Target: `design.md` D8・Open Questions、`tasks.md` 2.3・5.2、`proposal.md` Impact
+- Problem: 互換ランナーの fixture モードで bundle を指定すると、Bun のない一時 set が作られ、新しい検証処理で失敗する。
+- Evidence: D8「The runner's manifest read stays on `manifest.pi`」、Open Questions「Whether the compatibility runner's staged artifact root must also carry the Bun archive」。
+- Compared with:
+  - `scripts/managed-pi-compat/official.ts:146-176`: 公式モードは manifest 全体を parse するが、展開するのは Pi tarball。
+  - `scripts/managed-pi-compat/run.ts:683-698`: fixture の bundle 指定時は `stageFixtureBundle()` を使う。
+  - `scripts/managed-pi-compat/fixture-bundle.ts:56-78`: `pi/` のみコピーし、`writeInstalledStateForSet()` と `verifyManagedSet()` を実行する。
+  - `docs/spirits-managed-pi.md:269-282`: fixture の `--bundle` は文書化された利用経路。
+
+  公式モードに Bun archive が不要であることと、fixture の一時 set が Bun を必要とすることは別の話である。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 公式モードは現行どおり Bun archive 不要と確定し、fixture の一時 set には導入済み Bun 実行ファイルもコピーする。Impact と tasks に `fixture-bundle.ts` と既存の `--mode fixture --bundle` 経路による確認を含める。（rule 1）
+
+### [R-3] Blocker | A3、A5、C5、E2
+
+- Target: `design.md` D4・Risks、`proposal.md` Impact、`tasks.md` 2.2
+- Problem: 新しい必須コマンド `unzip` が既存の対応環境に存在するという前提が成立せず、導入・更新・repair ができなくなる。
+- Evidence: N-2。「the target is Linux x86_64, where `unzip` is present」。
+- Compared with: `scripts/install.sh:284-285` の依存確認は `curl` と `sha256sum`。現行の managed 展開は `tar` を使用する。今回の調査環境も Linux x64 だが、PATH 上の全ディレクトリに `unzip` が存在しなかった。
+- Confidence: confirmed
+- Ruling: needs decision
+- Fix direction: needs the user's decision — Q-1
+
+### [R-4] Major | B5、B10、D3、E3
+
+- Target: `specs/managed-pi/spec.md`「managed 一式の Bun」、`design.md` D3、`tasks.md` 2.3
+- Problem: 導入時の archive 検証と起動時のローカル検証を区別しておらず、通常起動でも Bun の取得が必須と読める。
+- Evidence: 「導入、検証、repair は Bun を取得して SHA256 を照合し」。
+- Compared with: 現行 `managed-pi` の「明示的な更新と復旧」、`verify.ts:128-161`、`managed-pi-update.test.ts` の `update does not check the network on launch`。D3 は起動時に展開済み実行ファイルの digest を照合する設計。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 導入・repair での配布物取得と SHA256 照合、起動時の取得を伴わない実行ファイル検証を別の振る舞いとして記載し、欠落・改変時に Pi を起動せず復旧を案内する Scenario を明記する。固定値のソース内配置は design に置く。（rule 2）
+
+### [R-5] Major | B5、C5、D2、D3
+
+- Target: `design.md` D2・Risks、`tasks.md` 1.1〜1.3・2.2〜2.3
+- Problem: 固定値、manifest、取得した配布物の対応を独立して確認する計画がなく、異なる版や SHA256 が一貫して設定されていても検証が通り得る。
+- Evidence: N-1。1.1「`PINNED_PI` の値と一致」、1.3「`bun.version` と `bun.artifact.sha256` を確認」。公式リリースとの照合と manifest 入力の固定値照合は absent (searched: tasks 1.1〜2.3)。
+- Compared with: `managed-pi-manifest.test.ts:16-22` は Pi の版と SHA256 を公式リリース由来の独立した期待値で検査する。現行 `manifest.ts` の `requireSha256()` は書式を確認するだけである。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.1 に公式 1.5.0 Linux x64 配布物の URL・SHA256 の出典と照合を含め、既存の manifest 検証で固定値と異なる Bun 版・digest を識別できるようにする。取得バイト列の検証には既存の `downloadManagedArtifact()` を使う。（rule 1）
+
+### [R-6] Major | F2
+
+- Target: `design.md` D1・D4・D5・D6
+- Problem: 新しい依存と環境変数について採用理由はあるが、取り除く条件がなく、追加する間接処理と削減する変更箇所の対応も不足している。
+- Evidence: N-1・N-2・N-3。撤回条件は absent (searched: Decisions、Risks、Migration Plan)。D4 には `unzip` を増やさず公式配布物を扱う案の比較もない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 各 Decision に、継ぎ目を追加しない案、実際の Scenario または既存パスに基づく追加コストと削減箇所、撤回条件を補う。N-2 は Q-1 で採用した場合だけ対象にする。（rule 4）
+
+### [R-7] Major | A6、D3、E1
+
+- Target: `proposal.md` What Changes、`tasks.md` 4.2
+- Problem: README 各言語版の対象からドイツ語版が漏れている。
+- Evidence: 対象に列挙されたのは `README.md`、`README.ja.md`、`README.zh.md`、`packages/spirits/README.md` のみ。
+- Compared with: `intent.md` A6「README 各言語」、`README.de-CH.md:189`「1.4.2 oder neuer empfohlen」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: `README.de-CH.md` を proposal と task 4.2 の変更対象・確認コマンドの両方に加える。（rule 1）
+
+### [R-8] Major | B4、D3、D4
+
+- Target: `tasks.md` 3.1〜3.3、`design.md` D5
+- Problem: 子が起動できることだけでは、managed 一式の Bun 1.5.0 を実際に選んだことを確認できない。
+- Evidence: N-3。3.2「override あり・なしの両方で子が走るケース」。実際の実行ファイルと版の照合は absent (searched: tasks 3.1〜3.3、5.2)。
+- Compared with: `supervisor.ts:763` は現在 `process.execPath` で起動する。`managed-pi-env.test.ts` は `computeManagedEnv()` を直接呼び、`supervisor.test.ts` は代替 spawn も使う。これらは `spawnManagedSet()` から実セルまでの受け渡しの証明にはならない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の検証を、managed 経路でセルが報告する実行ファイルの実体と `versions.bun` が一式の Bun と `1.5.0` に一致し、非 managed では親の `process.execPath` と一致する確認にする。D5 の空文字も未設定扱いに揃える。（rule 1）
+
+### [R-9] Major | D3、D4
+
+- Target: `tasks.md` 2.2〜2.4
+- Problem: Bun の SHA256 不一致時の既存一式の維持と、repair 後の再起動成功が確認対象から漏れている。
+- Evidence: 2.2「何も配置されない」、2.4「`&lt;set&gt;/bun` が戻る」。
+- Compared with: delta の「Bun のチェックサム不一致」は既存成果物の不変と非ゼロ終了を、「repair が Bun を復旧する」は managed の再起動成功を要求する。現行 `managed-pi-install.test.ts` の checksum failure は未導入状態で拡張 bundle を壊している。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 2.2 の既存検証を導入済み一式に対する Bun の checksum 不一致、非ゼロ終了、元の一式の維持まで含むものにし、2.4 は復旧した一式が起動時検証を通り再起動できるところまで確認する。（rule 4）
+
+### [R-10] Major | D6
+
+- Target: `tasks.md` 1.1〜1.3
+- Problem: 1.1 の完了検証が、1.2 と 1.3 で初めて作る `bun` member を先に使用している。
+- Evidence: 1.1「`firstSupportedManifest()` の `bun.version` と `bun.artifact.sha256`」、1.3「`firstSupportedManifest()` が `bun` member を含む manifest を返すようにし」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.1 の `firstSupportedManifest()` に依存する検証作業を 1.3 の後ろに移し、第1グループの番号に振り直す。（rule 4）
+
+### [R-11] Major | A5、D3、D4
+
+- Target: `tasks.md` 2.2・5.2、`proposal.md` Impact
+- Problem: 既存の managed テスト用サーバーが Bun 配布物を提供しないため、導入処理を拡張すると既存テストが実ネットワークへ依存するか失敗する。
+- Evidence: テスト共通 fixture の変更は absent (searched: Impact、tasks 1〜5)。
+- Compared with: `packages/spirits/test/managed-pi-fixtures.ts:43-69` と `managed-pi-release-fixtures.ts:65-104` は `firstSupportedManifest()` を基に Pi と拡張の配布元だけをローカルで差し替える。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 2.2 で既存の両 fixture に検証可能なローカル Bun 配布物を持たせ、既存の導入・更新・repair テストが実配布元へ接続しないようにする。（rule 4）
+
+### [R-12] Major | C3、C5、D4
+
+- Target: `design.md` Migration Plan 5・Risks
+- Problem: 同じ set ID を維持する設計なのに、rollback 時に以前の set が残っており旧版が新しいディレクトリを無視できると説明している。
+- Evidence: 「an older launcher ignores the new manifest member and the new set directory」。
+- Compared with: `layout.ts:105-136` の `commitReleaseDir()` は同じ set ID の既存ディレクトリを退避し、置換成功後に退避を削除する。`docs/spirits-default-launch.md:74-111` は旧版の起動役と一式を共に戻す手順を定める。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の rollback 手順を参照し、旧版の起動役と同じリリースの検証済み一式を戻す計画に直す。以前の set が残ることを前提にしない。（rule 2）
+
+### [R-13] Minor | C1、C5、F4、F6
+
+- Target: `design.md` D1・D6
+- Problem: 既存 asset の repair 能力を否定しており、環境変数名の重複については規約 ID と既存の共有経路の検討が不足している。
+- Evidence: D1「an asset carries no version, no layout, and no repair semantics」、D6「the two layers cannot share a constant directly」。
+- Compared with: `repair.ts:24-33` は `install.ts:143-152` の assets 取得処理を再利用する。規約正本は `managed-pi → shared → repl` を許可しており、`src/config.ts:57` には `shared → repl` の既存例がある。直接 import が禁止されていること自体は正しい。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D1 は asset 自体の版・展開情報の不足と既存の再取得能力を区別する。D6 は `ARCH-REPL`・`ARCH-SPIRITS-LAYER` を参照し、既存 shared 経路を経由するより局所的な重複を選ぶ理由を記録する。（rule 2）
+
+### [R-14] Minor | C2、C5
+
+- Target: `design.md` Context・Decisions
+- Problem: プロジェクトの design rules が要求する一次設計資料と、固定ホストの実測根拠への参照が不足している。
+- Evidence: absent (searched: Context、D1〜D9 の一次設計資料・公式モード実測への参照)。
+- Compared with: `openspec/config.yaml` の design rules、`docs/spirits-m1-repl.md:113` の子起動契約、`docs/spirits-host-upgrade.md:716` の Pi 1.10.0 / Bun 1.4.4 実測。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Context から `docs/spirits-design.md`、対応する M1・M2 設計資料、既存の固定ホスト実測を参照し、確認済みの前提と今回初めて確認する前提を分ける。過去の記録は変更しない。（rule 2）
+
+## Findings Not Counted
+
+なし。
+
+公式モードの互換ランナーに新しい計測項目を増やすことは要求していない。既存の実行契約を維持し、managed の子実行ファイルの確認は今回必要な確認だけに限定する。
+
+## User Decisions
+
+### [Q-1] R-3
+
+- Question: Bun 公式 zip の展開に、現在の Linux x64 利用環境では必須でない `unzip` を新たな必須依存として許容しますか。
+- Options:
+  1. **既存の実行環境を維持する**: 公式 zip は配布物の生成側で取得・検証・展開し、利用者側は既存の取得・検証機構で検証済みの Bun 実行ファイルを導入する。利用者側に新しい外部コマンドは不要だが、配布物生成と manifest の更新が必要になる。
+  2. **unzip を必須にする**: D4 を維持し、依存追加を **BREAKING** と明記する。未導入環境では `unzip` の準備が必要になり、依存条件と失敗時の復旧案内を整備する。
+  3. **Out of scope**: 展開方法の変更を今回扱わない。既存の導入条件と重複はそのまま残るが、Bun の同梱を完成できないため、change の対象範囲の再決定が必要になる。
+- Facts: 調査環境は Linux x64 で、PATH 上に `unzip` がない。インストール済み `bun-types@1.4.2` の `Bun.Archive` は tar / tar.gz の API を記載しており、zip 対応は確認できない。依存追加による `bun.lock` の変更は対象外。
+- Recommendation: **既存の実行環境を維持する**。既存利用者の更新を止めず、実行時の外部依存も増やさないため。
+
+## Viewpoint Check
+
+以下は問題なし。
+
+| 領域 | 観点 |
+|---|---|
+| A. proposal | A1、A2、A4 |
+| B. specs | B1、B2、B3、B6、B7、B8、B9、B11、B12、B13 |
+| C. design | 指摘なしの観点なし |
+| D. tasks | D1、D5、D7 |
+| E. generation | 指摘なしの観点なし |
+| F. abstraction | F1、F3、F5 |
+
+archive 関連の手動照合結果:
+
+- `binary-distribution` の MODIFIED は現行 Requirement 名と一致し、既存4 Scenario をすべて保持している。
+- `managed-pi` の ADDED は現行 Requirement 名と衝突しない。
+- capability と delta の対応は過不足なし。
+- REMOVED・RENAMED・capability 廃止はない。
+- 他の active change との競合なし。
+- 規約正本の依存許可表を変更する必要はない。
+
+## Summary
+
+**Implementation start: NO**
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | 3件 — R-1、R-2、R-3 |
+| Major | 9件 — R-4〜R-12 |
+| Minor | 2件 — R-13、R-14 |
+| Findings Not Counted | 0件 |
+| needs decision | Q-1 |
+| Seams | 3件。利用者判断対象は N-2 |
+| validate | 成功 |
+
+最優先は **旧版の自己更新後に新版が起動できない問題**。単に manifest に `bun` を追加するだけでは、旧版の parser がその情報を捨てる。既存の更新経路で引き継げる形式が必要になる。
+
+未確認事項:
+
+- Bun 1.5.0 公式配布物の正確な URL、SHA256、zip 内の構造。実装時に取得・照合する計画であり、今回の読み取り専用審査では未取得。
+- 固定 Pi から Bun 1.5.0 の子への実際の IPC 動作。実装前のため未実測。
+- 実際の旧版バイナリによる自己更新 smoke。実行は審査範囲外。
+
+成果物・コードは変更していない。
+
+## Fix Instructions
+
+```text
+/opsx-update bundle-bun-in-managed-set
+レビュー指摘のうち以下だけを change の成果物に反映すること。
+記載のない変更は行わない。intent.md は変更しない。
+
+## Fix artifacts
+
+- [R-1] design.md D1・D7・Migration Plan、proposal.md、managed-pi delta、tasks.md 1.2・2.4・5.2: 旧版の parser は未知の bun member を保存せず、更新後の新版の起動も repair も失敗する。旧 parser が保持する assets を利用して検証済み Bun 配布物を引き継ぎ、新版が旧形式の保存済み manifest・state を読んで一式を完成できる移行設計にする。既存の自己更新 smoke を実際の旧版バイナリで実行し、再更新を挟まず起動できることを確認する。現行の自己更新・manifest 読み込み契約を維持する。（rule 1）
+
+- [R-2] design.md D8・Open Questions、proposal.md Impact、tasks.md 2.3・5.2: 公式モードは現行どおり Bun archive 不要と確定する。fixture モードの scripts/managed-pi-compat/fixture-bundle.ts は導入済み Bun 実行ファイルも一時 set にコピーする。既存の --mode fixture --bundle 経路で確認する。互換ランナーの計測契約は増やさない。（rule 1）
+
+- [R-4] specs/managed-pi/spec.md: 導入・repair の配布物取得と SHA256 照合を、起動時のネットワーク取得を伴わない実行ファイル検証と区別する。欠落・改変時に Pi を起動せず復旧を案内する Scenario を明記する。固定値のソース内配置は design に置く。（rule 2）
+
+- [R-5] design.md D2、tasks.md 1.1〜1.3・2.2〜2.3: 公式 Bun 1.5.0 Linux x64 の URL・SHA256 の出典と照合を明記する。既存の manifest 検証で固定値と異なる Bun 版・digest を識別できるようにし、配布物の取得検証には既存の downloadManagedArtifact() を使う。（rule 1）
+
+- [R-6] design.md D1・D4・D5・D6: Bun 公式配布物への依存、unzip への依存、実行ファイルを渡す環境変数について、継ぎ目を増やさない案、既存パスまたは Scenario に基づく追加コストと削減箇所、撤回条件を記録する。unzip は Q-1 で採用された場合だけ対象にする。（rule 4）
+
+- [R-7] proposal.md What Changes、tasks.md 4.2: README.de-CH.md を変更対象と確認コマンドに加える。（rule 1）
+
+- [R-8] design.md D5、tasks.md 3.1〜3.3: 単に子が起動する確認ではなく、managed 経路の実セルが報告する実行ファイルの実体と versions.bun が一式の Bun と 1.5.0 に一致し、非 managed では親の process.execPath と一致することを確認する。空文字も未設定扱いに揃える。既存の検証を利用し、不要な計測は足さない。（rule 1）
+
+- [R-9] tasks.md 2.2・2.4: 導入済み一式に対する Bun の SHA256 不一致時に非ゼロ終了し元の一式を維持すること、repair 後の起動時検証と再起動が成功することまで、当該タスクの検証に含める。（rule 4）
+
+- [R-10] tasks.md 1.1〜1.3: firstSupportedManifest() の bun member に依存する検証作業を 1.3 の後ろへ移し、第1グループの番号に振り直す。（rule 4）
+
+- [R-11] proposal.md Impact、tasks.md 2.2: packages/spirits/test/managed-pi-fixtures.ts と managed-pi-release-fixtures.ts の双方で検証可能なローカル Bun 配布物を提供し、既存の導入・更新・repair テストが実配布元へ接続しないようにする。（rule 4）
+
+- [R-12] design.md Migration Plan: 同じ set ID では旧 set が残らない。docs/spirits-default-launch.md の既存手順を参照し、旧版の起動役と同じリリースの検証済み一式を共に戻す計画にする。（rule 2）
+
+- [R-13] design.md D1・D6: asset の版・展開情報の不足と既存の再取得能力を区別する。環境変数名の重複について ARCH-REPL・ARCH-SPIRITS-LAYER を参照し、既存 shared 経路を経由するより局所的な重複を選ぶ理由を記録する。（rule 2）
+
+- [R-14] design.md Context: docs/spirits-design.md、対応する M1・M2 設計資料、docs/spirits-host-upgrade.md の固定ホスト実測を参照し、確認済みと未確認の前提を分ける。過去の記録は編集しない。（rule 2）
+
+## Items needing a user decision
+
+- [Q-1] (R-3) Bun 公式 zip の展開に、現在の Linux x64 利用環境では必須でない unzip を新たな必須依存として許容するか。
+  1. 既存の実行環境を維持する: 公式 zip は配布物の生成側で取得・検証・展開し、利用者側は既存の取得・検証機構で検証済み Bun 実行ファイルを導入する。新しい外部コマンドは不要だが、配布物生成と manifest の更新が必要になる。
+  2. unzip を必須にする: D4 を維持し、必須依存追加を BREAKING と明記する。依存条件と失敗時の復旧案内を整備する。
+  3. Out of scope: 展開方法の変更を扱わない。既存の導入条件と重複は残り、Bun の同梱を完成できないため change の対象範囲を再決定する。
+  推奨: 既存の実行環境を維持する。
+
+- この文の後ろに回答が書かれていれば利用者の決定として反映し、未回答の項目は反映しない。
+
+## When done
+
+- スコープの基準は intent.md。基準から到達できない内容は追加せず、次の候補として報告する。
+- Original Request のとおり、必要な確認を超える計測・テストは足さない。
+- openspec validate bundle-bun-in-managed-set --strict を実行し、項目ごとの変更ファイルと結果を報告する。
+- git 操作、openspec archive、openspec sync は行わない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"bundle-bun-in-managed-set","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[{"id":"Q-1","title":"R-3","ask":"Bun 公式 zip の展開に、現在の Linux x64 利用環境では必須でない `unzip` を新たな必須依存として許容しますか。","rationale":"調査環境は Linux x64 で、PATH 上に `unzip` がない。インストール済み `bun-types@1.4.2` の `Bun.Archive` は tar / tar.gz の API を記載しており、zip 対応は確認できない。依存追加による `bun.lock` の変更は対象外。","recommendation":"**既存の実行環境を維持する**。既存利用者の更新を止めず、実行時の外部依存も増やさないため。","options":[{"name":"**既存の実行環境を維持する**","description":"公式 zip は配布物の生成側で取得・検証・展開し、利用者側は既存の取得・検証機構で検証済みの Bun 実行ファイルを導入する。利用者側に新しい外部コマンドは不要だが、配布物生成と manifest の更新が必要になる。"},{"name":"**unzip を必須にする**","description":"D4 を維持し、依存追加を **BREAKING** と明記する。未導入環境では `unzip` の準備が必要になり、依存条件と失敗時の復旧案内を整備する。"},{"name":"**Out of scope**","description":"展開方法の変更を今回扱わない。既存の導入条件と重複はそのまま残るが、Bun の同梱を完成できないため、change の対象範囲の再決定が必要になる。"}]}],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`design.md` D1・D7・Migration Plan、`tasks.md` 1.2・2.4・5.2、`proposal.md` What Changes","direction":"旧 parser が保持する既存の `assets` を利用して検証済み Bun 配布物を引き継ぎ、新版が旧形式の保存済み manifest・state を読んで一式を完成できる移行設計に改める。既存の自己更新 smoke を実際の旧版バイナリで実行し、再更新を挟まず起動できることを確認する。（rule 1）"},{"id":"R-2","severity":"Blocker","target":"`design.md` D8・Open Questions、`tasks.md` 2.3・5.2、`proposal.md` Impact","direction":"公式モードは現行どおり Bun archive 不要と確定し、fixture の一時 set には導入済み Bun 実行ファイルもコピーする。Impact と tasks に `fixture-bundle.ts` と既存の `--mode fixture --bundle` 経路による確認を含める。（rule 1）"},{"id":"R-4","severity":"Major","target":"`specs/managed-pi/spec.md`「managed 一式の Bun」、`design.md` D3、`tasks.md` 2.3","direction":"導入・repair での配布物取得と SHA256 照合、起動時の取得を伴わない実行ファイル検証を別の振る舞いとして記載し、欠落・改変時に Pi を起動せず復旧を案内する Scenario を明記する。固定値のソース内配置は design に置く。（rule 2）"},{"id":"R-5","severity":"Major","target":"`design.md` D2・Risks、`tasks.md` 1.1〜1.3・2.2〜2.3","direction":"1.1 に公式 1.5.0 Linux x64 配布物の URL・SHA256 の出典と照合を含め、既存の manifest 検証で固定値と異なる Bun 版・digest を識別できるようにする。取得バイト列の検証には既存の `downloadManagedArtifact()` を使う。（rule 1）"},{"id":"R-6","severity":"Major","target":"`design.md` D1・D4・D5・D6","direction":"各 Decision に、継ぎ目を追加しない案、実際の Scenario または既存パスに基づく追加コストと削減箇所、撤回条件を補う。N-2 は Q-1 で採用した場合だけ対象にする。（rule 4）"},{"id":"R-7","severity":"Major","target":"`proposal.md` What Changes、`tasks.md` 4.2","direction":"`README.de-CH.md` を proposal と task 4.2 の変更対象・確認コマンドの両方に加える。（rule 1）"},{"id":"R-8","severity":"Major","target":"`tasks.md` 3.1〜3.3、`design.md` D5","direction":"既存の検証を、managed 経路でセルが報告する実行ファイルの実体と `versions.bun` が一式の Bun と `1.5.0` に一致し、非 managed では親の `process.execPath` と一致する確認にする。D5 の空文字も未設定扱いに揃える。（rule 1）"},{"id":"R-9","severity":"Major","target":"`tasks.md` 2.2〜2.4","direction":"2.2 の既存検証を導入済み一式に対する Bun の checksum 不一致、非ゼロ終了、元の一式の維持まで含むものにし、2.4 は復旧した一式が起動時検証を通り再起動できるところまで確認する。（rule 4）"},{"id":"R-10","severity":"Major","target":"`tasks.md` 1.1〜1.3","direction":"1.1 の `firstSupportedManifest()` に依存する検証作業を 1.3 の後ろに移し、第1グループの番号に振り直す。（rule 4）"},{"id":"R-11","severity":"Major","target":"`tasks.md` 2.2・5.2、`proposal.md` Impact","direction":"2.2 で既存の両 fixture に検証可能なローカル Bun 配布物を持たせ、既存の導入・更新・repair テストが実配布元へ接続しないようにする。（rule 4）"},{"id":"R-12","severity":"Major","target":"`design.md` Migration Plan 5・Risks","direction":"既存の rollback 手順を参照し、旧版の起動役と同じリリースの検証済み一式を戻す計画に直す。以前の set が残ることを前提にしない。（rule 2）"},{"id":"R-13","severity":"Minor","target":"`design.md` D1・D6","direction":"D1 は asset 自体の版・展開情報の不足と既存の再取得能力を区別する。D6 は `ARCH-REPL`・`ARCH-SPIRITS-LAYER` を参照し、既存 shared 経路を経由するより局所的な重複を選ぶ理由を記録する。（rule 2）"},{"id":"R-14","severity":"Minor","target":"`design.md` Context・Decisions","direction":"Context から `docs/spirits-design.md`、対応する M1・M2 設計資料、既存の固定ホスト実測を参照し、確認済みの前提と今回初めて確認する前提を分ける。過去の記録は変更しない。（rule 2）"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

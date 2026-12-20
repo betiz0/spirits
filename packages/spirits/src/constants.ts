@@ -864,10 +864,22 @@ export const MANAGED_PI_PLATFORM = "linux-x64";
  * `artifactSha256` is the trust root of the downloaded artifact, taken from the release `SHA256SUMS`
  * file. `overlaySha256` is the digest of the generated `package.json` the identity overlay writes
  * into the extracted artifact, so it changes when the artifact's own `package.json` changes.
+ *
+ * The `bun` fields pin the Bun runtime that ships in the same set, kept beside the host version on
+ * purpose (design D2 of `bundle-bun-in-managed-set`): the cell child of the managed route runs on
+ * it, and a host bump that moves the runtime is one edit of this object. `bunArtifactSha256` is the
+ * SHA256 of the npm tarball, fixed together with a cross-check against the `integrity` (sha512) the
+ * registry publishes for the same tarball.
  */
 export const PINNED_PI = {
 	/** Host version the managed set installs. */
 	version: "1.10.0",
+	/** Bun runtime version the managed set installs (the npm-distributed build named below). */
+	bunVersion: "1.5.0",
+	/** npm package carrying the Bun build for {@link MANAGED_PI_PLATFORM}. */
+	bunNpmPackage: "@oven/bun-linux-x64",
+	/** SHA256 of the npm tarball of {@link bunVersion}, cross-checked against the registry `integrity`. */
+	bunArtifactSha256: "ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6",
 	/** Release asset name of the host artifact for {@link MANAGED_PI_PLATFORM}. */
 	artifactName: "pi-linux-x64.tar.gz",
 	/** SHA256 of the host artifact. */
@@ -904,6 +916,9 @@ export const MANAGED_PI_SET_MANIFEST_NAME = "manifest.json";
 
 /** Verification state file name inside a release set. */
 export const MANAGED_PI_SET_INSTALLED_STATE_NAME = "installed.json";
+
+/** Bundled Bun executable file name inside a release set. */
+export const MANAGED_PI_SET_BUN_NAME = "bun";
 
 /** Manifest release asset name. */
 export const MANAGED_PI_MANIFEST_ASSET_NAME = "spirits-managed-pi-manifest.json";

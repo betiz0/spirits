@@ -184,7 +184,7 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 
 ## 开发
 
-要求：Bun >= 1.4.0（建议 1.4.2 或更高）。Node.js 只用于 lockfile 门禁和少量脚本。
+要求：Bun >= 1.4.0（建议 1.5.0 或更高）。Node.js 只用于 lockfile 门禁和少量脚本。
 
 ```sh
 git clone https://github.com/betiz0/spirits.git

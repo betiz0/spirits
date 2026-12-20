@@ -22,10 +22,12 @@ export interface RepairManagedSetOptions {
 
 /** Reinstall the manifest of an existing set. */
 export async function repairManagedSet(options: RepairManagedSetOptions): Promise<ManagedInstallResult> {
-	const manifest = await loadManagedManifest(managedManifestPath(options.root, options.setId));
+	// Repair re-installs the stored manifest alone (no release re-resolution, design D10): a legacy
+	// set without a bun member is repaired as the set without Bun it is.
+	const stored = await loadManagedManifest(managedManifestPath(options.root, options.setId));
 	return await runInstallManagedSet({
 		root: options.root,
-		manifest,
+		manifest: stored.manifest,
 		fetch: options.fetch,
 		timeoutMs: options.timeoutMs,
 		io: options.io,

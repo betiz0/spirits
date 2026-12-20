@@ -1,9 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { installManagedSet } from "../src/managed-pi/install.ts";
-import { managedCurrentPath, managedExtensionPath, managedPiDir, managedReleasesDir, managedSetDir, readCurrentSet } from "../src/managed-pi/layout.ts";
-import { cleanupManagedFixture, directoryExists, makeManagedFixture, type ManagedFixture } from "./managed-pi-fixtures.ts";
+import { launchManagedPi } from "../src/managed-pi/launch.ts";
+import { managedBunPath, managedCurrentPath, managedExtensionPath, managedPiDir, managedReleasesDir, managedSetDir, readCurrentSet } from "../src/managed-pi/layout.ts";
+import { verifyManagedSet } from "../src/managed-pi/verify.ts";
+import type { FetchLike } from "../src/update/types.ts";
+import { stageFixtureBundle } from "../../../scripts/managed-pi-compat/fixture-bundle.ts";
+import { cleanupManagedFixture, directoryExists, makeManagedFixture, stripBunFromInstalledSet, type ManagedFixture } from "./managed-pi-fixtures.ts";
 
 const fixtures: ManagedFixture[] = [];
 afterAll(async () => {
@@ -34,6 +38,100 @@ test("install places a verified set", async () => {
 		"spirits",
 	);
 	expect(await stat(managedCurrentPath(value.root))).toBeDefined();
+});
+
+test("install places the bundled Bun executable", async () => {
+	const value = await fixture();
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	const bunPath = managedBunPath(value.root, value.manifest.setId);
+	// The fixture packed the executable non-executable, so the mode here can only be install's chmod.
+	expect(await readFile(bunPath, "utf8")).toBe(value.bunScript);
+	expect(((await stat(bunPath)).mode & 0o111) !== 0).toBe(true);
+	const verified = await verifyManagedSet(value.root, value.manifest.setId);
+	expect(verified.bunExecutable).toBe(bunPath);
+});
+
+test("install fetches the Bun tarball from the manifest, never the npm registry", async () => {
+	const value = await fixture();
+	const urls: string[] = [];
+	const recordingFetch: FetchLike = async (input, init) => {
+		urls.push(input);
+		return await fetch(input, init);
+	};
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch: recordingFetch, timeoutMs: 2000 });
+	expect(urls.some((url) => url.includes("registry.npmjs.org"))).toBe(false);
+	expect(urls.some((url) => url === `${value.baseUrl}/bun.tgz`)).toBe(true);
+});
+
+test("re-install with a changed Bun checksum keeps the installed set", async () => {
+	const value = await fixture();
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	const bunPath = managedBunPath(value.root, value.manifest.setId);
+	const before = await readFile(bunPath, "utf8");
+	const currentSet = await readCurrentSet(value.root);
+	const manifest = {
+		...value.manifest,
+		bun: { ...value.manifest.bun, artifact: { ...value.manifest.bun.artifact, sha256: "0".repeat(64) } },
+	};
+	await expect(installManagedSet({ root: value.root, manifest, fetch, timeoutMs: 2000 })).rejects.toThrow(
+		"Checksum mismatch",
+	);
+	expect(await readFile(bunPath, "utf8")).toBe(before);
+	expect(await readCurrentSet(value.root)).toBe(currentSet);
+});
+
+test("verification detects a missing bundled Bun", async () => {
+	const value = await fixture();
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await rm(managedBunPath(value.root, value.manifest.setId));
+	await expect(verifyManagedSet(value.root, value.manifest.setId)).rejects.toThrow("managed Bun executable");
+});
+
+test("verification detects a modified bundled Bun", async () => {
+	const value = await fixture();
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await writeFile(managedBunPath(value.root, value.manifest.setId), "tampered\n");
+	await expect(verifyManagedSet(value.root, value.manifest.setId)).rejects.toThrow("managed Bun executable");
+});
+
+test("a legacy set verifies and launches without fetching Bun", async () => {
+	const value = await fixture();
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await stripBunFromInstalledSet(value.root, value.manifest.setId);
+	const verified = await verifyManagedSet(value.root, value.manifest.setId);
+	expect(verified.bunExecutable).toBeUndefined();
+	const requestsBefore = value.requests.length;
+	let command: string[] = [];
+	const result = await launchManagedPi({
+		root: value.root,
+		args: ["--version"],
+		env: {},
+		home: value.work,
+		spawn: async (spawned) => {
+			command = spawned.command;
+			return 0;
+		},
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(result).toEqual({ exitCode: 0, launched: true });
+	expect(command[0]).toBe(join(value.root, "current", "pi", "pi"));
+	expect(value.requests.length).toBe(requestsBefore);
+});
+
+test("the compatibility fixture staging carries the installed Bun into the staged set", async () => {
+	const value = await fixture();
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	const bundle = join(value.work, "staged-extension.js");
+	await writeFile(bundle, "export default function staged() {}\n");
+	const staged = await stageFixtureBundle({
+		artifactRoot: value.root,
+		setId: value.manifest.setId,
+		bundle,
+		workRoot: join(value.work, "compat-work"),
+	});
+	const stagedBun = managedBunPath(join(value.work, "compat-work", "managed-set"), value.manifest.setId);
+	expect(staged.set.bunExecutable).toBe(stagedBun);
+	expect(await readFile(stagedBun, "utf8")).toBe(value.bunScript);
 });
 
 test("install checksum failure leaves no new set", async () => {

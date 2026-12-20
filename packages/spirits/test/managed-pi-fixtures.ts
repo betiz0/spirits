@@ -1,8 +1,9 @@
-import { chmod, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOverlayPackageJson, sha256Hex } from "../src/managed-pi/overlay.ts";
 import { firstSupportedManifest, type ManagedManifest } from "../src/managed-pi/manifest.ts";
+import { managedBunPath, managedInstalledStatePath, managedManifestPath } from "../src/managed-pi/layout.ts";
 
 export const OFFICIAL_PACKAGE = `${JSON.stringify(
 	{
@@ -18,12 +19,23 @@ export const OFFICIAL_PACKAGE = `${JSON.stringify(
 
 export const PI_SCRIPT = "#!/bin/sh\necho managed-pi \"$@\"\n";
 
+/**
+ * Stand-in for the npm tarball's `package/bin/bun`. It is deliberately left non-executable before
+ * packing: install must set the mode itself, so a fixture that shipped an executable file could
+ * not tell a real chmod from an inherited tarball mode.
+ */
+export const BUN_SCRIPT = "#!/bin/sh\necho bundled-bun \"$@\"\n";
+
 export interface ManagedFixture {
 	root: string;
 	work: string;
 	manifest: ManagedManifest;
 	server: ReturnType<typeof Bun.serve>;
 	baseUrl: string;
+	/** Paths the fixture server has served, in order. */
+	requests: string[];
+	/** The body the fixture packed as `package/bin/bun`. */
+	bunScript: string;
 }
 
 export async function makeManagedFixture(
@@ -39,13 +51,26 @@ export async function makeManagedFixture(
 	const tar = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", join(work, "source"), "."] });
 	if (tar.exitCode !== 0) throw new Error(tar.stderr.toString());
 	const archiveBytes = new Uint8Array(await Bun.file(archive).arrayBuffer());
+	// A local stand-in for the npm Bun tarball: `package/bin/bun` inside, served from the fixture,
+	// so no test reaches registry.npmjs.org.
+	const bunScript = BUN_SCRIPT;
+	const bunBin = join(work, "source-bun", "package", "bin");
+	await mkdir(bunBin, { recursive: true });
+	await writeFile(join(bunBin, "bun"), bunScript);
+	const bunArchive = join(work, "bun.tgz");
+	const bunTar = Bun.spawnSync({ cmd: ["tar", "-czf", bunArchive, "-C", join(work, "source-bun"), "."] });
+	if (bunTar.exitCode !== 0) throw new Error(bunTar.stderr.toString());
+	const bunArchiveBytes = new Uint8Array(await Bun.file(bunArchive).arrayBuffer());
 	const extensionBody = options.extensionBody ?? "export default function () {}\n";
 	const overlay = createOverlayPackageJson(OFFICIAL_PACKAGE);
+	const requests: string[] = [];
 	const server = Bun.serve({
 		port: 0,
 		fetch(request) {
 			const path = new URL(request.url).pathname;
+			requests.push(path);
 			if (path === "/pi.tar.gz") return new Response(archiveBytes);
+			if (path === "/bun.tgz") return new Response(bunArchiveBytes);
 			if (path === "/spirits-extension.js") return new Response(extensionBody);
 			return new Response("not found", { status: 404 });
 		},
@@ -63,10 +88,30 @@ export async function makeManagedFixture(
 			...base.pi,
 			artifact: { ...base.pi.artifact, url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) },
 		},
+		bun: {
+			version: base.bun.version,
+			artifact: { url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
+		},
 		overlay: { ...base.overlay, sha256: overlay.sha256 },
 	};
 	const root = join(work, "managed-pi");
-	return { root, work, manifest, server, baseUrl };
+	return { root, work, manifest, server, baseUrl, requests, bunScript };
+}
+
+/**
+ * Rewrite an installed set into the shape a pre-Bun install left behind (design D10): drop the
+ * manifest's `bun` member, the state's recorded executable digest, and the placed executable.
+ */
+export async function stripBunFromInstalledSet(root: string, setId: string): Promise<void> {
+	const manifestPath = managedManifestPath(root, setId);
+	const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+	delete manifest.bun;
+	await writeFile(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
+	const statePath = managedInstalledStatePath(root, setId);
+	const state = JSON.parse(await readFile(statePath, "utf8")) as Record<string, unknown>;
+	delete state.bunSha256;
+	await writeFile(statePath, `${JSON.stringify(state, null, "\t")}\n`);
+	await rm(managedBunPath(root, setId), { force: true });
 }
 
 export async function cleanupManagedFixture(fixture: ManagedFixture): Promise<void> {

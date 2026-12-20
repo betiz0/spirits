@@ -119,6 +119,7 @@ export async function launchManagedPi(options: LaunchManagedPiOptions): Promise<
 			cwd: options.cwd,
 			spawn: options.spawn,
 			host,
+			bunExecutable: verified.bunExecutable,
 		});
 		return { exitCode, launched: true };
 	} catch (error) {
@@ -145,6 +146,12 @@ export interface SpawnManagedSetOptions {
 	spawn?: ManagedSpawn;
 	/** Host to spawn. Defaults to the official Pi. */
 	host?: HostDescriptor;
+	/**
+	 * The set's bundled Bun, as `verifyManagedSet()` reported it. A set that recorded the Bun digest
+	 * names its `<set>/bun` and its cell children run on it; a legacy set reports nothing and the
+	 * variable is dropped, leaving its cells on the launcher's own Bun (design D10).
+	 */
+	bunExecutable?: string;
 }
 
 /**
@@ -161,7 +168,14 @@ export async function spawnManagedSet(options: SpawnManagedSetOptions): Promise<
 	const currentDir = managedCurrentPath(options.root);
 	const packageDir = hostPackageDir(currentDir, host);
 	const childEnv: Record<string, string | undefined> = {};
-	applyChildEnv(childEnv, computeManagedEnv({ env: options.env, packageDir, agentDir: options.agentDir, sessionDir: options.sessionDir, host }));
+	applyChildEnv(childEnv, computeManagedEnv({
+		env: options.env,
+		packageDir,
+		agentDir: options.agentDir,
+		sessionDir: options.sessionDir,
+		host,
+		cellBunPath: options.bunExecutable,
+	}));
 	const bundle = join(currentDir, MANAGED_PI_SET_EXTENSION_NAME);
 	const command = [hostExecutablePath(currentDir, host), ...host.extensionArgs(bundle), ...options.args];
 	const spawn = options.spawn ?? spawnManagedProcess;

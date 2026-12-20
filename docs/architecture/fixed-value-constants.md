@@ -87,6 +87,16 @@ host の値と同じ綴りを持っても、spirits が自分で定義した uni
 ダミーの配布物名など) は、検査の基準そのものなので定数経由にしない。定数を読むと、定義が壊れたとき
 に検査も同時に黙る。
 
+## cell Bun の環境変数名
+
+`SPIRITS_TSREPL_CELL_BUN` は層ごとに 1 か所ずつ、同じ文字列を 2 つの定義として持つ。
+`packages/spirits/src/repl/protocol.ts` の `CHILD_CELL_BUN_ENV` (読む側: 監督役が子の実行ファイルを選ぶ)
+と `packages/spirits/src/managed-pi/environment.ts` の `MANAGED_CELL_BUN_ENV` (書く側: managed 経路が Pi の子環境に置く)。
+1 定義に寄せられないのは層制約が理由で、`spirits:repl` は host の package しか import できず
+`constants.ts` にも届かず (design D2)、`spirits:managed-pi` も `spirits:repl` を import しない
+(`docs/architecture/convention-registry.md` `registry:layers`)。一致は
+`packages/spirits/test/managed-pi-env.test.ts` が両方の定義を import して検査する (design D6)。
+
 ## 一致を保つ検査 (契約テスト)
 
 定義を import できない複製のうち、照合しているのは **3 ファイルの配布物名とタグ前置語**だけである。
@@ -94,7 +104,8 @@ host の値と同じ綴りを持っても、spirits が自分で定義した uni
 `scripts/self-update-smoke.sh`、`.github/workflows/spirits-release.yml` から `ARTIFACT` /
 `TAG_PREFIX` 相当の値を抽出し、`constants.ts` の `RELEASE_ARTIFACT_NAME` / `RELEASE_TAG_PREFIX` と
 比較する (読み取り専用で、抽出 0 件は失敗)。テーマ資産の複製は既存の
-`packages/spirits/test/theme-assets-contract.test.ts` が見る。
+`packages/spirits/test/theme-assets-contract.test.ts` が、cell Bun の環境変数名の層間の複製は上の
+「cell Bun の環境変数名」の節が説明する `test/managed-pi-env.test.ts` が見る。
 
 ## 注意事項
 

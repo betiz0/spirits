@@ -24,6 +24,16 @@ const SKIP_VERSION_CHECK_VALUE = "1";
 /** Value that disables install telemetry unless the operator opted in. */
 const TELEMETRY_DISABLED_VALUE = "0";
 
+/**
+ * Name of the variable naming the set's bundled Bun as the cell runtime.
+ *
+ * Duplicated from `repl/protocol.ts` (`CHILD_CELL_BUN_ENV`), which is the reading side: `spirits:repl`
+ * may not import another spirits layer and may not reach `constants.ts` (design D6). The equality of
+ * the two declarations is checked by `test/managed-pi-env.test.ts`, and the duplication is registered
+ * in `docs/architecture/fixed-value-constants.md`.
+ */
+export const MANAGED_CELL_BUN_ENV = "SPIRITS_TSREPL_CELL_BUN";
+
 /** Environment shape used by the managed route. */
 export type ManagedEnv = Readonly<Record<string, string | undefined>>;
 
@@ -47,6 +57,15 @@ export interface ManagedEnvOptions {
 	sessionDir?: string;
 	/** Host the child process runs. Defaults to the official Pi. */
 	host?: HostDescriptor;
+	/**
+	 * Path of the set's bundled Bun, passed as the runtime for tsrepl cell children.
+	 *
+	 * A set that recorded the Bun executable digest passes `verifyManagedSet()`'s `bunExecutable`; a
+	 * legacy set that recorded none passes nothing (design D10). Nothing is only "no name from this
+	 * route": the variable is dropped like the `removed` host names, so a value an outer process left
+	 * behind cannot name a runtime this set never verified.
+	 */
+	cellBunPath?: string;
 }
 
 /** Session directory pinned inside an isolated agent dir. */
@@ -57,7 +76,8 @@ export function managedSessionDir(agentDir: string): string {
 /**
  * Compute the child environment without mutating the caller's object.
  *
- * The names come from the host descriptor. The agent dir is set to the caller's resolved value, and
+ * The names come from the host descriptor, and the cell-Bun name carries the caller's path when the
+ * caller named one and is dropped when the caller did not. The agent dir is set to the caller's resolved value, and
  * the session dir is pinned only when the caller passed one. The names the descriptor lists as
  * `removed` are dropped by setting them to `undefined` (the caller deletes them). The version-check
  * name is always pinned, and the telemetry name is defaulted only when the caller did not set it,
@@ -78,6 +98,7 @@ export function computeManagedEnv(options: ManagedEnvOptions): Record<string, st
 	if (options.env[host.env.telemetry] === undefined) {
 		result[host.env.telemetry] = TELEMETRY_DISABLED_VALUE;
 	}
+	result[MANAGED_CELL_BUN_ENV] = options.cellBunPath;
 	return result;
 }
 

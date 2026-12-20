@@ -2,11 +2,14 @@ import { afterAll, expect, test } from "bun:test";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MANAGED_PI_EXTENSION_ASSET_NAME } from "../src/constants.ts";
+import { MANAGED_CELL_BUN_ENV } from "../src/managed-pi/environment.ts";
 import { installManagedSet } from "../src/managed-pi/install.ts";
-import { managedExtensionPath, readCurrentSet } from "../src/managed-pi/layout.ts";
+import { launchManagedPi } from "../src/managed-pi/launch.ts";
+import { managedBunPath, managedExtensionPath, managedInstalledStatePath, readCurrentSet } from "../src/managed-pi/layout.ts";
 import { repairManagedSet } from "../src/managed-pi/repair.ts";
 import { installManagedSetFromRelease } from "../src/managed-pi/release-assets.ts";
-import { cleanupManagedFixture, directoryExists, makeManagedFixture, type ManagedFixture } from "./managed-pi-fixtures.ts";
+import { verifyManagedSet } from "../src/managed-pi/verify.ts";
+import { cleanupManagedFixture, directoryExists, makeManagedFixture, stripBunFromInstalledSet, type ManagedFixture } from "./managed-pi-fixtures.ts";
 import { makeReleaseFixture, stopManagedReleaseFixtures } from "./managed-pi-release-fixtures.ts";
 
 const fixtures: ManagedFixture[] = [];
@@ -36,6 +39,89 @@ test("repair restores a missing extension bundle", async () => {
 	expect(result.exitCode).toBe(0);
 	expect(await readFile(managedExtensionPath(value.root, value.manifest.setId), "utf8")).toContain("export default");
 	expect(await readCurrentSet(value.root)).toBe(value.manifest.setId);
+});
+
+test("repair restores a missing bundled Bun", async () => {
+	const value = await makeManagedFixture();
+	fixtures.push(value);
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await rm(managedBunPath(value.root, value.manifest.setId));
+	const result = await repairManagedSet({ root: value.root, setId: value.manifest.setId, fetch, timeoutMs: 2000 });
+	expect(result.exitCode).toBe(0);
+	const bunPath = managedBunPath(value.root, value.manifest.setId);
+	expect(await readFile(bunPath, "utf8")).toBe(value.bunScript);
+	expect(((await stat(bunPath)).mode & 0o111) !== 0).toBe(true);
+	const verified = await verifyManagedSet(value.root, value.manifest.setId);
+	expect(verified.bunExecutable).toBe(bunPath);
+	expect(await readCurrentSet(value.root)).toBe(value.manifest.setId);
+});
+
+test("repair of a legacy set stays a set without Bun", async () => {
+	const value = await makeManagedFixture();
+	fixtures.push(value);
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await stripBunFromInstalledSet(value.root, value.manifest.setId);
+	const result = await repairManagedSet({ root: value.root, setId: value.manifest.setId, fetch, timeoutMs: 2000 });
+	expect(result.exitCode).toBe(0);
+	await expect(stat(managedBunPath(value.root, value.manifest.setId))).rejects.toThrow();
+	const state = JSON.parse(
+		await readFile(managedInstalledStatePath(value.root, value.manifest.setId), "utf8"),
+	) as Record<string, unknown>;
+	expect(state.bunSha256).toBeUndefined();
+	const verified = await verifyManagedSet(value.root, value.manifest.setId);
+	expect(verified.bunExecutable).toBeUndefined();
+	// The stored manifest names no runtime, so only the original install ever fetched the tarball.
+	expect(value.requests.filter((path) => path === "/bun.tgz")).toHaveLength(1);
+});
+
+test("repair の後の managed 起動は子環境の変数が <set>/bun を指す", async () => {
+	// The observation chunk 2 left open: a repaired set is launched with its restored runtime named
+	// for the tsrepl cell child, through the same verified read every other launch route uses.
+	const value = await makeManagedFixture();
+	fixtures.push(value);
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await rm(managedBunPath(value.root, value.manifest.setId));
+	const repaired = await repairManagedSet({ root: value.root, setId: value.manifest.setId, fetch, timeoutMs: 2000 });
+	expect(repaired.exitCode).toBe(0);
+	let childEnv: Record<string, string | undefined> | undefined;
+	const launch = await launchManagedPi({
+		root: value.root,
+		args: ["--version"],
+		env: {},
+		home: value.work,
+		spawn: async (spawned) => {
+			childEnv = spawned.env;
+			return 0;
+		},
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(launch).toEqual({ exitCode: 0, launched: true });
+	expect(childEnv?.[MANAGED_CELL_BUN_ENV]).toBe(managedBunPath(value.root, value.manifest.setId));
+});
+
+test("repair した旧形式の set の起動は子環境に変数を入れない", async () => {
+	// D10 end to end: a repaired legacy set launches, names no cell runtime, and its cells stay on
+	// the launcher's own Bun.
+	const value = await makeManagedFixture();
+	fixtures.push(value);
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await stripBunFromInstalledSet(value.root, value.manifest.setId);
+	const repaired = await repairManagedSet({ root: value.root, setId: value.manifest.setId, fetch, timeoutMs: 2000 });
+	expect(repaired.exitCode).toBe(0);
+	let childEnv: Record<string, string | undefined> | undefined;
+	const launch = await launchManagedPi({
+		root: value.root,
+		args: ["--version"],
+		env: { [MANAGED_CELL_BUN_ENV]: "/elsewhere/bun" },
+		home: value.work,
+		spawn: async (spawned) => {
+			childEnv = spawned.env;
+			return 0;
+		},
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(launch).toEqual({ exitCode: 0, launched: true });
+	expect(childEnv?.[MANAGED_CELL_BUN_ENV]).toBeUndefined();
 });
 
 test("repair keeps the pi version", async () => {

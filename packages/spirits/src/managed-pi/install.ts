@@ -7,9 +7,13 @@
  * never touches the default `~/.spirits/bin` or `~/.spirits/agent`.
  */
 
-import { chmod, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { MANAGED_PI_SET_EXTENSION_NAME, MANAGED_PI_SET_MANIFEST_NAME } from "../constants.ts";
+import {
+	MANAGED_PI_SET_BUN_NAME,
+	MANAGED_PI_SET_EXTENSION_NAME,
+	MANAGED_PI_SET_MANIFEST_NAME,
+} from "../constants.ts";
 import { guardTempDir } from "../update/cleanup.ts";
 import { resolveIdleTimeoutMs } from "../update/timeout.ts";
 import type { EnvLike, FetchLike } from "../update/types.ts";
@@ -21,7 +25,7 @@ import {
 	switchCurrent,
 } from "./layout.ts";
 import { hostExecutablePath, hostPackageDir, OFFICIAL_PI_HOST, type HostDescriptor } from "./host.ts";
-import type { ManagedManifest } from "./manifest.ts";
+import type { InstallableManifest } from "./manifest.ts";
 import { writeOverlayPackage } from "./overlay.ts";
 import { writeInstalledStateForSet } from "./verify.ts";
 
@@ -34,7 +38,11 @@ export interface ManagedIo {
 /** Options for installing a managed set. */
 export interface InstallManagedSetOptions {
 	root: string;
-	manifest: ManagedManifest;
+	/**
+	 * The set to install. A full manifest carries the Bun member; a stored legacy manifest (design
+	 * D10) is re-installed by `repair` as the set without Bun it is.
+	 */
+	manifest: InstallableManifest;
 	fetch: FetchLike;
 	env?: EnvLike;
 	timeoutMs?: number;
@@ -59,6 +67,15 @@ const DEFAULT_IO: ManagedIo = {
 
 /** Name the host artifact is stored under inside the temporary directory. */
 const HOST_ARCHIVE_NAME = "pi.tar.gz";
+
+/** Name the Bun npm tarball is stored under inside the temporary directory. */
+const BUN_ARCHIVE_NAME = "bun.tgz";
+
+/** Scratch directory inside the temporary directory the npm tarball is extracted into. */
+const BUN_EXTRACT_DIR_NAME = "bun-npm";
+
+/** Path of the Bun executable inside an npm tarball, relative to the extraction root. */
+const BUN_TARBALL_EXECUTABLE = join("package", "bin", "bun");
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -85,7 +102,10 @@ export async function extractTarGz(archivePath: string, destination: string): Pr
  * Writing the resolved absolute URLs at install time is what keeps `repair` able to fetch the same
  * set the release shipped; the checksums are untouched.
  */
-function withResolvedArtifactUrls(manifest: ManagedManifest, baseUrl: string | undefined): ManagedManifest {
+function withResolvedArtifactUrls(
+	manifest: InstallableManifest,
+	baseUrl: string | undefined,
+): InstallableManifest {
 	if (baseUrl === undefined) return manifest;
 	const resolve = (artifact: { url: string; sha256: string }): { url: string; sha256: string } => ({
 		url: resolveManagedArtifactUrl(artifact.url, baseUrl),
@@ -96,6 +116,11 @@ function withResolvedArtifactUrls(manifest: ManagedManifest, baseUrl: string | u
 		pi: { ...manifest.pi, artifact: resolve(manifest.pi.artifact) },
 		extension: { ...manifest.extension, artifact: resolve(manifest.extension.artifact) },
 		assets: manifest.assets.map((asset) => ({ ...asset, url: resolveManagedArtifactUrl(asset.url, baseUrl) })),
+		// A release manifest names the Bun tarball on the npm registry, so the URL is already
+		// absolute; resolving it keeps that fact explicit rather than assuming it.
+		...(manifest.bun === undefined
+			? {}
+			: { bun: { ...manifest.bun, artifact: resolve(manifest.bun.artifact) } }),
 	};
 }
 
@@ -127,6 +152,27 @@ export async function installManagedSet(options: InstallManagedSetOptions): Prom
 		});
 		await extractTarGz(archivePath, tempDir);
 		await chmod(hostExecutablePath(tempDir, host), 0o755);
+
+		// The npm tarball nests everything under `package/`, so it goes to its own scratch
+		// directory and only the executable is moved to `<set>/bun`. The mode is set explicitly
+		// because the mode inside the tarball is not part of the pinned contract.
+		const bun = options.manifest.bun;
+		if (bun !== undefined) {
+			const bunArchivePath = join(tempDir, BUN_ARCHIVE_NAME);
+			await downloadManagedArtifact({
+				fetch: options.fetch,
+				artifact: bun.artifact,
+				destinationPath: bunArchivePath,
+				baseUrl: options.baseUrl,
+				timeoutMs,
+			});
+			const bunExtractDir = join(tempDir, BUN_EXTRACT_DIR_NAME);
+			await extractTarGz(bunArchivePath, bunExtractDir);
+			const bunPath = join(tempDir, MANAGED_PI_SET_BUN_NAME);
+			await rename(join(bunExtractDir, BUN_TARBALL_EXECUTABLE), bunPath);
+			await rm(bunExtractDir, { recursive: true, force: true });
+			await chmod(bunPath, 0o755);
+		}
 
 		await writeOverlayPackage(hostPackageDir(tempDir, host), options.manifest.overlay.sha256, host);
 

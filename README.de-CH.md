@@ -186,7 +186,7 @@ Vom Modell erzeugter Code läuft mit denselben Betriebssystem-Rechten wie der sp
 
 ## Entwicklung
 
-Voraussetzungen: Bun >= 1.4.0 (1.4.2 oder neuer empfohlen). Node.js dient nur dem Lockfile-Gate und einigen Skripten.
+Voraussetzungen: Bun >= 1.4.0 (1.5.0 oder neuer empfohlen). Node.js dient nur dem Lockfile-Gate und einigen Skripten.
 
 ```sh
 git clone https://github.com/betiz0/spirits.git

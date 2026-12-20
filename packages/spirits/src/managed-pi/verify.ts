@@ -12,13 +12,15 @@ import {
 	MANAGED_PI_PLATFORM,
 	MANAGED_PI_REPAIR_COMMAND,
 	MANAGED_PI_ROLLBACK_HINT,
+	MANAGED_PI_SET_BUN_NAME,
 	MANAGED_PI_SET_EXTENSION_NAME,
 	MANAGED_PI_SET_INSTALLED_STATE_NAME,
 } from "../constants.ts";
 import { hostExecutablePath, hostPackageDir, OFFICIAL_PI_HOST, type HostDescriptor } from "./host.ts";
 import { readAndCreateOverlay, sha256Hex } from "./overlay.ts";
-import { loadManagedManifest, type ManagedManifest } from "./manifest.ts";
+import { loadManagedManifest, type InstallableManifest, type LegacyManagedManifest } from "./manifest.ts";
 import {
+	managedBunPath,
 	managedExtensionPath,
 	managedInstalledStatePath,
 	managedManifestPath,
@@ -42,16 +44,31 @@ export interface ManagedInstalledState {
 	piExecutableSha256: string;
 	extensionSha256: string;
 	overlaySha256: string;
+	/**
+	 * Digest of the extracted `<set>/bun` executable. Absent on a set installed before the set
+	 * gained Bun (design D10): such a set stays verifiable and launchable without any Bun.
+	 */
+	bunSha256?: string;
 }
 
 /** A verified managed set ready to launch. */
 export interface VerifiedManagedSet {
 	root: string;
 	setId: string;
-	manifest: ManagedManifest;
+	/**
+	 * The set's manifest. A set stored before the Bun member exists reads as the legacy shape
+	 * (design D10), so launch routes only ever see the members every shape pins.
+	 */
+	manifest: LegacyManagedManifest;
 	piExecutable: string;
 	packageDir: string;
 	extensionPath: string;
+	/**
+	 * Path of the bundled Bun executable, present exactly when `installed.json` recorded its
+	 * digest (design D10). The managed launch names this as the cell runtime; a set without it
+	 * keeps cells on the launcher's own Bun.
+	 */
+	bunExecutable?: string;
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -69,7 +86,7 @@ async function fileSha256(path: string): Promise<string> {
 /** Write the installed state for a set directory that already contains the files. */
 export async function writeInstalledStateForSet(
 	setDir: string,
-	manifest: ManagedManifest,
+	manifest: InstallableManifest,
 	host: HostDescriptor = OFFICIAL_PI_HOST,
 ): Promise<void> {
 	const state: ManagedInstalledState = {
@@ -79,6 +96,13 @@ export async function writeInstalledStateForSet(
 		extensionSha256: await fileSha256(join(setDir, MANAGED_PI_SET_EXTENSION_NAME)),
 		overlaySha256: (await readAndCreateOverlay(hostPackageDir(setDir, host), host)).sha256,
 	};
+	// The manifest pins the Bun tarball, not the extracted executable, so the digest of `<set>/bun`
+	// is recorded here the way the host executable digest is — there is no manifest value to
+	// compare it against. A manifest without the bun member never placed a runtime, so the field
+	// stays absent and the set keeps launching as the set without Bun it is (design D10).
+	if (manifest.bun !== undefined) {
+		state.bunSha256 = await fileSha256(join(setDir, MANAGED_PI_SET_BUN_NAME));
+	}
 	if (state.extensionSha256 !== manifest.extension.artifact.sha256) {
 		throw new ManagedSetError("The extension bundle does not match the manifest checksum.");
 	}
@@ -94,8 +118,8 @@ export async function writeInstalledState(
 	setId: string,
 	host: HostDescriptor = OFFICIAL_PI_HOST,
 ): Promise<void> {
-	const manifest = await loadManagedManifest(managedManifestPath(root, setId));
-	await writeInstalledStateForSet(managedSetDir(root, setId), manifest, host);
+	const stored = await loadManagedManifest(managedManifestPath(root, setId));
+	await writeInstalledStateForSet(managedSetDir(root, setId), stored.manifest, host);
 }
 
 async function readInstalledState(root: string, setId: string): Promise<ManagedInstalledState> {
@@ -121,6 +145,10 @@ async function readInstalledState(root: string, setId: string): Promise<ManagedI
 	if (state.schemaVersion !== 1 || state.setId !== setId) {
 		throw new ManagedSetError(`The managed set state is for another set: ${path}`);
 	}
+	// Absent means the pre-Bun shape (design D10); present means it must be a digest.
+	if (state.bunSha256 !== undefined && typeof state.bunSha256 !== "string") {
+		throw new ManagedSetError(`The managed set state has an invalid bunSha256: ${path}`);
+	}
 	return state as unknown as ManagedInstalledState;
 }
 
@@ -130,7 +158,8 @@ export async function verifyManagedSet(
 	setId: string,
 	host: HostDescriptor = OFFICIAL_PI_HOST,
 ): Promise<VerifiedManagedSet> {
-	const manifest = await loadManagedManifest(managedManifestPath(root, setId));
+	const stored = await loadManagedManifest(managedManifestPath(root, setId));
+	const manifest = stored.manifest;
 	if (manifest.setId !== setId) {
 		throw new ManagedSetError(`The installed manifest is for ${manifest.setId}, not ${setId}.`);
 	}
@@ -155,7 +184,25 @@ export async function verifyManagedSet(
 	if ((mode & 0o111) === 0) {
 		throw new ManagedSetError("The managed Pi executable is not executable.");
 	}
-	return { root, setId, manifest, piExecutable, packageDir, extensionPath };
+	// Launch verifies offline, so the Bun check is the recorded executable digest and its mode,
+	// exactly like the host's. A state without the recorded digest is a set that never carried a
+	// runtime (design D10): no Bun file, no Bun check, launch proceeds without fetching one.
+	let bunExecutable: string | undefined;
+	if (state.bunSha256 !== undefined) {
+		bunExecutable = managedBunPath(root, setId);
+		const bunSha = await fileSha256(bunExecutable).catch((error: unknown) => {
+			throw new ManagedSetError(
+				`The managed Bun executable is missing or unreadable: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		});
+		if (bunSha !== state.bunSha256) {
+			throw new ManagedSetError("The managed Bun executable does not match its recorded checksum.");
+		}
+		if (((await stat(bunExecutable)).mode & 0o111) === 0) {
+			throw new ManagedSetError("The managed Bun executable is not executable.");
+		}
+	}
+	return { root, setId, manifest, piExecutable, packageDir, extensionPath, bunExecutable };
 }
 
 /** Platform identifier used by the manifest, derived from the runtime platform and arch. */
@@ -187,9 +234,19 @@ export function assertSupportedManagedPlatform(
 	}
 }
 
-/** Return a human-readable reason suitable for a failure message. */
+/**
+ * Return a human-readable reason plus both ways out.
+ *
+ * The install hint covers a set that is not installed yet. A set that is installed but has a
+ * missing or tampered member (a failed `verifyManagedSet()`, e.g. the bundled Bun) is restored by
+ * repair, which re-installs the stored manifest without resolving a release.
+ */
 export function managedSetFailureMessage(reason: string): string {
-	return `${reason}\nRun \`spirits managed-pi install\` to install or repair the managed Pi set.`;
+	return [
+		reason,
+		"Run `spirits managed-pi install` to install or repair the managed Pi set.",
+		`Run \`${MANAGED_PI_REPAIR_COMMAND}\` to restore an installed set from its stored manifest.`,
+	].join("\n");
 }
 
 /**

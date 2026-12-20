@@ -189,7 +189,7 @@ Model-generated code runs with the same OS user privileges as the spirits proces
 
 ## Development
 
-Requirements: Bun >= 1.4.0 (1.4.2 or newer recommended). Node.js is used only by the lockfile gate and a few scripts.
+Requirements: Bun >= 1.4.0 (1.5.0 or newer recommended). Node.js is used only by the lockfile gate and a few scripts.
 
 ```sh
 git clone https://github.com/betiz0/spirits.git

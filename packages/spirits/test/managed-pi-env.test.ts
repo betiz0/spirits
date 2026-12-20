@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { computeManagedEnv, managedSessionDir } from "../src/managed-pi/environment.ts";
+import { computeManagedEnv, managedSessionDir, MANAGED_CELL_BUN_ENV } from "../src/managed-pi/environment.ts";
+import { CHILD_CELL_BUN_ENV } from "../src/repl/protocol.ts";
 
 const PACKAGE_DIR = "/managed/current/pi";
 const AGENT_DIR = "/home/tester/.spirits/managed-pi/agent";
@@ -79,4 +80,33 @@ test("pins version check and keeps an explicit telemetry value", () => {
 test("defaults telemetry only when unset", () => {
 	expect(compute({}).PI_TELEMETRY).toBe("0");
 	expect(compute({ PI_TELEMETRY: "" }).PI_TELEMETRY).toBe("");
+});
+
+test("managed の子環境は一式の Bun を名指しする", () => {
+	// A set that recorded the Bun digest hands its `<set>/bun` to the environment, and the tsrepl
+	// child runs on it (design D5).
+	const bunPath = join(PACKAGE_DIR, "..", "bun");
+	const env = computeManagedEnv({
+		env: {},
+		packageDir: PACKAGE_DIR,
+		agentDir: AGENT_DIR,
+		sessionDir: SESSION_DIR,
+		cellBunPath: bunPath,
+	});
+	expect(env[MANAGED_CELL_BUN_ENV]).toBe(bunPath);
+});
+
+test("旧形式の set の子環境には cell Bun の変数が入らない", () => {
+	// A legacy set recorded no Bun digest, so the launcher names nothing (design D10). A value an
+	// outer process left behind is dropped like the `removed` host names: this route verified no
+	// runtime, so it must not hand one down.
+	expect(compute({})[MANAGED_CELL_BUN_ENV]).toBeUndefined();
+	expect(compute({ [MANAGED_CELL_BUN_ENV]: "/elsewhere/bun" })[MANAGED_CELL_BUN_ENV]).toBeUndefined();
+});
+
+test("repl 層と managed-pi 層の cell Bun 環境変数名が一致する", () => {
+	// The name is declared once per layer because `spirits:repl` may import no other spirits layer
+	// and may not reach `constants.ts` (design D6). This is the check that keeps the duplicate from
+	// drifting; the duplication itself is registered in docs/architecture/fixed-value-constants.md.
+	expect(MANAGED_CELL_BUN_ENV).toBe(CHILD_CELL_BUN_ENV);
 });
