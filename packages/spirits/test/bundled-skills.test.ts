@@ -425,7 +425,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.7"');
+	expect(content).toContain('version: "1.8"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## User Decisions", "## Viewpoint Check");
 	// The shape the parser splits on, named in full.
@@ -435,6 +435,12 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	expect(template).toContain("always include `Out of scope`");
 	expect(template).toContain("- Facts:");
 	expect(template).toContain("- Recommendation:");
+
+	const fixInstructions = section(skillBody("sprt-opsx-review-change"), "## Fix Instructions", "\n```");
+	expect(fixInstructions).toContain("\n/opsx-update <name>\n");
+	expect(fixInstructions).toContain("Do not put a `needs decision` finding among the items to fix");
+	expect(fixInstructions).toContain("leave an item with no answer unreflected");
+	expect(fixInstructions).toContain("Do not run git operations, openspec archive, or openspec sync");
 });
 
 // spec `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, CRITICAL の認定範囲,

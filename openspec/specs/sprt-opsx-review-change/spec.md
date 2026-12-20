@@ -113,6 +113,22 @@ NO のときも、`needs decision` の項目はレポートに残さなければ
 - **WHEN** `Findings Not Counted` が 0 件である
 - **THEN** その節に該当が無い旨が書かれる
 
+### Requirement: レビュー後の修正指示の文
+スキルは、レポートの `## Summary` の後に `## Fix Instructions` を置き、1 行目を `/opsx-update <change>` とした、入力欄にそのまま貼れる 1 本の文を書かなければならない。(MUST)
+直す項目は `- Ruling: mechanical` の指摘と、validate がエラーで終わったときの ERROR と WARNING の V-n に限らなければならない。(MUST) `needs decision` の指摘は直す項目に入れず、その Q の問いと選択肢を示し、回答が書き足されたときだけ反映すると書かなければならない。(MUST) `Findings Not Counted` は ID だけを `## Not Fixing` に並べなければならない。(MUST)
+文の末尾には、範囲の基準 (intent.md、無ければ proposal の Why と What Changes) から辿れないものを足さないこと、`openspec validate <change> --strict` を実行して項目ごとに報告すること、git 操作・archive・sync をしないことを書かなければならない。(MUST)
+直す項目も利用者の判断が要る項目も無い場合は、文を作らずにその旨を書かなければならない。(MUST)
+
+#### Scenario: 機械的な指摘と判断事項がある
+- **GIVEN** `- Ruling: mechanical` の R、`- Ruling: needs decision` の R とその Q、`Findings Not Counted` の X を含むレビュー
+- **WHEN** スキルがレポートを出力する
+- **THEN** `## Fix Instructions` の文は `/opsx-update <change>` で始まり、mechanical の R が直す項目に、Q が問いと選択肢とともに利用者の判断が要る項目に、X が `## Not Fixing` に ID だけで載る
+
+#### Scenario: 直すものが無い
+- **GIVEN** mechanical の指摘も needs decision の指摘も無く、validate がエラーで終わっていない
+- **WHEN** スキルがレポートを出力する
+- **THEN** `## Fix Instructions` に文は無く、直す項目が無い旨が書かれる
+
 ### Requirement: 意図からの変更項目の照合
 
 スキルは、`changeRoot` に `intent.md` があれば `## Original Request` だけを根拠に次を照合する。(SHALL)

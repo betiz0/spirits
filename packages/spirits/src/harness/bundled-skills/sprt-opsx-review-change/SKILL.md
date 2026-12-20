@@ -4,7 +4,7 @@ description: Read-only skill that reviews an OpenSpec change (openspec/changes/<
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are not pinned to a version. They are read from the installed CLI's own `openspec instructions` output on every run, so a CLI upgrade moves the criteria with it. The retire_capabilities check (B13) requires the CLI to be 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.7"
+  version: "1.8"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -386,6 +386,27 @@ List the viewpoints of A1 to F6 with no finding. For a viewpoint skipped because
   NO when there is at least one Blocker or validate exits with an error. Otherwise, when an unanswered `needs decision` remains, use `Waiting for decision` and YES for the rest. Even on NO, keep the `needs decision` items above.
 - Unconfirmed items: the verifications that could not run, and the points whose result could change the verdict
   (including the INFO that archive merge conflicts could not be checked, the artifacts whose `openspec instructions` could not be obtained, and having no convention registry)
+
+## Fix Instructions
+Write the fixes as one text you can paste straight into the input field. The items to fix are every finding whose ruling is `mechanical`, and the ERROR and WARNING V-n lines when validate exited with an error. Do not put a `needs decision` finding among the items to fix; write its Q's question and options under `Items needing a user decision`. Do not fix `Findings Not Counted`; list only their IDs under `Not Fixing`. When there is neither an item to fix nor an item needing a user decision, do not make the text and say so. Leave a section with no match out of the text.
+
+~~text
+/opsx-update <name>
+Of the review findings, reflect only the items below in the change's artifacts. Do not make any change not listed below. Do not change intent.md.
+
+## Fix artifacts
+- [R-1] <target>: <the problem>. <the decided fix> (where a rule decided it, rule <number>)
+- [V-1] <the validate message>. <what to fix>
+## Items needing a user decision
+- [Q-1] (R-n) <question> 1. <option name>: <description> 2. <option name>: <description> (recommendation: <option name>)
+- If an answer is written after this text, treat it as the user's decision and reflect it, and leave an item with no answer unreflected.
+## Not Fixing
+- <the X-n IDs>
+## When done
+- The scope baseline is intent.md, or the proposal's Why and What Changes when there is none. Do not add what the baseline cannot reach; report it as a next candidate.
+- Run `openspec validate <name> --strict` and report per item the files changed and the result.
+- Do not run git operations, openspec archive, or openspec sync.
+~~
 ```
 
 ## 4. Constraints
