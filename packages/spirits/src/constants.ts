@@ -2223,6 +2223,15 @@ export const APPLY_PROMPT_SECTION = "spirits_apply";
 /** The one progress log file, written inside a change directory. */
 export const APPLY_LOG_FILE_NAME = "spirits-apply-log.jsonl";
 
+/** The completed implementation summary, written inside a change directory. */
+export const APPLY_SUMMARY_FILE_NAME = "apply-summary.md";
+
+/**
+ * Custom session entry carrying the completed apply summary for display. pi keeps custom entries
+ * out of the LLM context, so this is display data only and never becomes a context message.
+ */
+export const APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE = "spirits_apply_summary_transcript";
+
 /** The task file a chunk is cut from, and the file the checked boxes are read out of. */
 export const APPLY_TASKS_FILE_NAME = "tasks.md";
 
@@ -2261,6 +2270,28 @@ export const APPLY_LOG_KIND_INSTRUCTIONS = "instructions";
 
 /** The headings the skill is asked to end its final message with, in the order it writes them. */
 export const APPLY_SUMMARY_HEADINGS = ["Decisions", "Deviations from design", "Interfaces for later chunks", "Remaining issues"] as const;
+
+/**
+ * The four summary fields in log order. Display names come from {@link APPLY_SUMMARY_HEADINGS},
+ * so the report parser, prompt brief, and final summary cannot drift to different headings.
+ */
+export const APPLY_SUMMARY_PARTS = [
+	{ key: "decisions", heading: APPLY_SUMMARY_HEADINGS[0] },
+	{ key: "deviations", heading: APPLY_SUMMARY_HEADINGS[1] },
+	{ key: "interfaces", heading: APPLY_SUMMARY_HEADINGS[2] },
+	{ key: "leftovers", heading: APPLY_SUMMARY_HEADINGS[3] },
+] as const;
+
+export type ApplySummaryPartKey = (typeof APPLY_SUMMARY_PARTS)[number]["key"];
+
+/** The heading of the terminal summary block. */
+export const APPLY_SUMMARY_BLOCK_HEADING = "Apply summary";
+
+/** The top-level heading of the summary Markdown file. */
+export const APPLY_SUMMARY_FILE_HEADING = "# Apply summary";
+
+/** The heading of the changed-files list in the summary Markdown file. */
+export const APPLY_SUMMARY_CHANGED_FILES_HEADING = "## Changed files";
 
 /** The openspec subcommand the loop reads its completion state with, before `--change <name> --json`. */
 export const APPLY_INSTRUCTIONS_APPLY_ARGS = ["instructions", "apply"] as const;

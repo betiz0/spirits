@@ -21,8 +21,9 @@ import {
 	APPLY_LOG_KIND_CHUNK,
 	APPLY_LOG_KIND_INSTRUCTIONS,
 	APPLY_LOG_FILE_NAME,
-	APPLY_SUMMARY_HEADINGS,
 	APPLY_SUMMARY_ITEM_MAX_CHARS,
+	APPLY_SUMMARY_PARTS,
+	type ApplySummaryPartKey,
 } from "../constants.ts";
 import { readRegularTextFile } from "../shared/regular-file.ts";
 
@@ -65,6 +66,57 @@ export interface ApplyLogLine {
 	summary?: ChunkSummary;
 	extraInstructions?: string;
 	ts: number;
+}
+
+/** String fields that may be present on either kind of log row. */
+const APPLY_LOG_STRING_FIELDS = ["change", "group", "groupHeading", "extraInstructions"] as const;
+/** String-list fields that may be present on a chunk row. */
+const APPLY_LOG_STRING_LIST_FIELDS = ["files", "doneInChunk", "doneOutside", "tasks", "open"] as const;
+
+function isStringArray(value: unknown): value is string[] {
+	return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function isChunkSummary(value: unknown): value is ChunkSummary {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const summary = value as Record<string, unknown>;
+	return APPLY_SUMMARY_PARTS.every((part) => typeof summary[part.key] === "string");
+}
+
+function isBlockedTask(value: unknown): boolean {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const task = value as Record<string, unknown>;
+	return (
+		typeof task.label === "string" &&
+		(task.kind === "依存" || task.kind === "理由") &&
+		(task.ref === undefined || typeof task.ref === "string") &&
+		(task.text === undefined || typeof task.text === "string")
+	);
+}
+
+/**
+ * Whether the fields consumed by summary assembly have their declared JSON shapes.
+ * Optional fields may be absent for older log rows; a present field with the wrong type invalidates
+ * the whole row rather than letting one bad value corrupt the rest of the summary. Instruction rows
+ * must carry their instruction text so that a valid instruction-only log remains distinguishable from
+ * an absent log.
+ */
+export function hasValidApplyLogSummaryShape(value: unknown): boolean {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const record = value as Record<string, unknown>;
+	if (record.kind !== undefined && record.kind !== APPLY_LOG_KIND_CHUNK && record.kind !== APPLY_LOG_KIND_INSTRUCTIONS) return false;
+	if (record.ts !== undefined && typeof record.ts !== "number") return false;
+	for (const field of APPLY_LOG_STRING_FIELDS) {
+		const fieldValue = record[field];
+		if (fieldValue !== undefined && typeof fieldValue !== "string") return false;
+	}
+	for (const field of APPLY_LOG_STRING_LIST_FIELDS) {
+		const fieldValue = record[field];
+		if (fieldValue !== undefined && !isStringArray(fieldValue)) return false;
+	}
+	if (record.blocked !== undefined && (!Array.isArray(record.blocked) || !record.blocked.every(isBlockedTask))) return false;
+	if (record.kind === APPLY_LOG_KIND_INSTRUCTIONS && typeof record.extraInstructions !== "string") return false;
+	return record.summary === undefined || isChunkSummary(record.summary);
 }
 
 /** What a whole log reads back as. */
@@ -121,10 +173,9 @@ function parseLogLine(line: string): ApplyLogLine | undefined {
 	}
 	if (typeof parsed !== "object" || parsed === null) return undefined;
 	const record = parsed as Record<string, unknown>;
-	if (record.change !== undefined && typeof record.change !== "string") return undefined;
+	if (!hasValidApplyLogSummaryShape(record)) return undefined;
 	const kind = record.kind === APPLY_LOG_KIND_INSTRUCTIONS ? APPLY_LOG_KIND_INSTRUCTIONS : APPLY_LOG_KIND_CHUNK;
-	const entry = record as unknown as ApplyLogLine;
-	return { ...entry, kind, ts: typeof record.ts === "number" ? record.ts : 0 };
+	return { ...record, kind, ts: typeof record.ts === "number" ? record.ts : 0 } as unknown as ApplyLogLine;
 }
 
 /** The line the loop writes before the first chunk, so an instruction survives a run that never started. */
@@ -133,10 +184,10 @@ export function instructionsLine(change: string, extraInstructions: string, ts: 
 }
 
 /**
- * The whole text of one summary block, cut at the item limit.
+ * Cut one item when it is handed to the next chunk's prompt, or a stopped-task reason for the log.
  *
- * The limit is per item, so a runaway `Decisions` cannot push the other three out of the log line — and
- * out of the next chunk's prompt, which is what it is read for (spec 塊の終わりの要約 / 上限を超えた分は捨てる).
+ * Summary headings themselves stay full in the log; `summaryText` applies this limit only while building
+ * the next chunk's brief (spec 塊の終わりの要約 / 見出しの文は全文残り節では切られる).
  */
 export function capItem(text: string): string {
 	return text.length <= APPLY_SUMMARY_ITEM_MAX_CHARS ? text : text.slice(0, APPLY_SUMMARY_ITEM_MAX_CHARS);
@@ -145,23 +196,23 @@ export function capItem(text: string): string {
 /**
  * What a chunk's final message says about itself: its summary blocks and its stopped-task reports.
  *
- * The headings are the four {@link APPLY_SUMMARY_HEADINGS} the skill is asked for, matched exactly; a
+ * The headings are the four {@link APPLY_SUMMARY_PARTS} display names the skill is asked for, matched exactly; a
  * heading none of them names opens nothing, and so does text before the first one. A report line is one of
  * the two forms and nothing else — a line that starts with a label and the stop word but carries neither a
  * dependency nor a reason, and a line whose label is not a task label, are prose (design Decision 6).
  */
 export function readChunkReport(message: string | undefined): { summary: ChunkSummary; blocked: BlockedTask[] } {
-	const blocks = new Map<string, string[]>();
+	const blocks = new Map<ApplySummaryPartKey, string[]>();
 	const blocked: BlockedTask[] = [];
 	if (message === undefined) return { summary: emptySummary(), blocked };
-	let current: string | undefined;
+	let current: ApplySummaryPartKey | undefined;
 	for (const raw of message.split("\n")) {
 		const line = raw.trim();
 		const heading = /^##+(?:\s*#+)?[ \t]*(.+?)[ \t]*$/u.exec(line);
 		if (heading !== null) {
-			const named = (APPLY_SUMMARY_HEADINGS as readonly string[]).find((candidate) => candidate === heading[1]);
-			current = named;
-			if (named !== undefined) blocks.set(named, []);
+			const part = APPLY_SUMMARY_PARTS.find((candidate) => candidate.heading === heading[1]);
+			current = part?.key;
+			if (part !== undefined) blocks.set(part.key, []);
 			continue;
 		}
 		const stop = parseBlockedLine(line);
@@ -176,13 +227,13 @@ function emptySummary(): ChunkSummary {
 	return { decisions: "", deviations: "", interfaces: "", leftovers: "" };
 }
 
-function toSummary(blocks: Map<string, string[]>): ChunkSummary {
-	const text = (key: (typeof APPLY_SUMMARY_HEADINGS)[number]): string => capItem((blocks.get(key) ?? []).join("\n").trim());
+function toSummary(blocks: Map<ApplySummaryPartKey, string[]>): ChunkSummary {
+	const text = (key: ApplySummaryPartKey): string => (blocks.get(key) ?? []).join("\n").trim();
 	return {
-		decisions: text("Decisions"),
-		deviations: text("Deviations from design"),
-		interfaces: text("Interfaces for later chunks"),
-		leftovers: text("Remaining issues"),
+		decisions: text("decisions"),
+		deviations: text("deviations"),
+		interfaces: text("interfaces"),
+		leftovers: text("leftovers"),
 	};
 }
 

@@ -65,6 +65,26 @@ test("an absent log reads as no history, not as a broken one", async () => {
 	expect(state).toEqual({ chunks: [], tailBroken: false, extraInstructions: undefined });
 });
 
+test("rows with invalid known field types are skipped before defaults are applied", async () => {
+	const dir = await changeDir();
+	const invalid = [
+		{ kind: "chunk", change: "add-example", group: 42, files: ["bad.ts"], ts: 1 },
+		{ kind: 42, change: "add-example", group: "2", ts: 1 },
+		{ kind: "chunk", change: "add-example", group: "2", ts: "1" },
+		{ kind: "chunk", change: "add-example", groupHeading: 42, ts: 1 },
+		{ kind: "chunk", change: "add-example", tasks: [42], ts: 1 },
+		{ kind: "chunk", change: "add-example", open: [42], ts: 1 },
+		{ kind: "chunk", change: "add-example", blocked: [{}], ts: 1 },
+		{ kind: "instructions", change: "add-example", extraInstructions: 42, ts: 1 },
+	].map((row) => JSON.stringify(row));
+	await writeFile(applyLogPath(dir), `${[...invalid, chunkLine("1")].join("\n")}\n`, "utf8");
+
+	const state = await readApplyLog(dir);
+	expect(state.chunks.map((entry) => entry.group)).toEqual(["1"]);
+	expect(state.extraInstructions).toBeUndefined();
+	expect(state.tailBroken).toBe(false);
+});
+
 test("a symlinked log path is refused and its target is left alone", async () => {
 	const dir = await changeDir();
 	const elsewhere = path.join(dir, "elsewhere.jsonl");
@@ -136,6 +156,23 @@ test("the four headings become the four summary parts, and both report forms are
 		{ label: "5.5", kind: "依存", ref: "6.3" },
 		{ label: "7.2", kind: "理由", text: "この節の読み直しを書いていない" },
 	]);
+});
+
+test("summary headings keep their full text when the report is read for the log", () => {
+	const long = "あ".repeat(APPLY_SUMMARY_ITEM_MAX_CHARS + 50);
+	const report = readChunkReport(
+		[
+			"### Decisions",
+			long,
+			"### Deviations from design",
+			long,
+			"### Interfaces for later chunks",
+			long,
+			"### Remaining issues",
+			long,
+		].join("\n"),
+	);
+	expect(report.summary).toEqual({ decisions: long, deviations: long, interfaces: long, leftovers: long });
 });
 
 test("an unknown heading opens nothing, and text before the first heading is not a summary", () => {

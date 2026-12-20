@@ -10,6 +10,7 @@ import { expect, test } from "bun:test";
 import {
 	checkedSince,
 	findGroup,
+	readProjectRoot,
 	readTaskLayout,
 	readTaskState,
 	readTrackedTasks,
@@ -97,6 +98,20 @@ test("an unreadable apply answer stops rather than counting as finished", () => 
 	expect(readTrackedTasks("<html>502</html>")).toBeUndefined();
 	expect(readTrackedTasks(JSON.stringify({ status: "ok" }))).toBeUndefined();
 	expect(selectChunk(layout, readTrackedTasks(JSON.stringify({ status: "ok" })))).toEqual({ kind: "unreadable" });
+});
+
+test("the apply instructions answer reads root.path, or nothing when it cannot", () => {
+	expect(readProjectRoot(JSON.stringify({ root: { path: "/work", source: "nearest" } }))).toBe("/work");
+	for (const answer of [
+		"not json",
+		JSON.stringify(null),
+		JSON.stringify({}),
+		JSON.stringify({ root: null }),
+		JSON.stringify({ root: { path: "" } }),
+		JSON.stringify({ root: { path: 42 } }),
+	]) {
+		expect(readProjectRoot(answer)).toBeUndefined();
+	}
 });
 
 test("an unfinished task under no heading stops the loop", () => {

@@ -49,6 +49,8 @@ import {
 	APPLY_NO_GROUPS_NOTICE,
 	APPLY_RUN_IN_FLIGHT_NOTICE,
 	APPLY_SEND_FAILED_NOTICE,
+	APPLY_SUMMARY_PARTS,
+	APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE,
 	APPLY_SKILL_NAME,
 	APPLY_SKILL_UNAVAILABLE_NOTICE,
 	APPLY_STATE_UNREADABLE_NOTICE,
@@ -56,6 +58,7 @@ import {
 	APPLY_TASKS_FILE_NAME,
 	APPLY_TASKS_UNMATCHED_NOTICE,
 	CLEAR_ENTRY_TYPE,
+	EXTENSION_MODE_TUI,
 	INPUT_SOURCE_EXTENSION,
 	OPENSPEC_CLI_TIMEOUT_MS,
 	RUN_OUTCOME_ABORTED,
@@ -64,7 +67,13 @@ import {
 	isInteractiveMode,
 } from "../constants.ts";
 import type { ChangeRootAnswer } from "../shared/change-root-answer.ts";
-import { appendRegularFileLine } from "../shared/regular-file.ts";
+import {
+	appendRegularFileLine,
+	createRegularFileAtomically,
+	readRegularTextFileForUpdate,
+	replaceRegularFileAtomically,
+	type AtomicRewriteFailpoint,
+} from "../shared/regular-file.ts";
 import { lastAssistantText } from "../shared/run-answer.ts";
 import {
 	checkedSince,
@@ -82,6 +91,7 @@ import {
 } from "./apply-chunk.ts";
 import {
 	applyLogPath,
+	capItem,
 	instructionsLine,
 	readApplyLog,
 	readChunkReport,
@@ -90,6 +100,11 @@ import {
 	type ChunkSummary,
 } from "./apply-log.ts";
 import type { ApplyPromptState, ChunkSummaryEntry } from "./apply-prompt.ts";
+import {
+	buildApplySummary,
+	renderApplySummaryTranscript,
+	type ApplySummaryTranscriptData,
+} from "./apply-summary.ts";
 
 /** The tools whose successful results count as an edit or a creation for the log line. */
 const EDIT_TOOLS = new Set(["edit", "write"]);
@@ -135,6 +150,8 @@ export interface ApplyRunDeps {
 	 * stream over here the way `verify/register.ts` does (d-verify4 C-12).
 	 */
 	writeStderr: (line: string) => void;
+	/** Test seam that makes the summary's atomic write or rename fail. */
+	rewriteFailpoint?: AtomicRewriteFailpoint;
 }
 
 /** The one thing `start` needs: which change, and any extra instructions the line carried. */
@@ -205,13 +222,16 @@ interface ChangeReading {
 	state?: TaskState;
 	/** The project context the same CLI answer carried. */
 	projectContext?: string;
+	/** The exact readings used to select the chunk, retained for the final summary. */
+	tasksMarkdown?: string;
+	instructionsJson?: string;
 }
 
 /**
  * The orchestrator of one session, with its event subscriptions.
  *
- * It reaches `pi` only for `sendUserMessage`, `appendEntry`, and the events; everything else comes through
- * {@link ApplyRunDeps}. One orchestration at a time, and what it hands the prompt section is this very
+ * It reaches `pi` only for `sendUserMessage`, `appendEntry`, `registerEntryRenderer`, and the events;
+ * everything else comes through {@link ApplyRunDeps}. One orchestration at a time, and what it hands the prompt section is this very
  * object, so a section and a run cannot end up about different changes.
  */
 export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): ApplyOrchestrator {
@@ -222,6 +242,10 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 	let briefed = false;
 	/** What the settle boundary of the run in flight said about it, reset by every settle. */
 	let boundaryClean = true;
+
+	// The entry is display data only. Register the renderer when the orchestrator is created, beside the
+	// layer that appends this entry type, just as the review digest does.
+	pi.registerEntryRenderer<ApplySummaryTranscriptData>(APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE, renderApplySummaryTranscript);
 
 	function release(): void {
 		session = undefined;
@@ -363,7 +387,14 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 		// reading and the record from another.
 		const state = readTracked(layout, own);
 		if (state === undefined) return { choice: { kind: "unmatched" }, layout };
-		return { choice: chunkOfState(layout, state), layout, state, projectContext: readProjectContext(stdout) };
+		return {
+			choice: chunkOfState(layout, state),
+			layout,
+			state,
+			projectContext: readProjectContext(stdout),
+			tasksMarkdown: markdown,
+			instructionsJson: stdout,
+		};
 	}
 
 	/** The chunk's log line: what got checked where, what the run edited, and what it said. */
@@ -437,9 +468,58 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 		await advance(next, current, ctx);
 	}
 
+	/** Write the final summary from the same reading that selected the last chunk. */
+	async function writeCompletedSummary(
+		next: ChangeReading,
+		current: Pick<Orchestration, "changeName" | "changeRoot">,
+		ctx: ExtensionContext,
+	): Promise<void> {
+		if (next.tasksMarkdown === undefined || next.instructionsJson === undefined) return;
+		const logged = await readApplyLog(current.changeRoot);
+		// An instruction-only log is still a progress log. Its valid row is a presence marker; the
+		// summary builder uses chunk rows only for group text and files.
+		const log = logged.extraInstructions === undefined
+			? logged.chunks
+			: [instructionsLine(current.changeName, logged.extraInstructions, 0), ...logged.chunks];
+		if (log.length === 0) return;
+		const summary = buildApplySummary({
+			changeName: current.changeName,
+			changeRoot: current.changeRoot,
+			tasksMarkdown: next.tasksMarkdown,
+			instructionsJson: next.instructionsJson,
+			log,
+		});
+		if (summary === undefined) return;
+
+		// Distinguish an absent target from anything already standing there. Atomic creation and
+		// replacement both refuse a symlink or another non-regular file at the final open.
+		const existing = await readRegularTextFileForUpdate(summary.summaryPath);
+		if (existing.kind === "unreadable") return;
+		const written =
+			existing.kind === "absent"
+				? await createRegularFileAtomically(summary.summaryPath, summary.file, deps.rewriteFailpoint)
+				: await replaceRegularFileAtomically(summary.summaryPath, summary.file, deps.rewriteFailpoint);
+		if (!written || ctx.mode !== EXTENSION_MODE_TUI) return;
+		try {
+			pi.appendEntry<ApplySummaryTranscriptData>(APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE, {
+				changeName: summary.changeName,
+				block: summary.block,
+			});
+		} catch {
+			// The file is already safe; a display failure must not turn completion into a failure.
+		}
+	}
+
 	/** Send the next chunk of a reading already taken, or end the loop with the notice that says there is none. */
 	async function advance(next: ChangeReading, current: Orchestration, ctx: ExtensionContext): Promise<void> {
 		if (next.choice.kind === "done") {
+			try {
+				await writeCompletedSummary(next, current, ctx);
+			} catch {
+				// Summary generation is an output artifact, never a reason to overturn the CLI's completion.
+			}
+			// Keep the orchestration occupied during the asynchronous write; a second command must not
+			// start beside it and race the same summary path.
 			release();
 			tell(APPLY_COMPLETED_NOTICE, ctx);
 			return;
@@ -543,6 +623,11 @@ export function createApplyOrchestrator(pi: ExtensionAPI, deps: ApplyRunDeps): A
 
 			const next = await readChange(changeRoot, request.changeName);
 			if (next.choice.kind === "done") {
+				try {
+					await writeCompletedSummary(next, { changeName: request.changeName, changeRoot }, ctx);
+				} catch {
+					// Summary generation is an output artifact, never a reason to overturn the CLI's completion.
+				}
 				reserved = false;
 				return { kind: "done" };
 			}
@@ -687,21 +772,14 @@ function blockedWords(blocked: readonly BlockedTask[]): string[] {
 	);
 }
 
-const SUMMARY_LABELS: readonly [keyof ChunkSummary, string][] = [
-	["decisions", "Decisions"],
-	["deviations", "Deviations from design"],
-	["interfaces", "Interfaces for later chunks"],
-	["leftovers", "Remaining issues"],
-];
-
 /** One chunk's summary as one block — its heading, then the labelled parts, empty ones dropped. */
 function summaryText(line: { groupHeading?: string; group?: string; summary?: ChunkSummary }): string | undefined {
 	const summary = line.summary;
 	if (summary === undefined) return undefined;
 	const parts: string[] = [];
-	for (const [key, label] of SUMMARY_LABELS) {
+	for (const { key, heading } of APPLY_SUMMARY_PARTS) {
 		const body = summary[key];
-		if (typeof body === "string" && body.trim() !== "") parts.push(`#### ${label}\n${body}`);
+		if (typeof body === "string" && body.trim() !== "") parts.push(`#### ${heading}\n${capItem(body)}`);
 	}
 	if (parts.length === 0) return undefined;
 	const heading = line.groupHeading ?? (line.group === undefined ? undefined : `${line.group}.`);

@@ -23,6 +23,10 @@ import {
 	APPLY_STOPPED_NOTICE,
 	APPLY_TASKS_UNMATCHED_NOTICE,
 	APPLY_RUN_IN_FLIGHT_NOTICE,
+	APPLY_LOG_KIND_CHUNK,
+	APPLY_SUMMARY_FILE_NAME,
+	APPLY_SUMMARY_ITEM_MAX_CHARS,
+	APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE,
 	CLEAR_COMPACTION_SUMMARY,
 	CLEAR_ENTRY_TYPE,
 } from "../src/constants.ts";
@@ -30,6 +34,7 @@ import type { RoutingSettings } from "../src/config.ts";
 import { createRoutingPhase } from "../src/routing/phase.ts";
 import { resolveRequestRole, resolveRequestThinkingLevel } from "../src/routing/plan.ts";
 import { createApplyOrchestrator } from "../src/commands/apply-run.ts";
+import type { AtomicRewriteFailpoint } from "../src/shared/regular-file.ts";
 import { boundaryCompactionResult, clearedMessageCount } from "../src/commands/clear.ts";
 import { registerApplyPrompt } from "../src/commands/apply-prompt.ts";
 import { APPLY_PROMPT_SECTION } from "../src/constants.ts";
@@ -40,6 +45,21 @@ import { FakePi } from "./routing/fake-pi.ts";
 
 // Two groups, three tasks. `## 1.` is the chunk a fresh run picks, and the file the fake CLI reads.
 const TASKS = ["# Tasks", "", "## 1. 定数", "", "- [ ] 1.1 値を置く", "- [ ] 1.2 表を直す", "", "## 2. 塊の組み立て", "", "- [ ] 2.1 グループを読む", ""].join("\n");
+
+const DONE_TASKS = TASKS.replaceAll("- [ ]", "- [x]");
+
+const LONG_SUMMARY = {
+	decisions: "あ".repeat(APPLY_SUMMARY_ITEM_MAX_CHARS + 20),
+	deviations: "い".repeat(APPLY_SUMMARY_ITEM_MAX_CHARS + 20),
+	interfaces: "う".repeat(APPLY_SUMMARY_ITEM_MAX_CHARS + 20),
+	leftovers: "え".repeat(APPLY_SUMMARY_ITEM_MAX_CHARS + 20),
+};
+const LONG_SUMMARY_ANSWER = [
+	`### Decisions\n${LONG_SUMMARY.decisions}`,
+	`### Deviations from design\n${LONG_SUMMARY.deviations}`,
+	`### Interfaces for later chunks\n${LONG_SUMMARY.interfaces}`,
+	`### Remaining issues\n${LONG_SUMMARY.leftovers}`,
+].join("\n");
 
 const dirs: string[] = [];
 
@@ -81,6 +101,8 @@ interface LoopOptions {
 	mode?: ExtensionMode;
 	/** Whether the host reports itself idle, which is what a start re-checks before its boundary. */
 	idle?: boolean;
+	/** Test seam that makes the summary's atomic write or rename fail. */
+	rewriteFailpoint?: AtomicRewriteFailpoint;
 	/** A real pi session behind the context, for the cases that read a conversation back. */
 	// biome-ignore lint/suspicious/noExplicitAny: the host's session type is a union the fakes erase.
 	/** pi's own session shape, for a case that reads a conversation back out of it. */
@@ -162,6 +184,7 @@ async function makeLoop(options: LoopOptions = {}): Promise<Loop> {
 		readFile: async (filePath) => files.get(filePath),
 		listCommands: () => pi.getCommands(),
 		bundledSkillsRoot,
+		...(options.rewriteFailpoint === undefined ? {} : { rewriteFailpoint: options.rewriteFailpoint }),
 		writeStderr: (line) => {
 			stderrLines.push(line.trimEnd());
 		},
@@ -271,6 +294,53 @@ function launchLine(loop: Loop): string {
 	return loop.pi.sent.at(-1)?.text ?? "";
 }
 
+/** The summary entries are separate from the clear boundaries the loop writes. */
+function summaryEntries(loop: Loop): Array<{ customType: string; data: unknown }> {
+	return loop.pi.entries.filter((entry) => entry.customType === APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE);
+}
+
+/** The summary file, or undefined when the completion path did not create it. */
+async function summaryFile(loop: Loop): Promise<string | undefined> {
+	return await readFile(path.join(loop.changeRoot, APPLY_SUMMARY_FILE_NAME), "utf8").catch(() => undefined);
+}
+
+/** A completed change with one chunk row, including a task completed outside that chunk. */
+async function seedCompletedLog(loop: Loop, doneOutside: readonly string[] = ["2.1"]): Promise<void> {
+	const line = {
+		kind: APPLY_LOG_KIND_CHUNK,
+		change: "add-example",
+		group: "1",
+		groupHeading: "1. 定数",
+		tasks: ["1.1", "1.2"],
+		doneInChunk: ["1.1", "1.2"],
+		doneOutside: [...doneOutside],
+		files: ["/work/a.ts"],
+		summary: {
+			decisions: "- reopened decision",
+			deviations: "- reopened deviation",
+			interfaces: "- reopened interface",
+			leftovers: "- reopened issue",
+		},
+		ts: 1,
+	};
+	await writeFile(path.join(loop.changeRoot, APPLY_LOG_FILE_NAME), `${JSON.stringify(line)}\n`, "utf8");
+}
+
+/** The four long items must be capped in the brief, not in the log. */
+function expectCappedLongSummary(section: string | undefined): void {
+	const text = section ?? "";
+	expect(text).not.toBe("");
+	for (const [label, body] of [
+		["Decisions", LONG_SUMMARY.decisions],
+		["Deviations from design", LONG_SUMMARY.deviations],
+		["Interfaces for later chunks", LONG_SUMMARY.interfaces],
+		["Remaining issues", LONG_SUMMARY.leftovers],
+	] as const) {
+		expect(text).toContain(`#### ${label}\n${body.slice(0, APPLY_SUMMARY_ITEM_MAX_CHARS)}`);
+		expect(text).not.toContain(body);
+	}
+}
+
 // --- starting a run ---------------------------------------------------------
 
 test("a start that cannot name the change reads nothing", async () => {
@@ -309,11 +379,105 @@ test("a second line is refused before the change is looked up", async () => {
 	expect(loop.pi.sent).toHaveLength(1);
 });
 
-test("a change whose every box is checked says so and sends nothing", async () => {
-	const loop = await makeLoop({ tasks: TASKS.replaceAll("- [ ]", "- [x]") });
+test("re-starting a completed change without a progress log only reports done", async () => {
+	const loop = await makeLoop({ tasks: DONE_TASKS });
 	expect(await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx)).toEqual({ kind: "done" });
 	expect(loop.pi.sent).toEqual([]);
 	expect(loop.pi.entries).toEqual([]);
+	// The command layer owns the notification for this start-done result. With no progress log there
+	// is no summary artifact or display entry to add.
+	expect(await summaryFile(loop)).toBeUndefined();
+	expect(summaryEntries(loop)).toEqual([]);
+});
+
+test("re-starting with only an instruction row creates and regenerates the summary", async () => {
+	for (const existing of [false, true]) {
+		const loop = await makeLoop({ tasks: DONE_TASKS });
+		const instruction = JSON.stringify({
+			kind: "instructions",
+			change: "add-example",
+			extraInstructions: "instruction must not be summarized",
+			ts: 1,
+		});
+		await writeFile(path.join(loop.changeRoot, APPLY_LOG_FILE_NAME), `${instruction}\n`, "utf8");
+		if (existing) await writeFile(path.join(loop.changeRoot, APPLY_SUMMARY_FILE_NAME), "old summary\n", "utf8");
+
+		expect(await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx)).toEqual({ kind: "done" });
+
+		const file = await summaryFile(loop);
+		expect(file).toContain("# Apply summary");
+		expect(file).toContain("Progress: 3/3");
+		expect(file).not.toContain("instruction must not be summarized");
+		expect(file).not.toContain("old summary");
+		expect(summaryEntries(loop)).toHaveLength(1);
+	}
+});
+
+test("re-starting a completed change creates a missing summary from its log", async () => {
+	const loop = await makeLoop({ tasks: DONE_TASKS });
+	await seedCompletedLog(loop);
+
+	expect(await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx)).toEqual({ kind: "done" });
+
+	const file = await summaryFile(loop);
+	expect(file).toContain("# Apply summary");
+	expect(file).toContain("Progress: 3/3");
+	expect(file).toContain("reopened decision");
+	expect(summaryEntries(loop)).toHaveLength(1);
+	expect(loop.pi.sent).toEqual([]);
+});
+
+test("re-starting after a manual completion includes it in the final group", async () => {
+	const loop = await makeLoop({ tasks: DONE_TASKS });
+	await seedCompletedLog(loop, []);
+
+	expect(await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx)).toEqual({ kind: "done" });
+
+	const file = await summaryFile(loop);
+	const secondGroup = file?.split("## 2. 塊の組み立て")[1] ?? "";
+	expect(secondGroup).toContain("Completed tasks: 2.1");
+	expect(secondGroup.match(/2\.1/g)).toHaveLength(1);
+	expect(summaryEntries(loop)).toHaveLength(1);
+});
+
+test("re-starting a completed change regenerates an existing summary", async () => {
+	const loop = await makeLoop({ tasks: DONE_TASKS });
+	await seedCompletedLog(loop);
+	const summaryPath = path.join(loop.changeRoot, APPLY_SUMMARY_FILE_NAME);
+	await writeFile(summaryPath, "old summary\n", "utf8");
+
+	expect(await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx)).toEqual({ kind: "done" });
+
+	expect(await summaryFile(loop)).not.toContain("old summary");
+	expect(await summaryFile(loop)).toContain("reopened decision");
+	expect(summaryEntries(loop)).toHaveLength(1);
+});
+
+test("a failed summary replacement keeps the original file and entry count", async () => {
+	let temporaryPath = "";
+	const loop = await makeLoop({
+		tasks: DONE_TASKS,
+		rewriteFailpoint: async (phase, candidate) => {
+			if (phase !== "temp-created") return;
+			temporaryPath = candidate;
+			await rm(candidate);
+			await mkdir(candidate);
+		},
+	});
+	await seedCompletedLog(loop);
+	const summaryPath = path.join(loop.changeRoot, APPLY_SUMMARY_FILE_NAME);
+	await writeFile(summaryPath, "original summary\n", "utf8");
+	const entriesBefore = loop.pi.entries.length;
+
+	try {
+		expect(await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx)).toEqual({ kind: "done" });
+		expect(temporaryPath).not.toBe("");
+		expect(await summaryFile(loop)).toBe("original summary\n");
+		expect(loop.pi.entries).toHaveLength(entriesBefore);
+		expect(summaryEntries(loop)).toEqual([]);
+	} finally {
+		if (temporaryPath !== "") await rm(temporaryPath, { recursive: true, force: true });
+	}
 });
 
 test("a send the host refuses leaves nothing waiting behind it", async () => {
@@ -392,6 +556,63 @@ test("the only round the loop runs is the one that picks the next group", async 
 	for (const args of asked) {
 		expect(args[0]).toBe("instructions");
 		expect(args[1]).toBe("apply");
+	}
+});
+
+test("completion writes the summary and appends one TUI entry", async () => {
+	const loop = await makeLoop();
+	expect(loop.pi.entryRenderers.has(APPLY_SUMMARY_TRANSCRIPT_ENTRY_TYPE)).toBe(true);
+	const summaryPath = path.join(loop.changeRoot, APPLY_SUMMARY_FILE_NAME);
+	// An existing regular file takes the atomic replacement branch rather than being truncated.
+	await writeFile(summaryPath, "old summary\n", "utf8");
+	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
+	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
+	await runChunk(loop, {
+		answer: "### Decisions\n- done\n\n### Deviations from design\n- real deviation\n\n### Remaining issues\nなし",
+		edits: ["/work/a.ts"],
+	});
+
+	const file = await summaryFile(loop);
+	expect(file).toContain("# Apply summary");
+	expect(file).toContain("Change: add-example");
+	expect(file).toContain("Progress: 3/3");
+	expect(file).toContain("/work/a.ts");
+	expect(file).not.toContain("old summary");
+	const entries = summaryEntries(loop);
+	expect(entries).toHaveLength(1);
+	const data = entries[0]?.data as { changeName?: string; block?: string } | undefined;
+	expect(data?.changeName).toBe("add-example");
+	expect(data?.block).toContain("Progress: 3/3");
+	expect(data?.block).toContain("real deviation");
+	expect(data?.block).not.toContain("Remaining issues");
+	expect(loop.notices).toContain(APPLY_COMPLETED_NOTICE);
+});
+
+test("a waiting conversation that finishes the last task writes the same summary and one entry", async () => {
+	const loop = await makeLoop();
+	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
+	loop.setTasks(TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く"));
+	await runChunk(loop, { answer: "### Remaining issues\n1.2 BLOCKED ON 2.1" });
+	expect(loop.orchestrator.state()).toMatchObject({ phase: "waiting", groupNumber: "1" });
+
+	loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
+	await runChunk(loop, { answer: "### Decisions\n- finished in the conversation" });
+	expect(await summaryFile(loop)).toContain("Progress: 3/3");
+	expect(summaryEntries(loop)).toHaveLength(1);
+	expect(loop.notices).toContain(APPLY_COMPLETED_NOTICE);
+});
+
+test("non-TUI completion writes the file without adding a summary entry", async () => {
+	for (const mode of ["rpc", "print", "json"] as const) {
+		const loop = await makeLoop({ mode });
+		await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
+		loop.setTasks(TASKS.replaceAll("- [ ]", "- [x]"));
+		await runChunk(loop, { answer: "### Decisions\n- done" });
+
+		expect(await summaryFile(loop)).toContain("Progress: 3/3");
+		expect(summaryEntries(loop)).toEqual([]);
+		if (mode === "rpc") expect(loop.notices).toContain(APPLY_COMPLETED_NOTICE);
+		else expect(loop.stderr().at(-1)).toBe(APPLY_COMPLETED_NOTICE);
 	}
 });
 
@@ -672,6 +893,31 @@ test("a finished chunk hands its summary to the next one", async () => {
 		groupNumber: "2",
 		summaries: [{ groupNumber: "1", groupHeading: "1. 定数" }],
 	});
+});
+
+test("long summaries stay full in the log and are capped in live and reopened briefs", async () => {
+	const groupOneDone = TASKS.replace("- [ ] 1.1 値を置く", "- [x] 1.1 値を置く").replace("- [ ] 1.2 表を直す", "- [x] 1.2 表を直す");
+	const loop = await makeLoop({ section: true });
+	await loop.orchestrator.start({ changeName: "add-example", cwd: "/work" }, loop.ctx);
+	loop.setTasks(groupOneDone);
+	await runChunk(loop, { answer: LONG_SUMMARY_ANSWER });
+
+	// The log keeps every character; only the brief built for the next chunk is cut.
+	const [line] = await loggedLines(loop);
+	expect(line?.summary).toEqual(LONG_SUMMARY);
+	expectCappedLongSummary(await briefOf(loop, launchLine(loop)));
+
+	// A new orchestrator rebuilds the same brief from the log, with the same four caps.
+	const reopened = await makeLoop({
+		changeRoot: loop.changeRoot,
+		bundledSkillsRoot: loop.bundledSkillsRoot,
+		tasks: groupOneDone,
+		section: true,
+	});
+	expect(await reopened.orchestrator.start({ changeName: "add-example", cwd: "/work" }, reopened.ctx)).toEqual({
+		kind: "started",
+	});
+	expectCappedLongSummary(await briefOf(reopened, launchLine(reopened)));
 });
 
 test("a log path that is not a regular file stops the loop without a send", async () => {

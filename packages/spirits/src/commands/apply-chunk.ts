@@ -157,6 +157,26 @@ export function readProjectContext(stdout: string): string | undefined {
 }
 
 /**
+ * The project root an `openspec instructions apply --json` answer carries: `root.path`.
+ *
+ * The summary uses this root to make logged absolute paths relative. An answer without a usable path
+ * has no root to give; completion is still read independently by {@link readTrackedTasks}.
+ */
+export function readProjectRoot(stdout: string): string | undefined {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stdout);
+	} catch {
+		return undefined;
+	}
+	if (typeof parsed !== "object" || parsed === null) return undefined;
+	const root = (parsed as { root?: unknown }).root;
+	if (typeof root !== "object" || root === null) return undefined;
+	const projectRoot = (root as { path?: unknown }).path;
+	return typeof projectRoot === "string" && projectRoot !== "" ? projectRoot : undefined;
+}
+
+/**
  * The tracked tasks of one file, which is the change's own `tasks.md` and nothing else.
  *
  * An answer that mixes in a task from another source — another change, a file the CLI invented — would
