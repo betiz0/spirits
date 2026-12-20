@@ -3,8 +3,8 @@
  *
  * `registerContinualHarness` resolves the configuration once, registers the four codemode
  * tools, subscribes to `before_agent_start` to fill the `spirits` / `spirits_memory` prompt
- * sections — plus the output language section, when the load resolved a non-English one — and
- * returns the `goal` / `note` host functions for the root `tsrepl`.
+ * sections — plus the output language section, when the load resolved one — and returns the
+ * `goal` / `note` host functions for the root `tsrepl`.
  *
  * The handler only adds its own sections: other sections and `forceSystemPrompt` are left
  * untouched so pi's default prompt survives. Memory read failures inside
@@ -19,8 +19,9 @@
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { EXTENSION_MODE_TUI } from "../constants.ts";
-import { loadConfig } from "../config.ts";
+import { loadConfig, resolveOutputLanguageName } from "../config.ts";
 import type { HostFnEntry } from "../repl/registry.ts";
+import type { AgentMessage } from "../types/host.ts";
 import { createGoalHostFn } from "./goal.ts";
 import { buildMemorySummary, createNoteHostFn } from "./memory.ts";
 import {
@@ -39,12 +40,6 @@ const SECTION_MEMORY = "spirits_memory";
 
 /** System prompt section carrying the output language rule. */
 const SECTION_OUTPUT_LANGUAGE = "spirits_output_language";
-
-/**
- * The only base language that needs no rule: the bundled skills and every heading the product reads
- * are already English, so an English reader is asked for nothing.
- */
-const BASE_LANGUAGE_ENGLISH = "en";
 
 export interface ContinualHarnessOptions {
 	agentDir: string;
@@ -72,23 +67,49 @@ export interface ContinualHarnessOptions {
 const COMPACTION_START_REASONS = new Set<string>(["startup", "new"]);
 
 /**
- * The three lines of the output language section, naming the tag exactly as the settings file spells it
- * (design Decision 5). The tag rather than a language name: no table could cover every locale, and a
- * table would need maintaining.
+ * The five lines of the output language section, naming the language through
+ * `resolveOutputLanguageName` (design D3). The section key is unchanged because the bundled skills
+ * point at it by name.
  */
 function outputLanguageSection(language: string): string {
 	return [
-		`Write the run's final answer and the body of \`intent.md\` in ${language}.`,
-		"Keep headings, field names, IDs, paths, commands, and code in English as the skills write them.",
+		`Output language: ${resolveOutputLanguageName(language)}`,
+		"Write the run's final answer and the body of `intent.md` in the output language above, including bullet points and table cells.",
+		"Follow the structure of the skills' instructions, templates, and examples even when they are in English, and write your own text in the output language.",
+		"Keep headings, field names, IDs, paths, commands, and code exactly as the skills write them.",
 		"Do not rewrite the Original Request.",
 	].join("\n");
 }
 
-/** Whether a locale tag's base language is English, read before the first `-` or `_`, ignoring casing. */
-function isEnglishLanguage(language: string): boolean {
-	const separator = language.search(/[-_]/u);
-	const base = (separator === -1 ? language : language.slice(0, separator)).toLowerCase();
-	return base === BASE_LANGUAGE_ENGLISH;
+/**
+ * The reminder repeated at the end of the last message of every request while a language is resolved
+ * (design D4). It names the language through the same `resolveOutputLanguageName` the section does, so
+ * the name is decided in one place.
+ */
+function outputLanguageReminder(language: string): string {
+	return `Reminder: write the final answer and the body of \`intent.md\` in ${resolveOutputLanguageName(language)}. Keep headings, field names, IDs, paths, commands, and code as the skills write them.`;
+}
+
+/**
+ * Copy a request's transcript with `text` appended to its last message's body (design D4).
+ *
+ * The body is either a string or a content-part list; both are extended in the copy and the message's
+ * role and every other field are carried over, so the kind of the last message does not matter. A
+ * request with no message, or whose last message has no body, returns undefined, which is what keeps
+ * pi's transcript unchanged.
+ */
+function appendToLastMessage(messages: AgentMessage[], text: string): AgentMessage[] | undefined {
+	const last = messages.at(-1);
+	if (last === undefined || !("content" in last)) return undefined;
+	const body: unknown = last.content;
+	const appendedBody =
+		typeof body === "string"
+			? `${body}\n\n${text}`
+			: Array.isArray(body)
+				? [...body, { type: "text", text }]
+				: undefined;
+	if (appendedBody === undefined) return undefined;
+	return [...messages.slice(0, -1), { ...last, content: appendedBody } as AgentMessage];
 }
 
 /** Register the continual harness and return `[goal, note]` for the root tsrepl. */
@@ -148,12 +169,23 @@ export function registerContinualHarness(
 		if (summary !== undefined) {
 			event.systemPromptOptions.sections[SECTION_MEMORY] = summary;
 		}
-		// One section, and only for a language that is not English: an unset language and an English
-		// locale leave the prompt exactly as it was, including any section another extension added.
-		if (outputLanguage !== undefined && !isEnglishLanguage(outputLanguage)) {
+		// One section whenever a language was resolved: English values get the section too, because the
+		// English skill text is exactly what pushes the final answer back to English (design D3).
+		if (outputLanguage !== undefined) {
 			event.systemPromptOptions.sections[SECTION_OUTPUT_LANGUAGE] = outputLanguageSection(outputLanguage);
 		}
 	});
+
+	// The reminder goes on the request, not the session: this hook runs after every `context` handler has
+	// sliced the transcript, and pi sends what it returns as it is, so the `/spirits-clear` boundary
+	// survives and the reminder never reaches the session file (design D4).
+	if (outputLanguage !== undefined) {
+		const reminder = outputLanguageReminder(outputLanguage);
+		pi.on("context_with_system", (event) => {
+			const messages = appendToLastMessage(event.messages, reminder);
+			return messages === undefined ? undefined : { messages };
+		});
+	}
 
 	return [goal, note];
 }

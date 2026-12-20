@@ -9,11 +9,11 @@
 
 import { expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { asExtensionApi, customEntry, fakeBeforeAgentStartEvent, fakeModel, fakeSourceInfo, fakeSystemPromptOptions, hostEventRegistrar, nextEntryId, slashCommandInfo, withoutEvent } from "./host/fake-pi.ts";
+import { asExtensionApi, assistantMessage, customEntry, fakeBeforeAgentStartEvent, fakeContextWithSystemEvent, fakeModel, fakeSourceInfo, fakeSystemPromptOptions, hostEventRegistrar, nextEntryId, slashCommandInfo, systemMessage, userMessage, withoutEvent } from "./host/fake-pi.ts";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ContextEventResult, ExtensionCommandContext, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PiModel } from "../src/types/host.ts";
 import { COMMAND_SPIRITS_CLEAR, COMMAND_SPIRITS_ROLE, DEFAULT_TODO_TOGGLE_KEY, ENV_ACTION_GUARD, ENV_AGENT_DIR, ENV_OPENSPEC_DISABLED, INTENT_HTML_FILE_NAME, ROLE_MODEL_STATUS_KEY, ROLE_STATUS_KEY, SETTINGS_FILE_NAME, STEP_ENTRY_TYPE, TOOL_NAME_SKILL_SAVE, TOOL_NAME_VERIFY_REPORT_SAVE } from "../src/constants.ts";
 import { OPENSPEC_DETECTION_SLOT } from "../src/harness/openspec/detect.ts";
@@ -23,8 +23,9 @@ import spiritsExtension, { fallbackRoutingPhase } from "../src/index.ts";
 import { projectSettingsPath } from "../src/commands/settings-store.ts";
 import { createChildModelResolver } from "../src/routing/child.ts";
 import { registerDualModelRouting } from "../src/routing/register.ts";
-import { AUTO_SELECTION, fakeCatalog, FakePi, fakeToolContext, makeCustomEntry, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
+import { AUTO_SELECTION, fakeCatalog, fakeCommandContext, FakePi, fakeToolContext, makeCustomEntry, makeInputEvent, makeRequest, makeSettledEvent } from "./routing/fake-pi.ts";
 import { makeToolContext } from "./support.ts";
+import { SessionManager } from "./pi-runtime/session-manager.ts";
 
 const SONNET: PiModel = fakeModel("anthropic", "claude-sonnet-4-5", { name: "Sonnet", api: "anthropic" });
 
@@ -752,25 +753,27 @@ async function outputLanguageSection(
 	return { section: event.systemPromptOptions.sections.spirits_output_language, notices };
 }
 
-// spec `output-language / 出力言語の節を足す条件` and `不正な値は未設定として扱う`: the entry resolves the
-// global file once and hands the harness the value, so an English locale and a value that does not read
-// cost the section, and the unreadable one says nothing.
-for (const [language, expected] of [
-	["ja_JP", true],
-	["en_US", false],
-	["en", false],
-	["japanese", false],
-] as const) {
-	test(`the global output.language ${language} ${expected ? "adds" : "leaves out"} the output language section`, async () => {
+// spec `output-language / 出力言語の節を足す条件`: the entry resolves the global file once and hands the
+// harness the value, so every value that is not empty adds the section — an English locale and a value
+// outside the locale shape included — and only an unset value leaves it out.
+for (const language of ["ja_JP", "en_US", "en", "japanese"] as const) {
+	test(`the global output.language ${language} adds the output language section`, async () => {
 		await withSettingsDir(JSON.stringify({ output: { language } }), async (pi) => {
 			const { section, notices } = await outputLanguageSection(pi);
-			expect(section === undefined, String(section)).toBe(!expected);
-			if (expected) expect(section).toContain(language);
+			expect(section?.split("\n")[0]).toMatch(/^Output language: .+/);
 			// A value spirits cannot read is not a failure the user hears about.
 			expect(notices.filter((notice) => notice.toLowerCase().includes("output"))).toEqual([]);
 		});
 	});
 }
+
+// spec `不正な値は未設定として扱う`: only an unset value leaves the section out.
+test("an unset output.language leaves out the output language section", async () => {
+	await withSettingsDir(undefined, async (pi) => {
+		const { section } = await outputLanguageSection(pi);
+		expect(section).toBeUndefined();
+	});
+});
 
 // spec `output-language / プロジェクトの設定ファイルは候補にしない`: the same key under the session's
 // `.spirits/settings.json` is not a candidate, because the entry reads only the global file per load.
@@ -796,8 +799,53 @@ test("an output.language written after the load lands on the next load", async (
 		const reloaded = new FakePi();
 		expect(() => spiritsExtension(asExtensionApi(reloaded))).not.toThrow();
 		const after = await outputLanguageSection(reloaded);
-		expect(after.section).toContain("ja_JP");
+		expect(after.section).toContain("Japanese (Japan)");
 		expect(after.notices.filter((notice) => notice.toLowerCase().includes("output"))).toEqual([]);
+	});
+});
+
+// spec `output-language / 出力言語の再掲をリクエストの末尾に足す` and design D4: the reminder goes on the
+// request after the `context` handler has sliced the transcript, so the `/spirits-clear` boundary
+// survives, and the copy never reaches the session file. The session is pi's own, opened on a real file.
+test("the reminder lands after the clear boundary and stays out of the session file", async () => {
+	await withSettingsDir(JSON.stringify({ output: { language: "ja_JP" } }), async (pi, agentDir) => {
+		const sessionFile = join(agentDir, "session.jsonl");
+		const sm = SessionManager.open(sessionFile, agentDir, process.cwd());
+		sm.appendMessage(systemMessage("system prompt and tool loadout"));
+		sm.appendMessage(userMessage("old question"));
+		sm.appendMessage(assistantMessage("old answer"));
+
+		pi.appendEntry = (customType: string, data?: unknown): void => {
+			sm.appendCustomEntry(customType, data);
+		};
+		const base = fakeCommandContext();
+		const ctx = { ...base.ctx, sessionManager: sm } as unknown as ExtensionCommandContext;
+		const command = pi.commands.get(COMMAND_SPIRITS_CLEAR);
+		if (!command) throw new Error(`${COMMAND_SPIRITS_CLEAR} was not registered`);
+		await command.handler("", ctx);
+		sm.appendMessage(userMessage("question after the clear"));
+
+		// pi hands the `context` handler the projection with the system prompt taken out; the handler
+		// slices the two cleared turns away.
+		const messages = sm.buildSessionProjection().messages.filter((message) => message.role !== "system");
+		const contextResults = await pi.fire("context", { type: "context", messages }, ctx);
+		const sliced = (contextResults[0] as ContextEventResult | undefined)?.messages ?? messages;
+		expect(sliced.map((message) => ("content" in message ? message.content : undefined))).toEqual([
+			"question after the clear",
+		]);
+
+		// The reminder is on the last message of the request, and the cleared turns are not back.
+		const reminder = "Reminder: write the final answer and the body of `intent.md` in Japanese (Japan) / 日本語 (日本). Keep headings, field names, IDs, paths, commands, and code as the skills write them.";
+		const systemResults = await pi.fire("context_with_system", fakeContextWithSystemEvent(sliced), ctx);
+		const request = (systemResults[0] as ContextEventResult | undefined)?.messages ?? [];
+		expect(request.map((message) => ("content" in message ? message.content : undefined))).toEqual([
+			`question after the clear\n\n${reminder}`,
+		]);
+
+		// The session file is the branch the session already had: the reminder is request-only.
+		const file = await Bun.file(sm.getSessionFile() ?? sessionFile).text();
+		expect(file).not.toContain("Reminder:");
+		expect(pi.errors).toEqual([]);
 	});
 });
 

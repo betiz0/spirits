@@ -8,6 +8,7 @@ import {
 	readRoutingSettings,
 	readStrongModelSetting,
 	resolveOutputLanguage,
+	resolveOutputLanguageName,
 	resolveRlmChildDurationMs,
 	resolveTodoConfig,
 } from "../src/config.ts";
@@ -206,37 +207,51 @@ test("resolveRlmChildDurationMs は rlm.timeoutMinutes だけを読み、不正�
 	expect(resolveRlmChildDurationMs({ rlm: { timeoutMinutes: 35791 } })).toBe(2147460000);
 });
 
-// spec `output-language / 出力言語の設定は全体の設定ファイルだけから読む`: 通るのはロケール形式の値だけ。
-// 読み方と未設定の扱いは resolveRlmChildDurationMs と同じで、通知はしない。
-test("resolveOutputLanguage reads only a locale-shaped output.language and drops anything else", () => {
+// spec `output-language / 出力言語の設定は全体の設定ファイルだけから読む`: 前後の空白を除いて空でない
+// 文字列なら何でも通り、文字列でない値と空だけが未設定になる。読み方と未設定の扱いは
+// resolveRlmChildDurationMs と同じで、通知はしない。
+test("resolveOutputLanguage reads any non-empty string and drops everything else", () => {
 	expect(resolveOutputLanguage({ output: { language: "ja_JP" } })).toBe("ja_JP");
 	expect(resolveOutputLanguage({ output: { language: "en" } })).toBe("en");
 	expect(resolveOutputLanguage({ output: { language: " en-US " } })).toBe("en-US");
 	expect(resolveOutputLanguage({ output: { language: "zh-Hans-CN" } })).toBe("zh-Hans-CN");
+	// ロケール形式に合わない値もそのまま受理する (design D1)。
+	expect(resolveOutputLanguage({ output: { language: "japanese" } })).toBe("japanese");
+	expect(resolveOutputLanguage({ output: { language: "Written Cantonese（書面粵語）" } })).toBe(
+		"Written Cantonese（書面粵語）",
+	);
 	const invalidSettings: unknown[] = [
 		{},
 		"not an object",
 		{ output: null },
 		{ output: {} },
 		{ output: "ja_JP" },
-		// 基底言語は 2〜3 文字なので "japanese" は言語名として読まない。
-		{ output: { language: "japanese" } },
 		{ output: { language: 2 } },
 		{ output: { language: true } },
 		{ output: { language: null } },
 		{ output: { language: ["ja_JP"] } },
 		{ output: { language: "" } },
 		{ output: { language: "   " } },
-		// 基底言語 1 文字、部分タグ 8 文字超、記号混入は形式外。
-		{ output: { language: "j" } },
-		{ output: { language: "ja_JP_toolongsubtag" } },
-		{ output: { language: "ja-JP!" } },
 		// プロジェクトの設定ファイルは候補にしない: 渡されるのは全体の設定のオブジェクトだけ。
 		{ language: "ja_JP" },
 	];
 	for (const settings of invalidSettings) {
 		expect(resolveOutputLanguage(settings), JSON.stringify(settings)).toBeUndefined();
 	}
+});
+
+// spec `output-language / 出力言語の節の中身`: 言語名はロケール形式なら Intl で `<英語名> / <現地語名>`、
+// 2 つが同じなら 1 つ、形式外・英語名が無いタグは書かれた値のまま (design D2)。
+test("resolveOutputLanguageName names a locale through Intl and keeps anything else as written", () => {
+	expect(resolveOutputLanguageName("ja_JP")).toBe("Japanese (Japan) / 日本語 (日本)");
+	expect(resolveOutputLanguageName("en_GB")).toBe("British English");
+	expect(resolveOutputLanguageName("yue-Hant-HK")).toBe(
+		"Cantonese (Traditional, Hong Kong SAR China) / 粵語 (繁體，中國香港特別行政區)",
+	);
+	// 形式外の値はそのまま。
+	expect(resolveOutputLanguageName("Written Cantonese（書面粵語）")).toBe("Written Cantonese（書面粵語）");
+	// Intl.Locale は受け付けるが英語名を持たないタグは値のまま。
+	expect(resolveOutputLanguageName("ryu_JP")).toBe("ryu_JP");
 });
 
 test("reads a provider-qualified strong model setting", () => {

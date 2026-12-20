@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>intent — reinforce-output-language</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 1rem; color: graytext; }
+      #counter { font-variant-numeric: tabular-nums; }
+      label { display: block; margin: 1.25rem 0 .25rem; font-weight: 600; overflow-wrap: anywhere; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 7rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      #output { min-height: 12rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #counter.warn { color: #b00020; font-weight: 600; }
+      #status { min-height: 1.5rem; }
+    </style>
+  </head>
+  <body>
+    <h1>intent.md — reinforce-output-language</h1>
+    <p>このページは <code>intent.md</code> の写しです。直しているのは正本の方ではなく、出来上がった文をターミナルに貼り付けて書き戻します。</p>
+    <div id="fields">
+      <label for="field-0" data-heading="## Anchor">## Anchor</label>
+      <textarea id="field-0" data-heading="## Anchor" spellcheck="false"></textarea>
+      <label for="field-1" data-heading="## In and Out of Scope">## In and Out of Scope</label>
+      <textarea id="field-1" data-heading="## In and Out of Scope" spellcheck="false"></textarea>
+      <label for="field-2" data-heading="## Completion Criteria">## Completion Criteria</label>
+      <textarea id="field-2" data-heading="## Completion Criteria" spellcheck="false"></textarea>
+      <label for="field-3" data-heading="## Open Questions">## Open Questions</label>
+      <textarea id="field-3" data-heading="## Open Questions" spellcheck="false"></textarea>
+    </div>
+    <p id="counter"></p>
+    <h2>## Original Request</h2>
+    <pre id="request"></pre>
+    <label for="extra">追加の依頼</label>
+    <textarea id="extra" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">貼り付け用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <script type="application/json" id="intent-data">{"changeName":"reinforce-output-language","command":"spirits-intent-apply","shaPrefix":"sha256: ","sha256":"6052e87748274c23c6e46f8329c4eaa36fa9374224c9768f2f7ac397683eff8a","headings":["## Anchor","## In and Out of Scope","## Completion Criteria","## Open Questions","## Original Request"],"limit":60,"fenceMin":3,"extraLabel":"追加の依頼","sections":[{"heading":"## Anchor","initial":"\n1. `output.language` の値は、前後の空白を除いて空でない文字列なら何でも受け付ける。文字列でない値と空の値は未設定のまま、通知は出さない。\n2. LLM に渡す言語名は、値がロケール形式なら `_` を `-` に置き換えて `Intl.Locale` で正規化し、`Intl.DisplayNames` の英語名とその言語自身での名前を `\u003c英語名> / \u003c現地語名>` で並べる。2 つが同じなら 1 つにする。`Intl.Locale` が例外を出すとき、英語名が取れないとき、値がロケール形式に合わないときは、書かれた値をそのまま言語名にする。\n3. 英語の除外をやめる。出力言語が設定されていれば `en` でも節を足し、再掲も行う。\n4. システムプロンプトの節 `spirits_output_language` は名前と置き場所を変えず、中身を 5 行にする。\n5. 出力言語が設定されているとき、LLM を呼ぶたびにリクエストの最後のメッセージ本文の末尾へ再掲の文を足す。新しいメッセージは作らず、セッションには保存せず、画面にも出さない。\n\n"},{"heading":"## In and Out of Scope","initial":"\nIn scope:\n\n- `resolveOutputLanguage` を任意の空でない文字列の受理に改める。\n- 言語名の解決(ロケール形式は `Intl` で正規化して英語名と現地語名を並べ、そうでなければ原文)。\n- 節を足す条件から英語の除外を外す。\n- 節 `spirits_output_language` の中身を 5 行に差し替える。\n- `context_with_system` で、リクエストの最後のメッセージ本文の末尾に再掲を足す。\n- `packages/spirits/README.md` の `output.language` の行を実態に合わせる。\n- 上記のテストと `openspec validate reinforce-output-language --strict`。\n\nOut of scope:\n\n- 言語名の対応表、`languageName`・`script` などの設定キー。\n- 同梱スキルの本文・出力の型・記入例、OpenSpec 本体のスキル。\n- 出力言語を適用する範囲の拡大(最終回答と `intent.md` の本文以外)。\n- 出力の言語の判定、作り直し、翻訳。\n- spirits の固定文言(通知、HTML のラベル、TODO パネルなど)。\n- 設定コマンド、プロジェクトの設定ファイルや環境変数からの読み取り、新しい層、外部依存。\n- 出力言語の守られ方を比べる計測、通常の使い方で起きない構成のための仕組みとテスト。\n- rlm の子セッションへの節と再掲の到達。これは失敗として扱わない。\n\n"},{"heading":"## Completion Criteria","initial":"\n- `ja_JP` の節 1 行目が `Japanese (Japan) / 日本語 (日本)`、`en_GB` が `British English`、`yue-Hant-HK` が `Cantonese (Traditional, Hong Kong SAR China) / 粵語 (繁體，中國香港特別行政區)`、`Written Cantonese（書面粵語）` が同値そのまま、`ryu_JP` が `ryu_JP` になる。\n- `en` と `en_US` でも節が足される。未設定・空・文字列でない値では節も再掲も無い。\n- 出力言語が設定されていると、各リクエストの最後のメッセージ末尾に再掲の文があり、セッションファイルには残らない。\n- 再掲を足した後のリクエストに、`/spirits-clear` の境界より前の会話が入らない。\n- `packages/spirits/README.md` の `output.language` の行が実態と一致する。\n- `bash scripts/test-clean-env.sh check test` と `openspec validate reinforce-output-language --strict` が通る。\n\n"},{"heading":"## Open Questions","initial":"\n- リクエストの最後のメッセージが利用者の入力・ツールの結果・拡張のメッセージのどれでもないとき(例: 末尾が system のパッチ)に、再掲を足さないのでよいか。\n\n"}],"originalRequest":"\n````\nreinforce-output-language\n\n## 依頼\noutput.language を設定しても、OpenSpec のスキルや spirits の同梱スキルを使うと、最終回答が英語になる。スキルの本文は全文が英語で、Pi は /skill: の本文を利用者のメッセージとしてそのまま入れる。出力言語の指示はシステムプロンプトの末尾にしか無く、生成の直前にある指示のかたまりは英語のスキル本文になっている。言語の伝え方と指示の置き場所を変えて、設定した言語を保たせる。\n\n## 決めたこと\n1. output.language の値は、空でない文字列なら何でも受け付ける(前後の空白は除く)。文字列でない値と空の値は未設定とする。全体の設定ファイルだけから読むこと、/reload で反映すること、通知を出さないことは今のまま。\n2. LLM に渡す言語名は次のように決める。対応表は持たない。\n   - 値が今のロケール形式(LOCALE_TAG_PATTERN)に合うときは、`_` を `-` に置き換えて Intl.Locale で正規化する。Intl.DisplayNames で、英語での名前([\"en\"])とその言語自身での名前を `fallback: \"none\"` で取り、`\u003c英語名> / \u003c現地語名>` の形で並べる。2 つが同じなら 1 つにする(例: `Japanese (Japan) / 日本語 (日本)`、`British English`)。\n   - Intl.Locale が例外を出したとき、英語名が取れないとき、値がロケール形式に合わないときは、書かれた値をそのまま言語名にする(例: `Written Cantonese（書面粵語）`)。\n3. 英語の除外をやめる。出力言語が設定されていれば、英語の値でも節を足し、5 の再掲も行う。\n4. システムプロンプトの節 spirits_output_language は、名前と置き場所を変えず、中身を次の 5 行にする。\u003cname> は 2 で決めた言語名。\n   ```\n   Output language: \u003cname>\n   Write the run's final answer and the body of `intent.md` in the output language above, including bullet points and table cells.\n   Follow the structure of the skills' instructions, templates, and examples even when they are in English, and write your own text in the output language.\n   Keep headings, field names, IDs, paths, commands, and code exactly as the skills write them.\n   Do not rewrite the Original Request.\n   ```\n5. 出力言語が設定されているときは、LLM を呼ぶたびに、リクエストの末尾に次の文を足す(再掲)。\n   ```\n   Reminder: write the final answer and the body of `intent.md` in \u003cname>. Keep headings, field names, IDs, paths, commands, and code as the skills write them.\n   ```\n   - 足す場所は、リクエストの最後のメッセージ(利用者の入力、ツールの結果、拡張のメッセージのいずれか)の本文の末尾とする。新しいメッセージは作らない。\n   - Pi の context_with_system で足し、ほかのメッセージ(システムメッセージを含む)は受け取ったまま返す。context で足すと途中のシステムメッセージが先頭にまとめ直されるため、context は使わない。\n   - その呼び出しだけに足し、セッションには保存しない。画面にも出さず、依頼の原文も変えない。\n   - rlm の子セッションは拡張を読み込まないので、再掲も届かない。節と同じく、これは失敗として扱わない。\n\nこれは、add-output-language の design Decision 5(タグをそのまま渡し、言語名の対応表は持たない)を改める変更である。本仕様 output-language の「出力言語の設定は全体の設定ファイルだけから読む」「出力言語の節を足す条件」「出力言語の節の中身」を MODIFIED で改め、再掲の Requirement を ADDED で足す。\n\n## やらないこと\n- 言語名の対応表と、languageName・script などの設定キーは足さない\n- 同梱スキルの本文・出力の型・記入例は変えない。OpenSpec 本体のスキルにも手を入れない\n- 出力言語を適用する範囲(最終回答と intent.md の本文)は広げない。proposal.md・design.md・tasks.md・spec.md・レポートは対象外のまま\n- 出力の言語の判定、作り直し、翻訳はしない\n- spirits の固定文言(通知、HTML のラベル、TODO パネルなど)は変えない\n- 設定コマンド、プロジェクトの設定ファイルや環境変数からの読み取り、新しい層、外部依存は足さない\n- 出力言語の守られ方を比べる計測はしない。通常の使い方で起きない構成のための仕組みとテストは足さない\n\n## 既にあるもの\n- 設定の読み取り: packages/spirits/src/config.ts(resolveOutputLanguage、LOCALE_TAG_PATTERN)\n- 節の追加と英語の判定: packages/spirits/src/harness/install.ts(outputLanguageSection、isEnglishLanguage、before_agent_start)\n- /spirits-clear の境界より前を落とす context の処理: packages/spirits/src/commands/register.ts。Pi は context の処理をすべて終えてから context_with_system を呼ぶ\n- 節を名前で指している同梱スキル 5 本: sprt-opsx-intent、sprt-opsx-apply、sprt-opsx-review-change、sprt-opsx-verify-deep、sprt-architecture-guards\n- フックの説明: Pi 1.10.0 の docs/extensions.md(context、context_with_system)\n\n## 完了条件\n- ja_JP、en_GB、yue-Hant-HK、ロケール形式に合わない値(例: Written Cantonese（書面粵語）)、Intl が名前を持たないタグ(例: ryu_JP)のそれぞれで、節の 1 行目の言語名が決めたこと 2 のとおりになる\n- en と en_US でも節が足される。未設定・空・文字列でない値では、節も再掲も無い\n- 出力言語が設定されていると、LLM への各リクエストの最後のメッセージの末尾に再掲の文があり、セッションファイルには残らない\n- 再掲を足した後のリクエストにも、/spirits-clear の境界より前の会話が入らない\n- packages/spirits/README.md の output.language の行が実態と一致する\n- bash scripts/test-clean-env.sh check test と openspec validate reinforce-output-language --strict が通る\n\n## タスクの書き方\ngit 操作、openspec の archive・sync、レビューや深い検証の実行をタスクに入れない。\n````\n","preamble":"# Intent: reinforce-output-language\n\n"}</script>
+    <script type="module">
+/**
+ * The browser side of an intent edit page: the pure functions that turn what the person edited into the
+ * text `/spirits-intent-apply` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a paste text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over strings and gets strings and
+ * numbers back, which is what keeps the whole form of the wire readable from a test.
+ *
+ * The words and numbers of the wire form — the command's own name, the revision marker's prefix, the line
+ * ceiling, the shortest fence, and the label of the extra-request field — belong to `src/constants.ts`. This
+ * file holds none of them: the page carries them in its embedded data and hands them in, so a rename on the
+ * product side cannot leave a page calling a command nobody registers or writing a marker its command would
+ * not read (d-verify2 W-3). A call that names none of them is a wiring mistake, and it fails here rather
+ * than as a payload nobody can parse.
+ */
+
+/** The caller's wiring, read once: the four words and numbers the payload's form is made of. */
+function wireForm(input) {
+	const command = input.command;
+	const shaPrefix = input.shaPrefix;
+	const fenceMin = input.fenceMin;
+	const extraLabel = input.extraLabel;
+	const missing =
+		typeof command !== "string" || command === "" || typeof shaPrefix !== "string" || shaPrefix === "" || !Number.isFinite(fenceMin) ||
+		typeof extraLabel !== "string" || extraLabel === "";
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal, so say which wiring is
+		// missing instead of leaving a payload that no command reads.
+		throw new TypeError("buildPasteText needs the command name, the marker prefix, the fence floor, and the extra-request label from the caller");
+	}
+	return { command, shaPrefix, fenceMin, extraLabel };
+}
+
+/**
+ * The body of one section, out of whatever the caller holds.
+ *
+ * A section arrives either as its text or as an entry of the page's `{ initial, value }` list, which is
+ * the pair the "has anything changed at all" reading needs. Both readers want the text, and both call
+ * sites read the same shape, so a plain string is accepted too.
+ */
+function bodyOf(section) {
+	if (typeof section === "string") return section;
+	if (section === null || section === undefined) return "";
+	const value = section.value;
+	return typeof value === "string" ? value : "";
+}
+
+/** The text a field holds, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * What a browser hands back for text it was given: the same characters, with every line ending turned into LF.
+ *
+ * A textarea normalises its value the moment one is set, so the field of a page made from a CRLF file
+ * holds LF where the file holds CRLF. `initial` keeps the file's own bytes, and this is what the field
+ * can hold without anyone typing anything (d-verify2 C-3).
+ */
+function fieldForm(value) {
+	return String(value).replace(/\r\n?/gu, "\n");
+}
+
+/**
+ * Count the intent body's lines, the way the intent skill and the review count them.
+ *
+ * A blank line is spacing rather than content, and the request section is not one of the four, so the
+ * caller hands over the four fields only. The ceiling arrives as an argument so the page reads the
+ * product's `INTENT_LINE_LIMIT` rather than a number of its own (design Decision 10).
+ *
+ * Everything else in a field is counted, whatever the line starts with. A field never holds the heading its
+ * section was cut under, so there is no structure left inside a field to leave out — and that is what keeps
+ * this the same count as the intent skill's own ceiling rather than a second rule: the heading that ceiling
+ * excludes is exactly the one a field does not contain. A line that starts with a hash is body: `#123` is an issue reference
+ * somebody wrote, and a shell comment inside a quoted command block is body too, wherever the fence around
+ * it starts and stops. Treating a leading `#` as structure counted a 61-line intent as 60 and then stayed
+ * quiet at the ceiling (d-verify1 C-2, d-verify2 C-2).
+ *
+ * @param {readonly unknown[]} sections the four sections, as text or as `{ value }`
+ * @param {number} limit the ceiling counted against
+ * @returns {{ lines: number, over: boolean }} the total and whether it is over the ceiling
+ */
+export function intentLineCount(sections, limit) {
+	let lines = 0;
+	for (const section of sections ?? []) {
+		for (const line of bodyOf(section).split("\n")) {
+			if (line.trim() === "") continue;
+			lines += 1;
+		}
+	}
+	return { lines, over: lines > limit };
+}
+
+/**
+ * A fence long enough to hold `content`, at least `min` backticks.
+ *
+ * An intent can carry a code fence of its own — a command block, or this file's own form quoted in an
+ * example — and a fence of the same length closes on the line it was meant to protect. So the fence is
+ * one longer than the longest backtick run inside it and never shorter than the floor.
+ *
+ * @param {string} content the text to be enclosed
+ * @param {number} min the shortest fence allowed — the product's `INTENT_FENCE_MIN`, handed in
+ * @returns {string} the backticks of one fence line
+ */
+export function fenceFor(content, min) {
+	if (!Number.isFinite(min)) throw new TypeError("fenceFor needs the shortest fence from the caller");
+	let longest = 0;
+	const runs = String(content ?? "").match(/`+/g);
+	if (runs !== null) {
+		for (const run of runs) longest = run.length > longest ? run.length : longest;
+	}
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/**
+ * One editable section as it stands in a file: the template's heading, then that section's own text.
+ *
+ * Nothing is trimmed. The whitespace around a body belongs to the Markdown it came from — an indented
+ * block is a code block, the spaces at a line's end are part of the line — and a write is meant to change
+ * the fields the person edited and nothing else (d-verify1 C-3). What the section still needs is the line
+ * break under its heading, which {@link breakBefore} supplies for the heading that follows.
+ */
+function sectionText(heading, text) {
+	return `${heading}\n${text}`;
+}
+
+/**
+ * What one field of the page contributes: the text to write, and whether the person touched it.
+ *
+ * A field is untouched when it holds what the page put there, either byte for byte or as the browser
+ * rewrites it on assignment (`{@link fieldForm}`): a page made from a CRLF intent had every field differ
+ * from its own generated body and built a write-back of a file nobody edited, with its line endings
+ * changed (d-verify2 C-3). An untouched field writes `initial`, the disk's bytes, so the normalisation a
+ * browser does for display never reaches the file through a field nobody edited.
+ */
+function readField(section) {
+	const initial = String(section === null || section === undefined ? "" : section.initial ?? "");
+	const value = bodyOf(section);
+	if (value === initial || value === fieldForm(initial)) return { text: initial, edited: false };
+	return { text: value, edited: true };
+}
+
+/** The break a heading needs before it: the newline the text before it did not leave, and no other. */
+function breakBefore(text) {
+	return text === "" || text.endsWith("\n") ? text : `${text}\n`;
+}
+
+/**
+ * The one block a wider scope arrives as: the label, then the extra request inside its own fence.
+ *
+ * The request itself is never edited in the page, so an addition is written *after* it, and the apply
+ * side reads it as the only thing that may follow the section as it stands on disk (design Decision 8).
+ * This fence is sized to the addition alone; the fence around the whole text is sized to everything and
+ * comes out longer, which is what keeps an addition carrying a fence from closing the outer one.
+ */
+function extraRequestBlock(extraRequest, extraLabel, fenceMin) {
+	const extra = String(extraRequest ?? "").replace(/\s+$/u, "");
+	if (extra === "") return "";
+	const fence = fenceFor(extra, fenceMin);
+	return `\n${extraLabel}\n${fence}\n${extra}\n${fence}\n`;
+}
+
+/**
+ * Build the text that carries an edited intent back to `intent.md`.
+ *
+ * With nothing edited there is nothing to write, and saying so is the answer: no text, no command, no
+ * change. Otherwise the text is the command's own payload — the change name on the first line, because
+ * the host cuts the command name off a command line and hands the rest over; the revision marker on the
+ * second, so a page made from an older `intent.md` is refused; then the whole intent of all five
+ * sections inside one fence.
+ *
+ * The headings come from the template the page was generated with, never from the edited values: what a
+ * person edits is a section's body, and the shape of the file is not theirs to change. Everything before
+ * the first heading — the `# Intent` title and whatever the person put under it — is not a field either,
+ * so it comes back as {@link preamble} and is written as the page read it (d-verify1 C-3). A field nobody
+ * touched is written the same way, from its own {@link IntentPasteSection.initial}: the only bytes that
+ * reach the file are the ones a field actually holds after somebody typed in it (d-verify2 C-3).
+ *
+ * @param {{
+ *   changeName: string,
+ *   sha256: string,
+ *   command: string,
+ *   shaPrefix: string,
+ *   sections: readonly { initial: string, value: string }[],
+ *   originalRequest: string,
+ *   extraRequest: string,
+ *   headings: readonly string[],
+ *   limit: number,
+ *   fenceMin: number,
+ *   extraLabel: string,
+ *   preamble?: string,
+ * }} input the page's data and what its fields hold now
+ * @returns {{ kind: "unchanged" } | { kind: "text", text: string }} the payload, or the fact that there is nothing to send
+ */
+export function buildPasteText(input) {
+	const { command, shaPrefix, fenceMin, extraLabel } = wireForm(input);
+	const headings = input.headings ?? [];
+	const extra = trimmed(input.extraRequest ?? "");
+	const fields = (input.sections ?? []).map(readField);
+	if (extra === "" && fields.every((field) => !field.edited)) return { kind: "unchanged" };
+
+	// The document is rebuilt as preamble + (heading, body) × 5, so every byte that is not an edited field
+	// or an addition is the byte the page was generated from. `breakBefore` supplies only the newline a
+	// heading needs when the text before it stopped without one.
+	let whole = typeof input.preamble === "string" ? input.preamble : "";
+	for (let index = 0; index < fields.length; index += 1) {
+		whole = breakBefore(whole) + sectionText(headings[index], fields[index].text);
+	}
+	// The request section keeps the disk's bytes: the heading is the template's, the body is what the page
+	// was generated from, and an addition is appended after it rather than written into it.
+	whole = breakBefore(whole) + `${headings[fields.length]}\n${String(input.originalRequest ?? "")}${extraRequestBlock(extra, extraLabel, fenceMin)}`;
+	const fence = fenceFor(whole, fenceMin);
+	return { kind: "text", text: `/${command} ${input.changeName}\n${shaPrefix}${input.sha256}\n${fence}\n${whole}\n${fence}\n` };
+}
+
+
+const data = JSON.parse(document.getElementById("intent-data").textContent);
+const sections = data.sections.map((_section, index) => document.getElementById("field-" + index));
+const extra = document.getElementById("extra");
+const output = document.getElementById("output");
+
+document.getElementById("request").textContent = data.originalRequest;
+
+// The fields start from the intent the page was made from, so what a person sees is the file they are
+// about to replace, and the "nothing changed" reading has something to compare against (spec
+// 意図編集 HTML の編集欄). The two are not the same text as soon as the intent was written with CRLF:
+// a textarea hands back LF for whatever line ending it is given, so the generated body is kept beside the
+// field and buildPasteText treats the browser's own normalisation as no edit at all (d-verify2 C-3).
+data.sections.forEach((section, index) => {
+	sections[index].value = section.initial;
+});
+
+/** The four editable sections as they stand in the fields now, beside the bodies this page was built from. */
+function current() {
+	return data.sections.map((section, index) => ({ initial: section.initial, value: sections[index].value }));
+}
+
+/** The count line, refreshed on every keystroke: a warning, never a brake (spec 行数の警告). */
+function refresh() {
+	const count = intentLineCount(current(), data.limit);
+	const counter = document.getElementById("counter");
+	counter.textContent = count.lines + " / " + data.limit + " 行" + (count.over ? "（上限を超えています）" : "");
+	counter.className = count.over ? "warn" : "";
+}
+
+for (const field of sections.concat(extra)) field.addEventListener("input", refresh);
+refresh();
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		document.getElementById("status").textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		document.getElementById("status").textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const result = buildPasteText({
+		changeName: data.changeName,
+		command: data.command,
+		shaPrefix: data.shaPrefix,
+		sha256: data.sha256,
+		sections: current(),
+		originalRequest: data.originalRequest,
+		extraRequest: extra.value,
+		headings: data.headings,
+		preamble: data.preamble,
+		limit: data.limit,
+		fenceMin: data.fenceMin,
+		extraLabel: data.extraLabel,
+	});
+	if (result.kind === "unchanged") {
+		output.value = "";
+		document.getElementById("status").textContent = "変更はありません。";
+		return;
+	}
+	output.value = result.text;
+	void copy();
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

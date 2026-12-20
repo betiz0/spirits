@@ -1,0 +1,17 @@
+# Tasks
+
+## 1. 出力言語の値と言語名
+
+- [x] 1.1 `packages/spirits/src/config.ts` の `resolveOutputLanguage` から `LOCALE_TAG_PATTERN` の判定を外し、`typeof raw === "string"` と `trim()` が空でないことだけを見て値を返す。文字列でない値と空は `undefined` のまま、通知は出さない。同じファイルに `resolveOutputLanguageName(language: string): string` を足し、値が `LOCALE_TAG_PATTERN` に合うときは `_` を `-` に置き換えて `new Intl.Locale(...)` で正規化し、`Intl.DisplayNames` の英語名(`["en"]`)とその言語自身での名前を `fallback: "none"` で取り、`<英語名> / <現地語名>` で並べる(同じなら 1 つ)。例外・英語名が無い・形式外の値は書かれた値をそのまま返す(design D1・D2)。`config.ts` と `constants.ts` の `output.language` の doc comment も、任意の空でない文字列を受理する実態に合わせる。`packages/spirits/test/config.test.ts` の `resolveOutputLanguage` のケースを、`Written Cantonese（書面粵語）`・`japanese` を通し、数値・真偽値・配列・空・空白だけを `undefined` にする形に直し、`resolveOutputLanguageName` の `ja_JP`・`en_GB`・`yue-Hant-HK`・`Written Cantonese（書面粵語）`・`ryu_JP` のケースを足す。`cd packages/spirits && bun test test/config.test.ts` で確かめる(spec「出力言語の設定は全体の設定ファイルだけから読む」)
+- [x] 1.2 `packages/spirits/src/harness/install.ts` で、`config.ts` の `resolveOutputLanguageName` を使い、`outputLanguageSection` を 5 行(design D3)に置き換える。`isEnglishLanguage` と `BASE_LANGUAGE_ENGLISH` を削除し、`outputLanguage !== undefined` のときだけ節を置く。節キー `spirits_output_language` は変えない。`packages/spirits/test/harness-install.test.ts` に `ja_JP`(`Japanese (Japan) / 日本語 (日本)`)・`en_GB`(`British English`)・`en_US`・`en`・`yue-Hant-HK`・`Written Cantonese（書面粵語）`・`ryu_JP` の 1 行目と 5 行、未設定で節が無いことを確かめるケースを足し、`cd packages/spirits && bun test test/harness-install.test.ts` で確かめる(spec「出力言語の節を足す条件」「出力言語の節の中身」)
+
+## 2. 再掲
+
+- [x] 2.1 `packages/spirits/test/host/fake-pi.ts` に `fakeContextWithSystemEvent(messages)` を足す(`fakeContextEvent` の姉妹。`ContextWithSystemEvent` を返す)。`cd packages/spirits && bun run check` の型検査が通り、2.2 のケースがこのヘルパーで組めること
+- [x] 2.2 `packages/spirits/src/harness/install.ts` で、`outputLanguage !== undefined` のときだけ `context_with_system` を登録する。ハンドラは最後のメッセージが本文(`string` または `TextContent[]`)を持つとき、その種類を問わず、`string` は `\n\n` で区切って、配列は `{ type: "text", text: <再掲> }` を末尾に足した複製を返す。それ以外は `undefined` を返す。再掲は `Reminder: write the final answer and the body of \`intent.md\` in <name>. Keep headings, field names, IDs, paths, commands, and code as the skills write them.`(design D4)。`packages/spirits/test/harness-install.test.ts` の test-local FakePi に `context_with_system` のハンドラ一覧を足し、文字列本文と配列本文の末尾に足されること、未設定では変わらないこと、末尾が system の中継パッチでも足されることを確かめるケースを足す。`cd packages/spirits && bun test test/harness-install.test.ts` で確かめる(spec「出力言語の再掲をリクエストの末尾に足す」)
+- [x] 2.3 `packages/spirits/test/extension-degradation.test.ts` の出力言語のケースを新しい条件に合わせる(`en_US`・`en`・`japanese` でも節が足されること、未設定だけが節を足さないこと)。同じファイルに、`commands/register.ts` の `context` ハンドラで `/spirits-clear` の境界より前を落としたあと `context_with_system` のハンドラを通すと、再掲が末尾にあり境界より前の会話が戻らないこと、および再掲がセッションファイルに現れないことを確かめるケースを足す。境界は `managed-commands-clear.test.ts` と同じく実セッション(`test/pi-runtime/session-manager.ts`)で作る。`cd packages/spirits && bun test test/extension-degradation.test.ts` で確かめる(spec「出力言語の再掲をリクエストの末尾に足す」、design D4・D6)
+
+## 3. 文書と全体確認
+
+- [x] 3.1 `packages/spirits/README.md` の `output.language` の行を、空でない文字列なら何でも受け付け、英語(`en`・`en_*`)でも節と再掲を足し、ロケール形式は英語名と現地語名を並べ、形式外はそのまま言語名にすることに合わせる。`output.language` の行を読んで、記載が `resolveOutputLanguage` と節・再掲の実態と一致することを確認する(spec「出力言語の設定は全体の設定ファイルだけから読む」「出力言語の節を足す条件」「出力言語の再掲をリクエストの末尾に足す」、design D7)
+- [x] 3.2 `bash scripts/test-clean-env.sh check test` と `openspec validate reinforce-output-language --strict` が通ることを確かめる

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { asExtensionApi, fakeBeforeAgentStartEvent, fakeSystemPromptOptions } from "./host/fake-pi.ts";
+import { asExtensionApi, fakeBeforeAgentStartEvent, fakeContextWithSystemEvent, fakeSystemPromptOptions, systemMessage, userMessage } from "./host/fake-pi.ts";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { AgentSettledEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionAPI, ExtensionHandler, InputEvent, InputEventResult, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { ThinkingLevel } from "../src/types/host.ts";
+import type { AgentSettledEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, ContextEventResult, ContextWithSystemEvent, ExtensionAPI, ExtensionHandler, InputEvent, InputEventResult, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage, ThinkingLevel } from "../src/types/host.ts";
 import type { TSchema } from "typebox";
 import { SETTINGS_FILE_NAME } from "../src/constants.ts";
 import { registerContinualHarness } from "../src/harness/install.ts";
@@ -19,6 +19,7 @@ class FakePi {
 	readonly handlers: Array<ExtensionHandler<BeforeAgentStartEvent, BeforeAgentStartEventResult>> = [];
 	readonly sessionHandlers: Array<ExtensionHandler<SessionStartEvent>> = [];
 	readonly treeHandlers: Array<ExtensionHandler<SessionTreeEvent>> = [];
+	readonly contextHandlers: Array<ExtensionHandler<ContextWithSystemEvent, ContextEventResult>> = [];
 
 	registerTool<TParams extends TSchema = TSchema, TDetails = unknown, TState = unknown>(
 		tool: ToolDefinition<TParams, TDetails, TState>,
@@ -65,6 +66,7 @@ class FakePi {
 		handler: ExtensionHandler<BeforeAgentStartEvent, BeforeAgentStartEventResult>,
 	): () => void;
 	on(event: "session_start", handler: ExtensionHandler<SessionStartEvent>): () => void;
+	on(event: "context_with_system", handler: ExtensionHandler<ContextWithSystemEvent, ContextEventResult>): () => void;
 	on(event: "session_tree", handler: ExtensionHandler<SessionTreeEvent>): () => void;
 	on(
 		event: "resources_discover",
@@ -76,6 +78,8 @@ class FakePi {
 	on(event: string, handler: unknown): () => void {
 		if (event === "session_start") {
 			this.sessionHandlers.push(handler as ExtensionHandler<SessionStartEvent>);
+		} else if (event === "context_with_system") {
+			this.contextHandlers.push(handler as ExtensionHandler<ContextWithSystemEvent, ContextEventResult>);
 		} else if (event === "session_tree") {
 			this.treeHandlers.push(handler as ExtensionHandler<SessionTreeEvent>);
 		} else if (event === "before_agent_start") {
@@ -108,11 +112,29 @@ async function fire(pi: FakePi, event: BeforeAgentStartEvent): Promise<void> {
 	}
 }
 
+/** The first `context_with_system` result, or undefined when no handler answered. */
+async function fireContextWithSystem(
+	pi: FakePi,
+	messages: AgentMessage[],
+): Promise<ContextEventResult | undefined> {
+	const event = fakeContextWithSystemEvent(messages);
+	for (const handler of pi.contextHandlers) {
+		const result = await handler(event, makeToolContext());
+		if (result !== undefined) return result;
+	}
+	return undefined;
+}
+
+/** The body of a message, or undefined when the message carries none. */
+function contentOf(message: AgentMessage): unknown {
+	return "content" in message ? message.content : undefined;
+}
+
 const OUTPUT_LANGUAGE_SECTION_KEY = "spirits_output_language";
 
-// spec `output-language / 出力言語の節を足す条件` and `出力言語の節の中身`: a non-English language gets
-// exactly one section, and that section says the three lines of design Decision 5 and nothing else.
-test("before_agent_start adds one output language section for a non-English language", async () => {
+// spec `output-language / 出力言語の節を足す条件` and `出力言語の節の中身`: a resolved language gets
+// exactly one section, and that section is the five lines of design D3 and nothing else.
+test("before_agent_start adds one output language section for a resolved language", async () => {
 	const agentDir = await makeAgentDir();
 	const pi = new FakePi();
 	registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: "ja_JP" });
@@ -121,11 +143,13 @@ test("before_agent_start adds one output language section for a non-English lang
 
 	const section = event.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY];
 	expect(section).toBeDefined();
-	const lines = (section ?? "").split("\n");
-	expect(lines).toHaveLength(3);
-	expect(lines[0]).toBe("Write the run's final answer and the body of `intent.md` in ja_JP.");
-	expect(lines[1]).toBe("Keep headings, field names, IDs, paths, commands, and code in English as the skills write them.");
-	expect(lines[2]).toBe("Do not rewrite the Original Request.");
+	expect((section ?? "").split("\n")).toEqual([
+		"Output language: Japanese (Japan) / 日本語 (日本)",
+		"Write the run's final answer and the body of `intent.md` in the output language above, including bullet points and table cells.",
+		"Follow the structure of the skills' instructions, templates, and examples even when they are in English, and write your own text in the output language.",
+		"Keep headings, field names, IDs, paths, commands, and code exactly as the skills write them.",
+		"Do not rewrite the Original Request.",
+	]);
 
 	// One section, not one per layer: with no memory files the harness adds its own section and this one.
 	expect(Object.keys(event.systemPromptOptions.sections).sort()).toEqual([
@@ -138,19 +162,74 @@ test("before_agent_start adds one output language section for a non-English lang
 	expect(next.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY]).toBe(section);
 });
 
-// 未設定と en / en_* は節を作らない。基底言語は `_` と `-` の前で切って小文字化して比べる (design D5)。
-for (const language of [undefined, "en", "en_US", "en-GB", "EN_us"]) {
-	test(`before_agent_start keeps the prompt alone for ${language ?? "an unset language"}`, async () => {
+// spec `output-language / 出力言語の節の中身`: the first line names the language through
+// resolveOutputLanguageName — a locale through Intl, anything else as written (design D2・D3).
+for (const [language, name] of [
+	["en_GB", "British English"],
+	["en_US", "American English"],
+	["en", "English"],
+	["yue-Hant-HK", "Cantonese (Traditional, Hong Kong SAR China) / 粵語 (繁體，中國香港特別行政區)"],
+	["Written Cantonese（書面粵語）", "Written Cantonese（書面粵語）"],
+	["ryu_JP", "ryu_JP"],
+] as const) {
+	test(`before_agent_start names ${language} as ${name}`, async () => {
 		const agentDir = await makeAgentDir();
 		const pi = new FakePi();
 		registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: language });
 		const event = makeEvent();
 		await fire(pi, event);
-		expect(OUTPUT_LANGUAGE_SECTION_KEY in event.systemPromptOptions.sections).toBe(false);
-		// The harness's own sections still arrive, so a kept-alone section is not a handler that stopped.
-		expect(event.systemPromptOptions.sections["spirits"]).toBeDefined();
+		const section = event.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY] ?? "";
+		expect(section.split("\n")[0]).toBe(`Output language: ${name}`);
+		expect(section.split("\n")).toHaveLength(5);
 	});
 }
+
+// 未設定では節を作らない (design D3)。
+test("before_agent_start keeps the prompt alone for an unset language", async () => {
+	const agentDir = await makeAgentDir();
+	const pi = new FakePi();
+	registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: undefined });
+	const event = makeEvent();
+	await fire(pi, event);
+	expect(OUTPUT_LANGUAGE_SECTION_KEY in event.systemPromptOptions.sections).toBe(false);
+	// The harness's own sections still arrive, so a kept-alone section is not a handler that stopped.
+	expect(event.systemPromptOptions.sections["spirits"]).toBeDefined();
+});
+
+/** The reminder design D4 writes, named through `resolveOutputLanguageName` like the section. */
+function reminderFor(name: string): string {
+	return `Reminder: write the final answer and the body of \`intent.md\` in ${name}. Keep headings, field names, IDs, paths, commands, and code as the skills write them.`;
+}
+
+// spec `output-language / 出力言語の再掲をリクエストの末尾に足す`: a resolved language appends the
+// reminder to the last message's body, and the kind of that message does not matter (design D4).
+test("context_with_system appends the reminder to the last message's body", async () => {
+	const agentDir = await makeAgentDir();
+	const pi = new FakePi();
+	registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: "ja_JP" });
+	const reminder = reminderFor("Japanese (Japan) / 日本語 (日本)");
+
+	// A string body is joined with a blank line, and the messages before it are untouched.
+	const stringResult = await fireContextWithSystem(pi, [userMessage("first"), userMessage("second")]);
+	expect(stringResult?.messages?.map(contentOf)).toEqual(["first", `second\n\n${reminder}`]);
+
+	// A content-part list gets a text part appended instead, so the parts keep their shape.
+	const arrayResult = await fireContextWithSystem(pi, [userMessage("hi", { content: [{ type: "text", text: "hi" }] })]);
+	expect(contentOf(arrayResult!.messages![0])).toEqual([{ type: "text", text: "hi" }, { type: "text", text: reminder }]);
+
+	// The last message may be a system relay patch: it is extended the same way.
+	const systemResult = await fireContextWithSystem(pi, [systemMessage("head", { sections: { rules: "keep" } })]);
+	expect(contentOf(systemResult!.messages![0])).toBe(`head\n\n${reminder}`);
+});
+
+// 未設定ではリクエストを変えない (design D4)。
+
+test("context_with_system leaves the request alone for an unset language", async () => {
+	const agentDir = await makeAgentDir();
+	const pi = new FakePi();
+	registerContinualHarness(asExtensionApi(pi), { agentDir, env: {}, outputLanguage: undefined });
+	expect(await fireContextWithSystem(pi, [userMessage("hi")])).toBeUndefined();
+});
 
 // spec `output-language / 変更は /reload で反映する`: the section is the value the registration was handed.
 // The harness has no route to a settings file, so a file written under the agent dir — the global one and
@@ -174,7 +253,7 @@ test("the output language section comes from registration, not from a settings r
 	registerContinualHarness(asExtensionApi(reloaded), { agentDir, env: {}, outputLanguage: "ja_JP" });
 	const second = makeEvent();
 	await fire(reloaded, second);
-	expect(second.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY]).toContain("ja_JP");
+	expect(second.systemPromptOptions.sections[OUTPUT_LANGUAGE_SECTION_KEY]).toContain("Japanese (Japan)");
 });
 
 test("registers four codemode tools", async () => {

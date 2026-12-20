@@ -288,7 +288,7 @@ LLM は `manage_todos` ツールで、現在のセッションの現在のブラ
 | `todo.toggleKey`(設定ファイル) | `ctrl+alt+p` | 開閉キー。決定順は `todo.toggleKey` → `SPIRITS_TODO_TOGGLE_KEY` → 既定値で、採用できない候補は飛ばして次へ進む |
 | `SPIRITS_TODO_TOGGLE_KEY`(環境変数) | 無し | 開閉キー。設定ファイルに妥当な値があるときは設定ファイルが優先される |
 | `todo.startCollapsed`(設定ファイル) | 展開 | 真偽値 `true` のときだけ折りたたみで開始する。`"true"`、`1`、未設定、読めない設定ファイルは展開で開始する |
-| `output.language`(設定ファイル) | 無し | LLM の最終回答と `intent.md` の本文を書く言語(`ja_JP` のようなロケール形式)。設定するとその言語で書く節をシステムプロンプトに 1 つ足す。未設定と `en` / `en_*` と形式に合わない値は節を足さず、不正値の通知もしない。見出し・項目名・ID・パス・コマンド・コードは英語のまま残る |
+| `output.language`(設定ファイル) | 無し | LLM の最終回答と `intent.md` の本文を書く言語。前後の空白を除いて空でない文字列なら何でも受け付け(`ja_JP` のようなロケール形式、`Written Cantonese（書面粵語）` のような形式外の名前も可)、不正値の通知はしない。設定するとその言語で書く節をシステムプロンプトに 1 つ足し、LLM を呼ぶたびにリクエストの最後のメッセージの末尾へ同じ言語の再掲を足す(セッションには保存しない)。言語名はロケール形式なら `Intl` で英語名とその言語自身での名前を `Japanese (Japan) / 日本語 (日本)` のように並べ、2 つが同じなら 1 つにする(`en_GB` → `British English`)。形式外の値と `Intl` が名前を持たないタグ(`ryu_JP`)は書かれた値をそのまま使う。`en` / `en_*` でも節と再掲は足す。見出し・項目名・ID・パス・コマンド・コードは英語のまま残る |
 
 `todo.*` と `output.language` は spirits のグローバル設定ファイル(`<agentDir>/settings.json`。既定で `~/.spirits/agent/settings.json`)のキーで、Pi は知らないキーでもそのまま保持する。`output.language` はこのファイルだけを読み、プロジェクト側の `.spirits/settings.json` と環境変数は候補にしない。
 

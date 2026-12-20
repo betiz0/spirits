@@ -15,6 +15,7 @@ import type {
 	BeforeAgentStartEvent,
 	AgentSessionEvent,
 	ContextEvent,
+	ContextWithSystemEvent,
 	DefaultResourceLoader,
 	ExtensionAPI,
 	ExtensionCommandContext,
@@ -155,6 +156,20 @@ export function fakeCompactEvent(partial: Partial<SessionBeforeCompactEvent> = {
 /** A `context` event carrying one conversation. */
 export function fakeContextEvent(messages: AgentMessage[], partial: Partial<ContextEvent> = {}): ContextEvent {
 	return asHost<ContextEvent>({ type: "context", messages, ...partial });
+}
+
+/**
+ * A `context_with_system` event carrying the full transcript, the sibling of {@link fakeContextEvent}.
+ *
+ * The two events differ in what their `messages` hold — this one includes the leading system message and
+ * any mid-conversation prompt or tool patches — but a test that only appends to the last body reads the
+ * same member, so the shape is the same.
+ */
+export function fakeContextWithSystemEvent(
+	messages: AgentMessage[],
+	partial: Partial<ContextWithSystemEvent> = {},
+): ContextWithSystemEvent {
+	return asHost<ContextWithSystemEvent>({ type: "context_with_system", messages, ...partial });
 }
 
 /**

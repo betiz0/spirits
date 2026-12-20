@@ -165,9 +165,9 @@ export const SETTINGS_KEY_RLM_TIMEOUT_MINUTES = "timeoutMinutes";
 export const SETTINGS_KEY_OUTPUT = "output";
 
 /**
- * Settings key under SETTINGS_KEY_OUTPUT holding the language the model writes its final answer in,
- * spelled as a locale tag such as `ja_JP`. A value outside that form leaves the language unset
- * (config.ts `resolveOutputLanguage`).
+ * Settings key under SETTINGS_KEY_OUTPUT holding the language the model writes its final answer in.
+ * Any non-empty string is accepted; a locale-shaped value such as `ja_JP` is also named through
+ * `Intl` (config.ts `resolveOutputLanguage` / `resolveOutputLanguageName`).
  */
 export const SETTINGS_KEY_OUTPUT_LANGUAGE = "language";
 
