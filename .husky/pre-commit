@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # 依存の版が意図せず動くのは lockfile の変更だけで検出する。
-node scripts/check-lockfile-commit.mjs
+bun scripts/check-lockfile-commit.mjs
 if [ $? -ne 0 ]; then
   exit 1
 fi
