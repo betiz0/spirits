@@ -47,4 +47,4 @@
 ## 9. 統合確認
 
 - [x] 9.1 `bun run check` と `cd packages/spirits && bun test` が 0 fail になる。検証: 両コマンドの exit code が 0 である。
-- [ ] 9.2 既存の spec の約束どおり、npm 版 artifact で互換性ランナーの公式モードを実行し、必須観測がすべて `confirmed` で `failed` が 0 件であることを確認する。正式測定は承認済み commit の具体的な識別子から再生成した成果物で行う。検証: `bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root <dir> --commit <sha> --out <file>` の `Compatibility met` が真で、`## Required observations not confirmed` が `none` である。
+- [x] 9.2 既存の spec の約束どおり、npm 版 artifact で互換性ランナーの公式モードを実行し、必須観測がすべて `confirmed` で `failed` が 0 件であることを確認する。正式測定は承認済み commit の具体的な識別子から再生成した成果物で行う。検証: `bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root <dir> --commit <sha> --out <file>` の `Compatibility met` が真で、`## Required observations not confirmed` が `none` である。
