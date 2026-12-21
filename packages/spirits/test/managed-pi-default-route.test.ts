@@ -1,11 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmod, lstat, mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ENV_AGENT_DIR, MANAGED_PI_MANIFEST_ASSET_NAME } from "../src/constants.ts";
+import { ENV_AGENT_DIR, MANAGED_PI_MANIFEST_ASSET_NAME, managedSetId } from "../src/constants.ts";
+import { runManagedCommand } from "../src/managed-pi/command.ts";
 import { runDefaultManagedStartup, type DefaultManagedStartupOptions } from "../src/managed-pi/default-route.ts";
 import { installManagedSet } from "../src/managed-pi/install.ts";
-import { managedBunPath, managedInstalledStatePath } from "../src/managed-pi/layout.ts";
-import { stripBunFromInstalledSet } from "./managed-pi-fixtures.ts";
+import type { ManagedSpawnRequest } from "../src/managed-pi/launch.ts";
+import {
+	managedBunPath,
+	managedInstalledStatePath,
+	managedSetDir,
+	readCurrentSet,
+	switchCurrent,
+} from "../src/managed-pi/layout.ts";
+import { directoryExists, stripBunFromInstalledSet } from "./managed-pi-fixtures.ts";
 import { makeReleaseFixture, stopManagedReleaseFixtures, type ReleaseFixture } from "./managed-pi-release-fixtures.ts";
 
 afterAll(stopManagedReleaseFixtures);
@@ -314,6 +322,80 @@ test("a legacy set is reinstalled with its bundled Bun on the first default laun
 	expect(typeof state.bunSha256).toBe("string");
 	// The install in makeHarness fetched the tarball once; the reinstall fetched it a second time.
 	expect(fixture.requests.filter((path) => path.endsWith("/bun.tgz")).length).toBe(2);
+}, 60_000);
+
+test("a set installed before the Bun config file existed is migrated", async () => {
+	// The real pre-段2 shape (design D6): the launcher installed the set id of the manifest it read,
+	// so the id matches, but its state records neither the bundled Bun nor the Bun config file. The
+	// records, not the id, are what tells such a set apart from the one this build installs.
+	const fixture = await makeReleaseFixture();
+	const harness = await makeHarness(fixture, true);
+	const statePath = managedInstalledStatePath(fixture.root, fixture.manifest.setId);
+	const state = JSON.parse(await readFile(statePath, "utf8")) as Record<string, unknown>;
+	delete state.bunSha256;
+	delete state.bunfigSha256;
+	await writeFile(statePath, `${JSON.stringify(state, null, "\t")}\n`);
+	const result = await harness.run();
+	expect(result.exitCode).toBe(0);
+	expect(result.launched).toBe(true);
+	const reinstalled = JSON.parse(await readFile(statePath, "utf8")) as Record<string, unknown>;
+	expect(typeof reinstalled.bunSha256).toBe("string");
+	expect(typeof reinstalled.bunfigSha256).toBe("string");
+}, 60_000);
+
+test("a set another release installed is migrated on both managed routes", async () => {
+	// Spec scenarios 「既定経路の移行」 and 「隔離経路の移行」 (design D5/D6): a launcher built before the
+	// npm tree installed the compiled-binary set under `pi-<version>`. Both routes treat a set that is
+	// not the one this build installs as not installed, reinstall it from the running binary's own
+	// release, and leave the old set directory in place.
+	const fixture = await makeReleaseFixture();
+	const harness = await makeHarness(fixture, false);
+	const compiledSetId = `pi-${fixture.manifest.pi.version}`;
+	await installManagedSet({
+		root: fixture.root,
+		manifest: { ...fixture.manifest, setId: compiledSetId },
+		fetch,
+		timeoutMs: 5000,
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(await readCurrentSet(fixture.root)).toBe(compiledSetId);
+	const tarballsAfterInstall = fixture.requests.filter((path) => path.endsWith("/pi.tar.gz")).length;
+
+	const result = await harness.run();
+	expect(result.exitCode).toBe(0);
+	expect(result.launched).toBe(true);
+	expect(await readCurrentSet(fixture.root)).toBe(managedSetId());
+	// The old set is left in place: the two ids never share a directory.
+	expect(await directoryExists(managedSetDir(fixture.root, compiledSetId))).toBe(true);
+	// One manifest request and one more tarball fetch: the migration re-resolves the release.
+	expect(fixture.requests.filter((path) => path.endsWith(MANAGED_PI_MANIFEST_ASSET_NAME))).toHaveLength(1);
+	expect(fixture.requests.filter((path) => path.endsWith("/pi.tar.gz"))).toHaveLength(tarballsAfterInstall + 1);
+	const state = JSON.parse(
+		await readFile(managedInstalledStatePath(fixture.root, managedSetId()), "utf8"),
+	) as Record<string, unknown>;
+	expect(typeof state.bunSha256).toBe("string");
+	expect(await readFile(managedBunPath(fixture.root, managedSetId()), "utf8")).toContain("bundled-bun");
+
+	// The isolated route takes the same migration without the default route having run first.
+	await switchCurrent(fixture.root, compiledSetId);
+	let spawned: ManagedSpawnRequest | undefined;
+	const isolated = await runManagedCommand({
+		root: fixture.root,
+		action: { kind: "launch", args: ["--version"] },
+		env: { PATH: "/usr/bin:/bin", SPIRITS_RELEASE_BASE_URL: fixture.baseUrl },
+		fetch,
+		home: fixture.home,
+		version: "0.1.0",
+		compiled: true,
+		io: { out: () => {}, err: (line) => harness.err.push(line) },
+		spawn: async (request) => {
+			spawned = request;
+			return 0;
+		},
+	});
+	expect(isolated).toBe(0);
+	expect(spawned?.command[0]).toBe(managedBunPath(fixture.root, fixture.manifest.setId));
+	expect(await readCurrentSet(fixture.root)).toBe(fixture.manifest.setId);
 }, 60_000);
 
 test("SPIRITS_ROUTE=fork is refused before the host starts", async () => {

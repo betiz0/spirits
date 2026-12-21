@@ -10,8 +10,10 @@
  * 1. refuse a run that still selects the removed fork route through the environment;
  * 2. resolve the two agent directories: the one the launcher puts in the child environment, and the one
  *    the host will open after reading `--agent-dir`, which is what the next two steps store under;
- * 3. make sure a set is present. A compiled launcher fetches the missing one from its own release;
- *    a source run has no release to fetch from and is pointed at the install command;
+ * 3. make sure the set this build installs is present. A compiled launcher fetches it from its own
+ *    release, and a set another release installed (the compiled-binary set, or any other id) is
+ *    migrated the same way; a source run has no release to fetch from and is pointed at the install
+ *    command;
  * 4. take the one-time backup of the directory the host will open;
  * 5. spawn.
  *
@@ -28,6 +30,7 @@ import {
 	ENV_ROUTE,
 	MANAGED_PI_INSTALL_COMMAND,
 	MANAGED_PI_ROLLBACK_HINT,
+	managedSetId,
 	ROUTE_FORK_VALUE,
 	SPIRITS_BACKUPS_DIR_NAME,
 	SPIRITS_CONFIG_DIR_NAME,
@@ -36,12 +39,17 @@ import { resolveAgentDir } from "../env-defaults.ts";
 import { backupAgentDirOnce } from "./agent-backup.ts";
 import { resolveLaunchAgentDir } from "./agent-dir-arg.ts";
 import type { ManagedEnv } from "./environment.ts";
-import { managedManifestPath, readCurrentSet } from "./layout.ts";
+import { readCurrentSet } from "./layout.ts";
 import { spawnManagedSet, type ManagedSpawn } from "./launch.ts";
-import { loadManagedManifest } from "./manifest.ts";
 import { installManagedSetFromRelease } from "./release-assets.ts";
 import { releaseTagForVersion } from "../update/release.ts";
-import { assertSupportedManagedPlatform, managedRepairHint, verifyManagedSet, type VerifiedManagedSet } from "./verify.ts";
+import {
+	assertSupportedManagedPlatform,
+	managedRepairHint,
+	managedSetIsCurrent,
+	verifyManagedSet,
+	type VerifiedManagedSet,
+} from "./verify.ts";
 import type { FetchLike } from "../update/types.ts";
 
 /**
@@ -143,37 +151,27 @@ export function agentBackupStatePath(root: string): string {
 }
 
 /**
- * Verify the current set, or fetch it from the launcher's own release.
+ * Verify the current set, or fetch the one this build installs from the launcher's own release.
+ *
+ * "Not installed" is the set this build does not install (design D5/D6): no set at all, a set under
+ * another id — the compiled-binary set a launcher built before the npm tree installed, or another
+ * release's — or the pre-Bun shape whose state records no bundled Bun. A compiled launcher
+ * re-resolves the manifest of its own release and installs it; only it knows a release to fetch from,
+ * so a source run keeps the refusal the verification reports.
  *
  * The verified set comes back so the launch names the runtime the verification just checked: a set
- * that recorded the Bun digest gets its `<set>/bun` as the cell runtime, and a legacy set names
- * nothing (design D10). A set installed here is verified through the same read, so the first launch
- * of a freshly installed set names its bundled Bun too.
- *
- * A set whose *stored manifest* predates the Bun member is the migration of design D10: it verifies
- * and launches as the set without Bun it is, but its cells would stay on the launcher's own Bun
- * forever, so a compiled launcher treats it as not installed and re-resolves the manifest from its
- * own release. Only a compiled launcher knows a release to fetch from (the missing-set rule), so a
- * source run keeps launching the verified set without Bun, as does the isolated `spirits managed-pi`
- * route.
+ * that recorded the Bun digest gets its `<set>/bun` as the cell runtime. A set installed here is
+ * verified through the same read, so the first launch of a freshly installed set names its bundled
+ * Bun too.
  */
 async function requireCurrentSet(
 	options: DefaultManagedStartupOptions,
 	setId: string | undefined,
 ): Promise<VerifiedManagedSet> {
 	const io = options.io ?? DEFAULT_IO;
-	// The shape read is the discriminator (design D10): a manifest written before the set gained Bun
-	// names no runtime. Only a compiled launcher re-resolves one, because a source run has no release
-	// to fetch from and must keep starting the set it already has. A manifest that cannot be read
-	// fails here with the same reason the verification below would have reported.
-	const legacy = options.compiled && setId !== undefined && (await loadManagedManifest(managedManifestPath(options.root, setId))).shape === "legacy";
-	if (setId === undefined || legacy) {
+	const install = async (reason: string): Promise<VerifiedManagedSet> => {
 		const tag = releaseTagForVersion(options.version);
-		io.out(
-			setId === undefined
-				? `The managed Pi set is not installed. Installing it from ${tag}...`
-				: `The managed Pi set predates the bundled Bun. Reinstalling it from ${tag}...`,
-		);
+		io.out(`${reason} Installing it from ${tag}...`);
 		const installed = await installManagedSetFromRelease({
 			root: options.root,
 			tag,
@@ -184,6 +182,10 @@ async function requireCurrentSet(
 		const fresh = await verifyManagedSet(options.root, installed.setId);
 		assertSupportedManagedPlatform(fresh.manifest.platform);
 		return fresh;
+	};
+	if (setId === undefined) return await install("The managed Pi set is not installed.");
+	if (options.compiled && !(await managedSetIsCurrent(options.root, setId))) {
+		return await install(`The managed Pi set ${setId} is not the set this launcher installs.`);
 	}
 	// A set that exists but does not verify is left alone. Refetching on every launch would retry a
 	// download over a disk or permission problem and would hide which file is broken.
@@ -225,7 +227,9 @@ export async function runDefaultManagedStartup(
 	let verified: VerifiedManagedSet;
 	try {
 		const setId = await readCurrentSet(options.root);
-		if (setId === undefined && !options.compiled) {
+		// A source run has no release to fetch from, so it never migrates: the set this build installs
+		// is either present or the install guidance is the answer (design D6).
+		if (!options.compiled && (setId === undefined || setId !== managedSetId())) {
 			io.err(sourceInstallGuidance());
 			return { exitCode: 1, launched: false, agentDir };
 		}

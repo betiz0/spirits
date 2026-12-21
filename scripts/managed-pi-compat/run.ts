@@ -113,7 +113,7 @@ import {
 	judgeSingleCompaction,
 	startFitGateProvider,
 } from "./fit-gate.ts";
-import { stageFixtureBundle } from "./fixture-bundle.ts";
+import { stagedLaunchCommand, stageFixtureBundle } from "./fixture-bundle.ts";
 import {
 	classifySystemPrompt,
 	classifyThemeArtColours,
@@ -356,7 +356,11 @@ function modelUsedFor(
 }
 
 interface LaunchContext {
-	managedPi: string;
+	/**
+	 * The host launch prefix from the host descriptor's `launchCommand()` (design D3): the set's
+	 * bundled Bun, the isolation flags, and the entry point. The caller appends its own arguments.
+	 */
+	command: readonly string[];
 	packageDir: string;
 	extensionPath: string;
 	/** The version the launched host has to report. */
@@ -644,7 +648,7 @@ async function main(): Promise<number> {
 			// so every spawn re-reads it before launching.
 			verifyLaunch = createBundleVerifier(descriptor.bundle, bundleSha256);
 			launch = {
-				managedPi: descriptor.executable,
+				command: [descriptor.executable],
 				packageDir: descriptor.packageDir,
 				extensionPath: descriptor.bundle,
 				piVersion: descriptor.piVersion,
@@ -669,6 +673,7 @@ async function main(): Promise<number> {
 				manifestSha256: artifact.manifestSha256,
 				artifactSha256: artifact.artifactSha256,
 				executableSha256: artifact.executableSha256,
+				bunVersion: artifact.bunVersion,
 				bundleSha256,
 				bundleVersion: options.bundleVersion ?? artifact.manifest.extension.version,
 				targetCommit: options.commit,
@@ -676,7 +681,7 @@ async function main(): Promise<number> {
 			});
 			runner.setEvidence(identity);
 			launch = {
-				managedPi: artifact.executablePath,
+				command: artifact.launchCommand,
 				packageDir: artifact.packageDir,
 				extensionPath: bundle,
 				piVersion: artifact.manifest.pi.version,
@@ -693,7 +698,7 @@ async function main(): Promise<number> {
 					? (await stageFixtureBundle({ artifactRoot, setId, bundle, workRoot: runner.workRoot })).set
 					: await verifyManagedSet(artifactRoot, setId);
 				launch = {
-					managedPi: verified.piExecutable,
+					command: stagedLaunchCommand(verified),
 					packageDir: verified.packageDir,
 					extensionPath: verified.extensionPath,
 					piVersion: verified.manifest.pi.version,
@@ -756,7 +761,6 @@ async function main(): Promise<number> {
 			}
 		} else {
 			try {
-				const managedPi = launch.managedPi;
 				// Extraction and digest checks are preconditions of an official run, so they are recorded as
 				// an observation too: a run that measured the installed set or a described host says which.
 				await run(HOST_VERIFICATION_ITEM, async () => {
@@ -807,7 +811,7 @@ async function main(): Promise<number> {
 					agentExtensions = false,
 					sessionFile?: string,
 				) => [
-					managedPi,
+					...launch.command,
 					"--mode",
 					"rpc",
 					...(sessionFile === undefined ? ["--no-session"] : ["--session", sessionFile]),
@@ -873,7 +877,7 @@ async function main(): Promise<number> {
 				await run("help touches only the isolated home", async () => {
 					const before = new Set(listFiles(runner.home));
 					const help = await processProbe({
-						command: [managedPi, "--help"],
+						command: [...launch.command, "--help"],
 						cwd: runner.workRoot,
 						env: baseEnv,
 						timeoutMs: RPC_TIMEOUT_MS,
@@ -901,7 +905,7 @@ async function main(): Promise<number> {
 				);
 				await run("package dir decoy does not change identity", async () => {
 					const version = await processProbe({
-						command: [managedPi, "--version"],
+						command: [...launch.command, "--version"],
 						cwd: runner.workRoot,
 						env: managedEnv({ PI_PACKAGE_DIR: decoy }),
 						timeoutMs: RPC_TIMEOUT_MS,

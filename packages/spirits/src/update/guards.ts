@@ -47,15 +47,15 @@ export function formatUncompiledMessage(): string {
  * rest. The second command is the host executable's own `update`: measured on the pinned host, the
  * host only dispatches `update` when it is its own first argument, and the launcher always loads the
  * spirits bundle before the caller's arguments, so the pass-through spelling would hand `update` to
- * the model as a prompt. The caller hands in the resolved host command; this layer does not know the
- * managed layout.
+ * the model as a prompt. The caller hands in the launch prefix of the host this install uses, with no
+ * extension argument, so the command runs the host the same way the managed route does (design D3).
  */
-export function formatUpdateRefusalMessage(args: readonly string[], hostUpdateCommand: string): string {
+export function formatUpdateRefusalMessage(args: readonly string[], hostLaunchCommand: readonly string[]): string {
 	const shown = args.length > 0 ? args.join(" ") : "<arguments>";
 	return [
 		`spirits update only replaces the spirits executable; it does not take ${shown}.`,
 		`Update the host and the spirits extension bundle with:\n  ${MANAGED_PI_UPDATE_COMMAND}`,
-		`Update installed host packages and model catalogs with the host's own command:\n  ${hostUpdateCommand} ${shown}`,
+		`Update installed host packages and model catalogs with the host's own command:\n  ${[...hostLaunchCommand, "update", ...args].join(" ")}`,
 		HOST_UPDATE_PASSTHROUGH_WARNING,
 	].join("\n");
 }
@@ -64,13 +64,19 @@ export function formatUpdateRefusalMessage(args: readonly string[], hostUpdateCo
  * Refusal for a command the host dispatches only from its own first argument.
  *
  * Forwarding such a word starts a model turn that answers with the model's own guess, so the launcher names
- * the host executable the operator has to run instead.
+ * the host the operator has to run instead: the set's bundled Bun, the flags that keep the user's
+ * project `.env` and `bunfig.toml` out, and the host entry point, with no extension argument, so the
+ * host dispatches the word from its own first argument (design D3).
  */
-export function formatHostCommandRefusalMessage(word: string, args: readonly string[], hostCommand: string): string {
+export function formatHostCommandRefusalMessage(
+	word: string,
+	args: readonly string[],
+	hostLaunchCommand: readonly string[],
+): string {
 	const shown = args.length > 0 ? ` ${args.join(" ")}` : "";
 	return [
 		`spirits does not run ${word}: the host dispatches a command only from its own first argument.`,
-		`Run it on the host this install uses:\n  ${hostCommand} ${word}${shown}`,
+		`Run it on the host this install uses:\n  ${[...hostLaunchCommand, word, ...args].join(" ")}`,
 		HOST_COMMAND_PASSTHROUGH_NOTE,
 	].join("\n");
 }

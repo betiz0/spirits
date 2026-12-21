@@ -21,11 +21,11 @@ import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildManagedInputs } from "../../../scripts/build-managed-pi-inputs.ts";
+import { buildExtensionBundle } from "../../../scripts/build-managed-pi-inputs.ts";
 import { startFakeProvider, type FakeReply } from "../../../scripts/managed-pi-compat/fake-provider.ts";
 import { loadOfficialArtifact, OfficialArtifactError, type OfficialArtifact } from "../../../scripts/managed-pi-compat/official.ts";
 import { runRpcProbe, type RpcRecord } from "../../../scripts/managed-pi-compat/rpc.ts";
-import { ENV_ACTION_GUARD, MANAGED_PI_FIRST_ARTIFACT_NAME } from "../src/constants.ts";
+import { ENV_ACTION_GUARD, MANAGED_PI_PI_ASSET_NAME, MANAGED_PI_SET_BUN_NAME } from "../src/constants.ts";
 import { ENV_COMPAT_ARTIFACT_ROOT } from "./runtime-env.ts";
 import { computeManagedEnv } from "../src/managed-pi/environment.ts";
 
@@ -156,13 +156,16 @@ function textOf(record: RpcRecord): string {
  */
 async function stageOfficialArtifactRoot(workRoot: string): Promise<string> {
 	const installed = process.env[ENV_COMPAT_ARTIFACT_ROOT] ?? join(homedir(), ".spirits/managed-pi/current");
-	if (existsSync(join(installed, MANAGED_PI_FIRST_ARTIFACT_NAME))) return installed;
+	const bun = join(installed, MANAGED_PI_SET_BUN_NAME);
+	if (existsSync(join(installed, MANAGED_PI_PI_ASSET_NAME)) && existsSync(bun)) return installed;
 	const tarball = join(installed, "pi.tar.gz");
-	if (!existsSync(tarball) || !existsSync(join(installed, "manifest.json"))) return installed;
+	if (!existsSync(tarball) || !existsSync(bun) || !existsSync(join(installed, "manifest.json"))) return installed;
 	const staged = join(workRoot, "artifact-root");
 	await mkdir(staged, { recursive: true });
 	await cp(join(installed, "manifest.json"), join(staged, "manifest.json"));
-	await symlink(tarball, join(staged, MANAGED_PI_FIRST_ARTIFACT_NAME));
+	await symlink(tarball, join(staged, MANAGED_PI_PI_ASSET_NAME));
+	// The official mode runs the npm entry point on the bundled Bun the artifact root carries.
+	await symlink(bun, join(staged, MANAGED_PI_SET_BUN_NAME));
 	return staged;
 }
 
@@ -189,13 +192,22 @@ async function managedRoute(
 			reason: error instanceof OfficialArtifactError ? detail : `no official artifact at ${artifactRoot}: ${detail}`,
 		};
 	}
-	const executablePath = artifact.executablePath;
 	const packageDir = artifact.packageDir;
 	const home = join(workRoot, "managed-home");
 	const agentDir = join(home, ".spirits/agent");
-	const bundle = await buildManagedInputs({ version: "0.0.0-compat", outDir: join(workRoot, "bundle") });
+	const bundle = await buildExtensionBundle({ version: "0.0.0-compat", outDir: join(workRoot, "bundle") });
 	return {
-		command: [executablePath, "--mode", "rpc", "--no-session", "--no-extensions", "-e", PROVIDER_EXTENSION, "-e", bundle.bundlePath],
+		command: [
+			...artifact.launchCommand,
+			"--mode",
+			"rpc",
+			"--no-session",
+			"--no-extensions",
+			"-e",
+			PROVIDER_EXTENSION,
+			"-e",
+			bundle.bundlePath,
+		],
 		env: computeManagedEnv({
 			env: { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: FAKE_API_KEY },
 			agentDir,

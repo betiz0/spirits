@@ -73,15 +73,25 @@ export type HostIdentity =
 			readonly field: null;
 	  };
 
+/** Paths the host launch command needs, resolved by the caller. */
+export interface HostLaunchPaths {
+	/** Executable of the set's bundled Bun that runs the host. */
+	readonly bun: string;
+	/** Config file the Bun reads; the set's empty one keeps the user's project config out. */
+	readonly bunfig: string;
+	/** Entry point of the host inside its package directory. */
+	readonly cli: string;
+}
+
 /** One host spirits can run on top of. */
 export interface HostDescriptor {
 	/** Host id, which is also the manifest host kind a `schemaVersion: 1` manifest implies. */
 	readonly id: string;
 	/** Published package the host artifact comes from. */
 	readonly packageName: string;
-	/** Directory the host tarball contributes inside a release set. */
-	readonly packageDirName: string;
-	/** Host executable file name inside the package directory. */
+	/** Path of the host package root relative to the release set directory. */
+	readonly packageDir: string;
+	/** Host entry point path relative to the package root. */
 	readonly executableName: string;
 	/** How the host is given the spirits identity. */
 	readonly identity: HostIdentity;
@@ -89,6 +99,16 @@ export interface HostDescriptor {
 	readonly env: HostEnvNames;
 	/** Arguments that load the spirits extension bundle into the host. */
 	extensionArgs(bundlePath: string): readonly string[];
+	/**
+	 * Command prefix that starts the host: the set's bundled Bun, the flags that keep the user's
+	 * project `.env` and `bunfig.toml` out, and the host entry point.
+	 *
+	 * One prefix for every caller that starts the host — the managed launch, the direct-execution
+	 * guidance for a refused host command, and the compatibility runner — so the runtime and the
+	 * isolation flags cannot drift apart. The caller appends its own arguments (the extension flag
+	 * and bundle, a host command word, or `--mode rpc`).
+	 */
+	launchCommand(paths: HostLaunchPaths): readonly string[];
 	/**
 	 * Commands the host dispatches only when one of them is its own first argument.
 	 *
@@ -116,6 +136,18 @@ export const MANIFEST_HOST_KIND_PI = "pi";
 
 /** Flag the official Pi reads to load one extension file. */
 const PI_EXTENSION_FLAG = "-e";
+
+/** Bun flag that keeps a project `.env` out of the host process; the compiled binary read none. */
+const BUN_NO_ENV_FILE = "--no-env-file";
+
+/**
+ * Bun flag that names one config file. Bun 1.5.0 accepts only the `=` form: the space form consumes
+ * the next token, which would swallow the host entry point.
+ */
+const BUN_CONFIG_FLAG = "--config=";
+
+/** Bun subcommand that runs one script file. */
+const BUN_RUN = "run";
 
 /** Published package the official Pi artifact comes from. */
 const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
@@ -154,8 +186,8 @@ const PI_REMOVED_ENV_NAMES: readonly string[] = [
 export const OFFICIAL_PI_HOST: HostDescriptor = {
 	id: MANIFEST_HOST_KIND_PI,
 	packageName: PI_PACKAGE_NAME,
-	packageDirName: "pi",
-	executableName: "pi",
+	packageDir: "pi/node_modules/@earendil-works/pi-coding-agent",
+	executableName: "dist/bundle/cli.js",
 	identity: {
 		kind: "piConfig.name",
 		container: PI_IDENTITY_CONTAINER,
@@ -175,6 +207,9 @@ export const OFFICIAL_PI_HOST: HostDescriptor = {
 	},
 	extensionArgs(bundlePath: string): readonly string[] {
 		return [PI_EXTENSION_FLAG, bundlePath];
+	},
+	launchCommand(paths: HostLaunchPaths): readonly string[] {
+		return [paths.bun, BUN_NO_ENV_FILE, `${BUN_CONFIG_FLAG}${paths.bunfig}`, BUN_RUN, paths.cli];
 	},
 	commandWords: PI_COMMAND_WORDS,
 	extensionExternals: [PI_PACKAGE_NAME, PI_TUI_PACKAGE_NAME, TYPEBOX_PACKAGE_NAME],
@@ -200,12 +235,12 @@ export function hostDescriptor(kind: string = MANIFEST_HOST_KIND_PI): HostDescri
 	return host;
 }
 
-/** Directory the host package occupies inside a release set directory. */
+/** Path of the host package root inside a release set directory. */
 export function hostPackageDir(setDir: string, host: HostDescriptor = OFFICIAL_PI_HOST): string {
-	return join(setDir, host.packageDirName);
+	return join(setDir, host.packageDir);
 }
 
-/** Host executable inside a release set directory. */
+/** Host entry point inside a release set directory. */
 export function hostExecutablePath(setDir: string, host: HostDescriptor = OFFICIAL_PI_HOST): string {
 	return join(hostPackageDir(setDir, host), host.executableName);
 }

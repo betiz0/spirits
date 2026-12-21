@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | **简体中文** | [Deutsch (Schweiz)](README.de-CH.md)
 
-spirits 是运行在官方 [Pi](https://github.com/earendil-works/pi) 固定 artifact 之上的扩展包与轻量启动器，用 TypeScript / Bun 重新实现 Prime Intellect 的 [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) 的执行模型。它不包含 Pi 的源码：`~/.spirits/managed-pi` 存放固定的官方 Pi 发布，编译后的 `spirits` 先校验这一套，再加载 spirits 扩展启动它。
+spirits 是运行在官方 [Pi](https://github.com/earendil-works/pi) 固定 artifact 之上的扩展包与轻量启动器，用 TypeScript / Bun 重新实现 Prime Intellect 的 [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) 的执行模型。它不包含 Pi 的源码：`~/.spirits/managed-pi` 存放固定的一套，其 Pi 是官方 npm 包的依赖树（`pi-node-modules.tar.gz`），由套件自带的 Bun（`bun.tgz`）以 `--no-env-file` 和空的 `--config` 启动，编译后的 `spirits` 先校验这一套，再加载 spirits 扩展启动它。
 
 spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化的 TypeScript REPL（`tsrepl`）作为模型的主要接口：模型编写 TypeScript 单元格（cell），在单元格之间保持状态，调用宿主函数，并可以递归地启动子代理。代理还可以跨会话维护自己的记忆、技能和 code-mode 提示词（Continual Harness）。
 
@@ -51,10 +51,12 @@ spirits update --force   # 已是最新时也重新下载
 
 ```sh
 spirits managed-pi update                                # 不换二进制，只更新固定的主机套件
-~/.spirits/managed-pi/current/pi/pi update --extensions  # 主机的 package 与 model catalog
+B=~/.spirits/managed-pi/current
+$B/bun --no-env-file --config=$B/bunfig.toml run \
+  $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-第二条命令在主机可执行文件上运行：启动器总是把扩展包放在你的参数之前，所以 `spirits -- update ...` 是给模型的提示，而不是主机命令。主机的其他命令（`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`）同理：`spirits <命令>` 会拒绝并打印应当运行的主机可执行文件路径。
+第二条命令直接运行主机：用套件自带的 Bun 和 npm 入口点，不带扩展参数。这是必须的：启动器总是把扩展包放在你的参数之前，所以 `spirits -- update ...` 是给模型的提示，而不是主机命令。主机的其他命令（`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`）同理：`spirits <命令>` 会拒绝并打印这条直接执行命令。套件里的空 `bunfig.toml` 起作用，项目的 `.env` 和 `bunfig.toml` 不会到达主机进程。
 
 重新运行 `install.sh` 依旧有效：解析最新版时若已安装版本匹配则跳过下载，打印 `spirits <version> is already up to date`。用 `VERSION=x.y.z` 可强制重新下载并安装。0.1.0 二进制早于自更新功能，从 0.1.0 升级需要先跑一次 `install.sh`；之后就可以用 `spirits update`。
 
@@ -168,9 +170,9 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 - role 徽章画在扩展的 status 行上，因此与主机的模型显示不在同一行，也不共享其显示位置与是否清除。role 命令是 `/spirits-role ...`；主机的 `/model` 没有 role 参数。
 - 在选择物理模型的会话里启动一个期待角色的步骤时会先询问：询问会说清这个角色现在不会被使用，并给出重新启用分流的做法，等待 10 秒。倒计时结束或者选择继续，输入就会发送；选择停止或者按 Escape，输入不发送，步骤回到该输入之前的状态。询问只出现在交互式终端，由扩展发出的输入不会触发，所以脚本驱动的会话不会被拦下。
 - 主机的模型列表把分流用模型显示为 `spirits  auto`（`--list-models` 里它的 context window 是 0，因为按请求解析）。
-- 主机的命令无法通过 `spirits` 运行：`spirits update <其他参数>`、`spirits install`、`spirits list` 等会被拒绝并给出主机可执行文件路径。启动器先加载扩展包，而主机只在自身第一个参数是命令时才 dispatch。
+- 主机的命令无法通过 `spirits` 运行：`spirits update <其他参数>`、`spirits install`、`spirits list` 等会被拒绝，并给出不带扩展参数的、用套件自带 Bun 和 npm 入口点的直接执行命令。启动器先加载扩展包，而主机只在自身第一个参数是命令时才 dispatch。
 - 没有自动更新。升级用 `spirits update` 或重新运行安装器。
-- 首次启动需要网络：把固定的主机 tarball（Pi 1.10.0 为 59,061,180 字节）与 spirits 扩展包下载到 `~/.spirits/managed-pi`，安装后占用 182 MB。之后在本地校验已安装的套件，损坏时用 `spirits managed-pi repair` 重建。`PI_OFFLINE=1` 作用于 `spirits update`，不作用于 managed 套件。
+- 首次启动需要网络：把固定的 Pi npm 依赖树（`pi-node-modules.tar.gz`）、自带的 Bun（`bun.tgz`）与 spirits 扩展包下载到 `~/.spirits/managed-pi`。套件除了展开的树还保留两个 tarball，因此比展开后的树更大；各版本的大小记录在 `docs/spirits-host-upgrade.md`。之后在本地校验已安装的套件，损坏时用 `spirits managed-pi repair` 重建。`PI_OFFLINE=1` 作用于 `spirits update`，不作用于 managed 套件。
 - `rlm` 是同步且串行的。异步 fan-out 已在 M5 门禁判定为 No-Go（见 docs/decisions/m5-gate.md）。
 - 单次 `rlm` 的子运行时长默认为 10 分钟；在 agent 目录的 `settings.json` 中写 `rlm.timeoutMinutes`（正整数，单位为分钟）可更改上限，未设置或无效值保持默认。
 - 配置、会话与认证位于 `~/.spirits/agent/`（若设置了 `SPIRITS_CODING_AGENT_DIR` 则以该变量为准）。外部扩展放在 `~/.spirits/agent/extensions/`。

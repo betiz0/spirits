@@ -5,6 +5,7 @@ import { MANAGED_PI_MANIFEST_ASSET_NAME, SPIRITS_APP_NAME } from "../src/constan
 import { managedCurrentPath, managedInstalledStatePath } from "../src/managed-pi/layout.ts";
 import { fetchManagedManifestOfRelease, installManagedSetFromRelease, runManagedInstallFromRelease } from "../src/managed-pi/release-assets.ts";
 import { releaseTagForVersion } from "../src/update/release.ts";
+import { NPM_PACKAGE_NAME } from "./managed-pi-fixtures.ts";
 import { makeReleaseFixture, stopManagedReleaseFixtures } from "./managed-pi-release-fixtures.ts";
 
 afterAll(stopManagedReleaseFixtures);
@@ -49,7 +50,10 @@ test("installing from a release places a verified set", async () => {
 	expect(await Bun.file(join(piDir, "pi")).exists()).toBe(true);
 	expect(await Bun.file(join(fixture.root, "current", "spirits-extension.js")).exists()).toBe(true);
 	// The overlay package.json is what names the official Pi after spirits without moving its data.
-	expect(JSON.parse(await readFileText(join(piDir, "package.json")))).toMatchObject({
+	// It targets the npm package root, because the host resolves its identity and asset paths there.
+	expect(
+		JSON.parse(await readFileText(join(piDir, "node_modules", NPM_PACKAGE_NAME, "package.json"))),
+	).toMatchObject({
 		piConfig: { name: SPIRITS_APP_NAME, configDir: ".pi" },
 	});
 	// The recorded checksums are what a later default launch verifies against.

@@ -5,28 +5,35 @@
 #   sh scripts/self-update-smoke.sh <old-binary> <new-binary> <expected-version> \
 #       [managed-manifest] [managed-bundle]
 #
-# Serves a fixture release (the new executable, its checksum, and the managed Pi set manifest and
-# bundle, listed as the latest stable) over HTTP, copies the old binary into a temporary install
-# directory, and runs `update` against the fixture with an isolated HOME so the managed set can never
-# reach the caller's ~/.spirits. The agent-directory and package-directory variables of the caller's
-# environment are dropped for every run of the installed binary: they override `HOME`, and an
-# interactive spirits session that runs this smoke has them set. Fails unless the exit code is 0, `--version` reports the expected
-# version, the managed set of the fixture release is installed and passes launch-time verification
-# (`spirits managed-pi -- --version`), and no temp directory is left.
+# Serves a fixture release (the new executable, its checksum, the managed Pi set manifest and bundle,
+# and the two tarballs the manifest pins — the npm Pi tree and the bundled Bun — with their
+# `.sha256` sidecars) over HTTP, copies the old binary into a temporary install directory, and runs
+# `update` against the fixture with an isolated HOME so the managed set can never reach the caller's
+# ~/.spirits. The agent-directory and package-directory variables of the caller's environment are
+# dropped for every run of the installed binary: they override `HOME`, and an interactive spirits
+# session that runs this smoke has them set. Fails unless the exit code is 0, `--version` reports the
+# expected version, the managed set of the fixture release is installed and passes launch-time
+# verification (`spirits managed-pi -- --version`), the npm layout is in place (`pi/pi` and the host
+# entry point executable, the empty `bunfig.toml`), and no temp directory is left.
 #
 # It then runs `update` again on the updated binary with the executable-only fixture: a release that
 # no longer carries the theme assets a pre-managed updater fetched. The second run must answer that
 # the install is current, place nothing, and stay zero.
 #
-# The managed manifest is served unmodified. Its Pi artifact is the absolute URL of the official
-# earendil-works/pi release, so the smoke downloads the real tarball and verifies it against the
-# checksum pinned in the manifest. This smoke therefore needs network access to GitHub.
+# The managed manifest is served unmodified. Its Pi artifact is the release asset
+# `pi-node-modules.tar.gz` (the npm tree the release builds) and its Bun artifact is `bun.tgz`, both
+# relative to the release directory, so the smoke serves them from the new binary's directory. This
+# smoke therefore needs network access only for the old binary the caller passes in.
 #
-# `managed-manifest` defaults to `<dir of new-binary>/spirits-managed-pi-manifest.json` and
-# `managed-bundle` to `<dir of new-binary>/spirits-managed-pi-extension.js` — the locations the
-# release workflow builds before running this smoke. The theme assets are served only when
-# `SPIRITS_SMOKE_THEME_DIR` (default `<dir of new-binary>/theme`) holds them, so a release that still
-# attaches them for old updaters can be reproduced; the updated binary must never request them.
+# The old binary must be the real previous release's binary, not one built from this source: the
+# smoke exercises the migration a pre-段2 launcher's `spirits update` performs.
+#
+# `managed-manifest` defaults to `<dir of new-binary>/spirits-managed-pi-manifest.json`,
+# `managed-bundle` to `<dir of new-binary>/spirits-managed-pi-extension.js`, and the two tarballs to
+# the same directory — the locations the release workflow builds before running this smoke. The theme
+# assets are served only when `SPIRITS_SMOKE_THEME_DIR` (default `<dir of new-binary>/theme`) holds
+# them, so a release that still attaches them for old updaters can be reproduced; the updated binary
+# must never request them.
 #
 # Used by the release workflow and for local smoke tests.
 
@@ -66,6 +73,23 @@ NEW_TAG="$TAG_PREFIX$EXPECTED_VERSION"
 # Managed release asset names, the same contract as install.sh and spirits-release.yml.
 MANIFEST_ASSET="spirits-managed-pi-manifest.json"
 BUNDLE_ASSET="spirits-managed-pi-extension.js"
+# The two tarballs the manifest pins, served from the new binary's directory (the release build
+# writes them beside the manifest). The names are the release asset names in `constants.ts`.
+PI_TARBALL_ASSET="pi-node-modules.tar.gz"
+BUN_TARBALL_ASSET="bun.tgz"
+PI_TARBALL=${SPIRITS_SMOKE_PI_TARBALL:-$NEW_BINARY_DIR/$PI_TARBALL_ASSET}
+BUN_TARBALL=${SPIRITS_SMOKE_BUN_TARBALL:-$NEW_BINARY_DIR/$BUN_TARBALL_ASSET}
+[ -f "$PI_TARBALL" ] || { echo "Error: Pi npm tarball not found: $PI_TARBALL" >&2; exit 1; }
+[ -f "$BUN_TARBALL" ] || { echo "Error: bundled Bun tarball not found: $BUN_TARBALL" >&2; exit 1; }
+# The manifest names both tarballs by their release asset name, so the served file has to carry it.
+[ "$(basename "$PI_TARBALL")" = "$PI_TARBALL_ASSET" ] || {
+	echo "Error: the Pi tarball must be named $PI_TARBALL_ASSET, the release asset name: $PI_TARBALL" >&2
+	exit 1
+}
+[ "$(basename "$BUN_TARBALL")" = "$BUN_TARBALL_ASSET" ] || {
+	echo "Error: the Bun tarball must be named $BUN_TARBALL_ASSET, the release asset name: $BUN_TARBALL" >&2
+	exit 1
+}
 
 # The assets a pre-managed updater fetched. Releases keep attaching them for those binaries; nothing
 # from this change onward asks for them.
@@ -104,6 +128,10 @@ printf '[{"tag_name":"%s","draft":false,"prerelease":false}]\n' "$NEW_TAG" \
 serve_with_checksum "$NEW_BINARY"
 serve_with_checksum "$MANAGED_MANIFEST"
 serve_with_checksum "$MANAGED_BUNDLE"
+# The manifest names both tarballs relative to the release directory, so the smoke serves them under
+# their asset names and with the `.sha256` sidecar the install reads before extracting.
+serve_with_checksum "$PI_TARBALL"
+serve_with_checksum "$BUN_TARBALL"
 compat_assets_served=no
 for name in $COMPAT_ASSETS; do
 	if [ -f "$THEME_SOURCE_DIR/$name" ]; then
@@ -150,22 +178,57 @@ fail_with_output() { # label out-file err-file
 }
 
 # After a successful `spirits update` the binary installs the managed set of the release it belongs
-# to. Assert the placement the layout guarantees, then launch through the managed route: the launch
-# verifies the installed state, the overlay, the bundle, and the host executable before spawning.
+# to. Launch through the managed route first: the launch verifies the installed state, the overlay,
+# the bundle, and the host entry point before spawning, and it is also the migration — a set a
+# launcher built before this change installed is reinstalled from the fixture release here. The
+# placement assertions follow, so they describe the set the launch actually ran.
 assert_managed_set() {
 	label=$1
+	# The guard's own report is the useful artifact when this fails, so the launch keeps its output.
+	# The release base URL is passed because the launch is also the migration: a set a launcher built
+	# before this change installed is reinstalled from the fixture release, not from GitHub.
+	if ! run_installed HOME="$FAKE_HOME" SPIRITS_API_BASE_URL="$BASE_URL" SPIRITS_RELEASE_BASE_URL="$BASE_URL" \
+		"$INSTALL_DIR/spirits" managed-pi -- --version \
+		>"$WORK_DIR/managed-$label.out" 2>"$WORK_DIR/managed-$label.err"; then
+		fail_with_output "$label: managed launch verification failed" \
+			"$WORK_DIR/managed-$label.out" "$WORK_DIR/managed-$label.err"
+	fi
 	[ -L "$MANAGED_ROOT/current" ] || {
 		echo "Error [$label]: $MANAGED_ROOT/current is not a symlink." >&2
 		exit 1
 	}
 	current_target=$(readlink "$MANAGED_ROOT/current")
-	# The guard's own report is the useful artifact when this fails, so the launch keeps its output.
 	[ "$current_target" = "releases/$SET_ID" ] || {
 		echo "Error [$label]: current points at [$current_target], expected [releases/$SET_ID]." >&2
 		exit 1
 	}
+	# The npm layout the manifest pins: the two files a launcher built before the npm tree touched
+	# (`pi/pi`, `pi/package.json`), the host entry point inside the package tree, the empty Bun config
+	# file the launch passes with `--config`, and the bundled Bun. The package path is the one
+	# `host.ts` names.
 	[ -x "$MANAGED_SET_DIR/pi/pi" ] || {
 		echo "Error [$label]: managed host executable missing or not executable: $MANAGED_SET_DIR/pi/pi" >&2
+		exit 1
+	}
+	cli="$MANAGED_SET_DIR/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+	[ -f "$cli" ] || {
+		echo "Error [$label]: managed host entry point missing: $cli" >&2
+		exit 1
+	}
+	[ -x "$cli" ] || {
+		echo "Error [$label]: managed host entry point not executable: $cli" >&2
+		exit 1
+	}
+	[ -f "$MANAGED_SET_DIR/bunfig.toml" ] || {
+		echo "Error [$label]: managed Bun config file missing: $MANAGED_SET_DIR/bunfig.toml" >&2
+		exit 1
+	}
+	[ ! -s "$MANAGED_SET_DIR/bunfig.toml" ] || {
+		echo "Error [$label]: managed Bun config file is not empty: $MANAGED_SET_DIR/bunfig.toml" >&2
+		exit 1
+	}
+	[ -x "$MANAGED_SET_DIR/bun" ] || {
+		echo "Error [$label]: bundled Bun missing or not executable: $MANAGED_SET_DIR/bun" >&2
 		exit 1
 	}
 	cmp -s "$MANAGED_BUNDLE" "$MANAGED_SET_DIR/spirits-extension.js" || {
@@ -176,11 +239,6 @@ assert_managed_set() {
 		echo "Error [$label]: no installed state: $MANAGED_SET_DIR/installed.json" >&2
 		exit 1
 	}
-	if ! run_installed HOME="$FAKE_HOME" "$INSTALL_DIR/spirits" managed-pi -- --version \
-		>"$WORK_DIR/managed-$label.out" 2>"$WORK_DIR/managed-$label.err"; then
-		fail_with_output "$label: managed launch verification failed" \
-			"$WORK_DIR/managed-$label.out" "$WORK_DIR/managed-$label.err"
-	fi
 	echo "Managed set verified [$label]: current -> releases/$SET_ID" >&2
 }
 

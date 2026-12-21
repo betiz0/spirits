@@ -4,37 +4,45 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRuntimeEvidence, identifyRuntime, redactSecrets } from "../../../scripts/managed-pi-compat/evidence.ts";
 import { assertOfficialArtifactSha, assertOfficialBundleSha, buildOfficialIdentity, classifyOfficialArtifactSha, classifyOfficialBundleSha, createBundleVerifier, createOfficialLaunchVerifier, managedInputsPaths, OfficialArtifactError } from "../../../scripts/managed-pi-compat/official.ts";
-import { MANAGED_PI_FIRST_ARTIFACT_SHA256 } from "../src/constants.ts";
 import { firstSupportedManifest } from "../src/managed-pi/manifest.ts";
 
+/** The manifest every evidence test needs; the release manifest pins the artifact digests. */
+function fixtureManifest() {
+	return firstSupportedManifest(
+		{ version: "0.1.0", url: "https://example.invalid/spirits-managed-pi-extension.js", sha256: "a".repeat(64) },
+		{ url: "https://example.invalid/pi-node-modules.tar.gz", sha256: "a".repeat(64) },
+		{ url: "https://example.invalid/bun.tgz", sha256: "e".repeat(64) },
+		{ version: "1.10.0-spirits.1", sha256: "f".repeat(64) },
+	);
+}
+
 test("official mode rejects a non-official artifact", () => {
+	const confirmed = "a".repeat(64);
 	const wrong = "0".repeat(64);
-	expect(classifyOfficialArtifactSha(wrong).state).toBe("failed");
-	expect(classifyOfficialArtifactSha(wrong).detail).toContain("not the official artifact");
-	expect(classifyOfficialArtifactSha(MANAGED_PI_FIRST_ARTIFACT_SHA256).state).toBe("confirmed");
-	expect(() => assertOfficialArtifactSha(wrong)).toThrow(OfficialArtifactError);
-	expect(() => assertOfficialArtifactSha(MANAGED_PI_FIRST_ARTIFACT_SHA256)).not.toThrow();
+	expect(classifyOfficialArtifactSha(wrong, confirmed).state).toBe("failed");
+	expect(classifyOfficialArtifactSha(wrong, confirmed).detail).toContain("not the confirmed artifact");
+	expect(classifyOfficialArtifactSha(confirmed, confirmed).state).toBe("confirmed");
+	expect(() => assertOfficialArtifactSha(wrong, confirmed)).toThrow(OfficialArtifactError);
+	expect(() => assertOfficialArtifactSha(confirmed, confirmed)).not.toThrow();
 });
 
 test("official mode records artifact and bundle identity", () => {
-	const manifest = firstSupportedManifest({
-		version: "0.1.0",
-		url: "https://example.invalid/spirits-managed-pi-extension.js",
-		sha256: "a".repeat(64),
-	});
+	const manifest = fixtureManifest();
 	const identity = buildOfficialIdentity({
 		manifest,
 		manifestSha256: "b".repeat(64),
-		artifactSha256: MANAGED_PI_FIRST_ARTIFACT_SHA256,
+		artifactSha256: "a".repeat(64),
 		executableSha256: "c".repeat(64),
+		bunVersion: "1.5.0",
 		bundleSha256: "d".repeat(64),
 		bundleVersion: "0.1.0",
 		targetCommit: "abc123",
 		workingTreeClean: false,
 	});
 	expect(identity.piVersion).toBe(manifest.pi.version);
-	expect(identity.artifactSha256).toBe(MANAGED_PI_FIRST_ARTIFACT_SHA256);
+	expect(identity.artifactSha256).toBe("a".repeat(64));
 	expect(identity.executableSha256).toBe("c".repeat(64));
+	expect(identity.bunVersion).toBe("1.5.0");
 	expect(identity.bundleVersion).toBe("0.1.0");
 	expect(identity.bundleSha256).toBe("d".repeat(64));
 	expect(identity.manifestSetId).toBe(manifest.setId);
@@ -46,11 +54,7 @@ test("official mode records artifact and bundle identity", () => {
 });
 
 test("official mode rejects a bundle that is not the manifest extension", () => {
-	const manifest = firstSupportedManifest({
-		version: "0.1.0",
-		url: "https://example.invalid/spirits-managed-pi-extension.js",
-		sha256: "a".repeat(64),
-	});
+	const manifest = fixtureManifest();
 	expect(classifyOfficialBundleSha(manifest, "b".repeat(64)).state).toBe("failed");
 	expect(classifyOfficialBundleSha(manifest, "b".repeat(64)).detail).toContain("manifest extension.artifact.sha256");
 	expect(classifyOfficialBundleSha(manifest, "a".repeat(64)).state).toBe("confirmed");
@@ -66,9 +70,15 @@ test("official mode re-verifies the executable before launch", async () => {
 		const executablePath = join(dir, "pi");
 		await writeFile(executablePath, "official executable");
 		const sha256 = new Bun.CryptoHasher("sha256").update("official executable").digest("hex");
-		const verify = createOfficialLaunchVerifier({ executablePath, executableSha256: sha256 });
+		const bunPath = join(dir, "bun");
+		await writeFile(bunPath, "bundled bun");
+		const bunSha256 = new Bun.CryptoHasher("sha256").update("bundled bun").digest("hex");
+		const verify = createOfficialLaunchVerifier({ executablePath, executableSha256: sha256, bunPath, bunSha256 });
 		await expect(verify()).resolves.toBeUndefined();
 		await writeFile(executablePath, "replaced executable");
+		await expect(verify()).rejects.toBeInstanceOf(OfficialArtifactError);
+		await writeFile(executablePath, "official executable");
+		await writeFile(bunPath, "replaced bun");
 		await expect(verify()).rejects.toBeInstanceOf(OfficialArtifactError);
 	} finally {
 		for (const path of dirs) await rm(path, { recursive: true, force: true });

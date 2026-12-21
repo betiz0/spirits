@@ -77,5 +77,5 @@ process.on("exit", () => rmSync(staging, { recursive: true, force: true }));
 dropCallerRuntimeEnv();
 const agentDir = join(staging, AGENT_DIR_NAME);
 mkdirSync(agentDir, { recursive: true });
-const packageDir = stageHostPackage(join(staging, OFFICIAL_PI_HOST.packageDirName));
+const packageDir = stageHostPackage(join(staging, OFFICIAL_PI_HOST.packageDir));
 applyChildEnv(process.env, computeManagedEnv({ env: { ...process.env }, packageDir, agentDir }));

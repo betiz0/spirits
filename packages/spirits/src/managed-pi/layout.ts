@@ -2,11 +2,14 @@
  * Managed release layout and the atomic `current` switch.
  *
  * Layout:
- *   <managed root>/releases/<set-id>/{pi,bun,spirits-extension.js,manifest.json}
+ *   <managed root>/releases/<set-id>/{pi,bun,bunfig.toml,spirits-extension.js,manifest.json}
  *   <managed root>/current -> releases/<set-id>
  *
- * `bun` is the bundled runtime the managed route starts the tsrepl cell child on; a set installed
- * before the set gained Bun has no such file (design D10 of `bundle-bun-in-managed-set`).
+ * `pi/` is the npm tree the release builds: `pi/package.json` and `pi/pi` are the two files a
+ * launcher built before the npm tree touched, and `pi/node_modules/` is the dependency tree the
+ * host runs from (design D1/D2 of `run-pi-from-npm-on-bundled-bun`). `bun` is the bundled runtime
+ * the managed route starts the host and the tsrepl cell child on, and `bunfig.toml` is the empty
+ * config passed to it with `--config` so the user's project config never reaches the host (design D2).
  *
  * The whole set is prepared in a temporary directory under the managed root and renamed into
  * `releases/`. Only a complete set becomes `current`; a failed update leaves the old link. The
@@ -21,7 +24,9 @@ import {
 	MANAGED_PI_RELEASES_DIR_NAME,
 	MANAGED_PI_ROOT_NAME,
 	MANAGED_PI_SET_BUN_NAME,
+	MANAGED_PI_SET_BUNFIG_NAME,
 	MANAGED_PI_SET_EXTENSION_NAME,
+	MANAGED_PI_SET_PI_DIR_NAME,
 	MANAGED_PI_SET_INSTALLED_STATE_NAME,
 	MANAGED_PI_SET_MANIFEST_NAME,
 	MANAGED_PI_TEMP_DIR_PREFIX,
@@ -55,6 +60,11 @@ export function managedCurrentPath(root: string): string {
 	return join(root, MANAGED_PI_CURRENT_LINK_NAME);
 }
 
+/** Path of the set's Pi tree (`pi/`), which holds the npm tree and the two legacy files. */
+export function managedPiTreeDir(root: string, setId: string): string {
+	return join(managedSetDir(root, setId), MANAGED_PI_SET_PI_DIR_NAME);
+}
+
 /** Path of the installed host package inside a set. */
 export function managedPiDir(root: string, setId: string, host: HostDescriptor = OFFICIAL_PI_HOST): string {
 	return hostPackageDir(managedSetDir(root, setId), host);
@@ -75,9 +85,34 @@ export function managedBunPath(root: string, setId: string): string {
 	return join(managedSetDir(root, setId), MANAGED_PI_SET_BUN_NAME);
 }
 
+/** Path of the empty Bun config file inside a set, passed to the bundled Bun with `--config`. */
+export function managedBunfigPath(root: string, setId: string): string {
+	return join(managedSetDir(root, setId), MANAGED_PI_SET_BUNFIG_NAME);
+}
+
 /** Path of the installed manifest inside a set. */
 export function managedManifestPath(root: string, setId: string): string {
 	return join(managedSetDir(root, setId), MANAGED_PI_SET_MANIFEST_NAME);
+}
+
+/**
+ * Command prefix that starts the host of the set `current` selects.
+ *
+ * The direct-execution guidance for a refused host command uses this instead of building the
+ * command itself, so the runtime and the isolation flags cannot drift from the managed launch
+ * (design D3). The paths go through `current`, the same directory the managed launch reads the
+ * entry point and the bundle from.
+ */
+export function managedCurrentLaunchCommand(
+	root: string,
+	host: HostDescriptor = OFFICIAL_PI_HOST,
+): readonly string[] {
+	const current = managedCurrentPath(root);
+	return host.launchCommand({
+		bun: join(current, MANAGED_PI_SET_BUN_NAME),
+		bunfig: join(current, MANAGED_PI_SET_BUNFIG_NAME),
+		cli: hostExecutablePath(current, host),
+	});
 }
 
 /** Temporary directory inside the managed root. */

@@ -57,8 +57,9 @@ test("failed update keeps the previous current", async () => {
 
 test("update does not check the network on launch", async () => {
 	// Launch verification is local: it reads the manifest and installed state only. A spawn seam
-	// proves no fetch happens even when the process is never started.
-	const first = await fixture("set-a");
+	// proves no fetch happens even when the process is never started. The set is the one this build
+	// installs, so the launch verifies it instead of migrating it.
+	const first = await fixture();
 	await installManagedSet({ root: first.root, manifest: first.manifest, fetch, timeoutMs: 2000 });
 	let requested = 0;
 	const result = await launchManagedPi({

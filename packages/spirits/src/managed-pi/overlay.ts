@@ -1,10 +1,13 @@
 /**
- * Managed overlay: the small `package.json` change that gives the host artifact the spirits
- * identity without touching the artifact's executable or package layout. Which field carries the
- * identity is a host descriptor decision (`host.ts`).
+ * Managed overlay: the small `package.json` change that gives the host package the spirits identity
+ * without touching the host's executable or package layout. Which field carries the identity is a
+ * host descriptor decision (`host.ts`).
  *
- * The official artifact checksum and the overlay checksum stay separate values: the manifest
- * records the original tarball digest, while the installed set records the generated file.
+ * The overlay target is the npm package root of the managed set
+ * (`<set>/pi/node_modules/@earendil-works/pi-coding-agent/package.json`), because the host resolves
+ * its identity and its asset paths relative to that package directory. The official artifact
+ * checksum and the overlay checksum stay separate values: the manifest records the original tarball
+ * digest, while the installed set records the generated file.
  */
 
 import { readFile, writeFile } from "node:fs/promises";
@@ -87,12 +90,12 @@ export function createOverlayPackageJson(
 	};
 }
 
-/** Read the official package.json and return the generated overlay content. */
+/** Read the official package.json in a package directory and return the generated overlay content. */
 export async function readAndCreateOverlay(
-	piDir: string,
+	packageDir: string,
 	host: HostDescriptor = OFFICIAL_PI_HOST,
 ): Promise<ManagedOverlayResult> {
-	const path = join(piDir, "package.json");
+	const path = join(packageDir, "package.json");
 	let text: string;
 	try {
 		text = await readFile(path, "utf8");
@@ -104,19 +107,19 @@ export async function readAndCreateOverlay(
 	return createOverlayPackageJson(text, host);
 }
 
-/** Write the overlay package.json into an extracted package and verify its digest. */
+/** Write the overlay package.json into an extracted package directory and verify its digest. */
 export async function writeOverlayPackage(
-	piDir: string,
+	packageDir: string,
 	expectedSha256?: string,
 	host: HostDescriptor = OFFICIAL_PI_HOST,
 ): Promise<ManagedOverlayResult> {
-	const overlay = await readAndCreateOverlay(piDir, host);
+	const overlay = await readAndCreateOverlay(packageDir, host);
 	if (expectedSha256 !== undefined && overlay.sha256 !== expectedSha256.toLowerCase()) {
 		throw new ManagedOverlayError(
 			`Overlay checksum mismatch: expected ${expectedSha256}, got ${overlay.sha256}.`,
 		);
 	}
-	await writeFile(join(piDir, "package.json"), overlay.content);
+	await writeFile(join(packageDir, "package.json"), overlay.content);
 	return overlay;
 }
 

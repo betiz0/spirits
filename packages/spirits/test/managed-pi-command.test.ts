@@ -59,6 +59,7 @@ test("unsupported version installs nothing", async () => {
 		fetch: fixtureFetch(value, manifestUrl),
 		home: value.work,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(1);
@@ -79,6 +80,7 @@ test("repair uses the installed manifest", async () => {
 		fetch,
 		home: value.work,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);
@@ -95,6 +97,7 @@ test("help does not create an agent directory", async () => {
 		fetch,
 		home: value.work,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);
@@ -112,6 +115,7 @@ test("help prints the experimental route", async () => {
 		fetch,
 		home: value.work,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);
@@ -132,6 +136,7 @@ test("install resolves the manifest from the running binary's release", async ()
 		fetch,
 		home: release.home,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);
@@ -154,6 +159,7 @@ test("install uses the running binary's release, not the newest one", async () =
 		fetch,
 		home: release.home,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);
@@ -174,6 +180,7 @@ test("update handles a release manifest that names assets relatively", async () 
 		fetch,
 		home: release.home,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);
@@ -192,6 +199,7 @@ test("the manifest URL override wins over the running binary's release", async (
 		fetch,
 		home: release.home,
 		version: "0.1.0",
+		compiled: true,
 		io: sink,
 	});
 	expect(exitCode).toBe(0);

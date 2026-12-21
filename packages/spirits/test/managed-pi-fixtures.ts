@@ -5,9 +5,11 @@ import { createOverlayPackageJson, sha256Hex } from "../src/managed-pi/overlay.t
 import { firstSupportedManifest, type ManagedManifest } from "../src/managed-pi/manifest.ts";
 import { managedBunPath, managedInstalledStatePath, managedManifestPath } from "../src/managed-pi/layout.ts";
 
+export const NPM_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+
 export const OFFICIAL_PACKAGE = `${JSON.stringify(
 	{
-		name: "@earendil-works/pi-coding-agent",
+		name: NPM_PACKAGE_NAME,
 		version: "1.10.0",
 		type: "module",
 		piConfig: { configDir: ".pi" },
@@ -24,7 +26,12 @@ export const PI_SCRIPT = "#!/bin/sh\necho managed-pi \"$@\"\n";
  * packing: install must set the mode itself, so a fixture that shipped an executable file could
  * not tell a real chmod from an inherited tarball mode.
  */
-export const BUN_SCRIPT = "#!/bin/sh\necho bundled-bun \"$@\"\n";
+export const BUN_SCRIPT = `#!/bin/sh
+# bundled-bun fixture: drop the managed launch runtime flags and exec the host entry point.
+shift 3
+exec "$@"
+`;
+
 
 export interface ManagedFixture {
 	root: string;
@@ -42,13 +49,20 @@ export async function makeManagedFixture(
 	options: { setId?: string; extensionBody?: string; piScript?: string } = {},
 ): Promise<ManagedFixture> {
 	const work = await mkdtemp(join(tmpdir(), "spirits-managed-fixture-"));
-	const source = join(work, "source", "pi");
-	await mkdir(source, { recursive: true });
-	await writeFile(join(source, "package.json"), OFFICIAL_PACKAGE);
-	await writeFile(join(source, "pi"), options.piScript ?? PI_SCRIPT);
-	await chmod(join(source, "pi"), 0o755);
+	// The npm tree the release builds: `pi/package.json` and `pi/pi` beside `pi/node_modules/`, so a
+	// launcher built before the npm tree still finds the two files its install touches (design D1).
+	const source = join(work, "source");
+	const piDir = join(source, "pi");
+	const packageDir = join(piDir, "node_modules", NPM_PACKAGE_NAME);
+	await mkdir(join(packageDir, "dist", "bundle"), { recursive: true });
+	const piScript = options.piScript ?? PI_SCRIPT;
+	await writeFile(join(piDir, "package.json"), OFFICIAL_PACKAGE);
+	await writeFile(join(piDir, "pi"), piScript);
+	await chmod(join(piDir, "pi"), 0o755);
+	await writeFile(join(packageDir, "package.json"), OFFICIAL_PACKAGE);
+	await writeFile(join(packageDir, "dist", "bundle", "cli.js"), piScript);
 	const archive = join(work, "pi.tar.gz");
-	const tar = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", join(work, "source"), "."] });
+	const tar = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", source, "pi"] });
 	if (tar.exitCode !== 0) throw new Error(tar.stderr.toString());
 	const archiveBytes = new Uint8Array(await Bun.file(archive).arrayBuffer());
 	// A local stand-in for the npm Bun tarball: `package/bin/bun` inside, served from the fixture,
@@ -70,29 +84,25 @@ export async function makeManagedFixture(
 			const path = new URL(request.url).pathname;
 			requests.push(path);
 			if (path === "/pi.tar.gz") return new Response(archiveBytes);
+			if (path === "/pi.tar.gz.sha256") return new Response(`${sha256Hex(archiveBytes)}  pi.tar.gz\n`);
 			if (path === "/bun.tgz") return new Response(bunArchiveBytes);
+			if (path === "/bun.tgz.sha256") return new Response(`${sha256Hex(bunArchiveBytes)}  bun.tgz\n`);
 			if (path === "/spirits-extension.js") return new Response(extensionBody);
 			return new Response("not found", { status: 404 });
 		},
 	});
 	const baseUrl = `http://127.0.0.1:${server.port}`;
-	const base = firstSupportedManifest({
-		version: "0.1.0",
-		url: `${baseUrl}/spirits-extension.js`,
-		sha256: sha256Hex(extensionBody),
-	});
+	const base = firstSupportedManifest(
+		{ version: "0.1.0", url: `${baseUrl}/spirits-extension.js`, sha256: sha256Hex(extensionBody) },
+		{ url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) },
+		{ url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
+		{ version: "1.10.0-spirits.1", sha256: overlay.sha256 },
+	);
 	const manifest: ManagedManifest = {
 		...base,
-		setId: options.setId ?? `pi-${base.pi.version}`,
-		pi: {
-			...base.pi,
-			artifact: { ...base.pi.artifact, url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) },
-		},
-		bun: {
-			version: base.bun.version,
-			artifact: { url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
-		},
-		overlay: { ...base.overlay, sha256: overlay.sha256 },
+		// The release manifest's own id (the npm set, design D5); a test that needs another id — the
+		// compiled-binary set a launcher built before the npm tree installed — names it.
+		setId: options.setId ?? base.setId,
 	};
 	const root = join(work, "managed-pi");
 	return { root, work, manifest, server, baseUrl, requests, bunScript };

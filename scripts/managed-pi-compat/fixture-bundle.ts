@@ -14,11 +14,13 @@
 
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { type HostDescriptor, hostDescriptor } from "../../packages/spirits/src/managed-pi/host.ts";
 import {
+	managedBunfigPath,
 	managedBunPath,
 	managedExtensionPath,
 	managedManifestPath,
-	managedPiDir,
+	managedPiTreeDir,
 	managedSetDir,
 } from "../../packages/spirits/src/managed-pi/layout.ts";
 import { type LegacyManagedManifest, loadManagedManifest } from "../../packages/spirits/src/managed-pi/manifest.ts";
@@ -28,6 +30,22 @@ import {
 	verifyManagedSet,
 	writeInstalledStateForSet,
 } from "../../packages/spirits/src/managed-pi/verify.ts";
+
+/**
+ * The host launch prefix for a verified set (design D3): the set's bundled Bun, the isolation flags,
+ * and the entry point. The compatibility runner's direct-launch sites reuse it so the runtime and
+ * the flags cannot drift from the managed route.
+ */
+export function stagedLaunchCommand(
+	set: Pick<VerifiedManagedSet, "root" | "setId" | "bunExecutable" | "piExecutable">,
+	host: HostDescriptor = hostDescriptor(),
+): readonly string[] {
+	return host.launchCommand({
+		bun: set.bunExecutable,
+		bunfig: managedBunfigPath(set.root, set.setId),
+		cli: set.piExecutable,
+	});
+}
 
 /** The extension the staged set runs, with the digest the set records for it. */
 export interface StagedBundle {
@@ -58,10 +76,14 @@ export async function stageFixtureBundle(options: {
 	const setDir = managedSetDir(root, options.setId);
 	await rm(root, { recursive: true, force: true });
 	await mkdir(setDir, { recursive: true });
-	// The host directory name comes from the layout helpers, which ask the product's host descriptor.
-	await cp(managedPiDir(options.artifactRoot, options.setId), managedPiDir(root, options.setId), {
+	// The whole Pi tree travels, not only the package root: the host resolves its dependencies from
+	// `pi/node_modules/`, so a staged set that carried only the package would not launch.
+	await cp(managedPiTreeDir(options.artifactRoot, options.setId), managedPiTreeDir(root, options.setId), {
 		recursive: true,
 	});
+	// The empty Bun config travels with the set: the staged set is verified by the same launch path,
+	// and a set without it is not the set the release installs (design D2).
+	await cp(managedBunfigPath(options.artifactRoot, options.setId), managedBunfigPath(root, options.setId));
 	// Read the stored manifest before staging the runtime: the shape decides whether there is one.
 	// A set installed before the Bun member stages as the set without Bun it is (design D10), and an
 	// unreadable manifest fails with its own reason instead of an ENOENT on a missing `<set>/bun`.

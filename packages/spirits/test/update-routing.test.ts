@@ -66,6 +66,17 @@ interface UpdateRun {
 	spawnRequests: ManagedSpawnRequest[];
 }
 
+/**
+ * The direct-execution command the refusals name: the set's bundled Bun, the flags that keep the
+ * user's project `.env` and `bunfig.toml` out, and the npm entry point, with no extension argument
+ * (design D3). The literal is written out so a change in the flags fails here.
+ */
+function directHostCommand(root: string): string {
+	const current = join(root, "current");
+	const cli = join(current, "pi", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
+	return `${join(current, "bun")} --no-env-file --config=${join(current, "bunfig.toml")} run ${cli}`;
+}
+
 /** Run one launcher invocation with the self-update, the host spawn, and the network replaced. */
 async function runUpdateLaunch(argv: string[], updateResult: UpdateResult): Promise<UpdateRun> {
 	const { root, home } = await launchedFixture();
@@ -152,7 +163,7 @@ for (const argv of [["update", "--extensions"], ["update", "--all"], ["update", 
 		// prompt plus an unknown option, because the launcher loads the bundle first and the host only
 		// dispatches `update` as its own first argument. The refusal therefore names the host
 		// executable and warns about the prompt instead of suggesting the pass-through spelling.
-		expect(message).toContain(`${join(run.root, "current", "pi", "pi")} update ${argv.slice(1).join(" ")}`);
+		expect(message).toContain(`${directHostCommand(run.root)} update ${argv.slice(1).join(" ")}`);
 		expect(message).toContain('"spirits -- update ..." is a prompt to the model');
 		expect(message.split("\n").some((line) => line.trim().startsWith("spirits -- update"))).toBe(false);
 	});
@@ -168,7 +179,7 @@ test("a host command word is refused with the host executable and no host launch
 	// as a prompt to the model, and `<host> list -e <bundle>` reports `Unknown option -e for "list"`. The
 	// launcher can therefore neither pass the word through nor load the bundle for it.
 	expect(message).toContain("spirits does not run install");
-	expect(message).toContain(`${join(run.root, "current", "pi", "pi")} install some-extension`);
+	expect(message).toContain(`${directHostCommand(run.root)} install some-extension`);
 	expect(message).toContain("the host rejects that flag after one of its own commands");
 });
 

@@ -2,7 +2,7 @@
 
 **English** | [日本語](README.ja.md) | [简体中文](README.zh.md) | [Deutsch (Schweiz)](README.de-CH.md)
 
-spirits is an extension bundle plus a thin launcher for the official [Pi](https://github.com/earendil-works/pi) artifact. It reimplements the execution model of Prime Intellect's [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun, and it carries no Pi sources: `~/.spirits/managed-pi` holds the pinned official Pi release, and the compiled `spirits` binary verifies that set and starts it with the spirits extension loaded.
+spirits is an extension bundle plus a thin launcher for the official [Pi](https://github.com/earendil-works/pi) artifact. It reimplements the execution model of Prime Intellect's [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun, and it carries no Pi sources: `~/.spirits/managed-pi` holds a pinned set whose Pi is the official npm package's dependency tree (`pi-node-modules.tar.gz`), started by the set's own bundled Bun (`bun.tgz`) with `--no-env-file` and an empty `--config`, and the compiled `spirits` binary verifies that set and starts it with the spirits extension loaded.
 
 Instead of driving the model through a loop of individual tool calls, spirits gives it a persistent TypeScript REPL (`tsrepl`) as its main interface: the model writes TypeScript cells, keeps state across cells, calls host functions, and can start child agents recursively. Agents can also maintain their own memory, skills, and code-mode prompt across sessions (a "continual harness").
 
@@ -51,10 +51,12 @@ The host and the spirits extension bundle follow the `spirits` release, so `spir
 
 ```sh
 spirits managed-pi update                # the pinned host set, without touching the binary
-~/.spirits/managed-pi/current/pi/pi update --extensions   # host packages and model catalogs
+B=~/.spirits/managed-pi/current
+$B/bun --no-env-file --config=$B/bunfig.toml run \
+  $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-The second command runs on the host executable, and it has to: the launcher always loads the spirits bundle before your arguments, so `spirits -- update ...` is a prompt to the model, not a host command. The same applies to the host's other commands (`install`, `remove`, `uninstall`, `list`, `config`, `auth`, `mcp`): `spirits <command>` refuses them and prints the host path to run them on.
+The second command runs the host directly: the set's bundled Bun, the npm entry point, no extension argument. It has to: the launcher always loads the spirits bundle before your arguments, so `spirits -- update ...` is a prompt to the model, not a host command. The same applies to the host's other commands (`install`, `remove`, `uninstall`, `list`, `config`, `auth`, `mcp`): `spirits <command>` refuses them and prints that direct-execution command, which is why the empty `bunfig.toml` in the set matters — the user's project `.env` and `bunfig.toml` never reach the host process.
 
 Re-running `install.sh` still works: with latest resolution it skips the download when the installed version matches, and prints `spirits <version> is already up to date`. Use `VERSION=x.y.z` to force a re-download and placement. The 0.1.0 binary predates self-update, so upgrading from 0.1.0 requires one `install.sh` run; after that, `spirits update` works.
 
@@ -173,7 +175,7 @@ Only two OpenSpec workflow steps ask for a stronger model: the change review ski
 - The role badge is drawn on the extension's own status line, not inside the host's footer, so it sits on its own line under the model line and shares neither the host's position nor its clearing. Role commands are `/spirits-role ...` (the host's `/model` takes no role argument); `/spirits-role status` reports the routing, the model the session holds, the lock, the running step, the last request, and the resolved targets.
 - Starting a step that expects a role, on a session that holds a physical model, asks first: the dialog says the role will not be used and how to put the routing back in force, and waits 10 seconds. Letting it run out, or choosing to continue, sends the input; choosing to stop it, or pressing Escape, sends nothing and puts the step back where the input found it. The ask is on an interactive terminal only, and never for input another extension sent, so a scripted session is not held up.
 - The host's model list carries the routing model as `spirits  auto` (`--list-models` shows it with a zero context window, because it resolves per request).
-- The host's own commands are not reachable through `spirits`: `spirits update <other args>`, `spirits install`, `spirits list`, and the rest are refused with the host executable path, because the launcher loads the spirits bundle first and the host dispatches a command only from its own first argument.
+- The host's own commands are not reachable through `spirits`: `spirits update <other args>`, `spirits install`, `spirits list`, and the rest are refused with the direct-execution command on the set's bundled Bun and the npm entry point (no extension argument), because the launcher loads the spirits bundle first and the host dispatches a command only from its own first argument.
 - Updates replace the binary in place (`spirits update`) or via the installer; there is no background or startup update check.
 - `rlm` is synchronous and serialized. Async fan-out was ruled No-Go at the M5 gate (docs/decisions/m5-gate.md) and stays out of scope.
 - Each `rlm` call caps one child run at 10 minutes by default; `rlm.timeoutMinutes` (a positive integer, in minutes) in the agent directory's `settings.json` changes the cap, and an unset or invalid value keeps the default.
@@ -181,7 +183,7 @@ Only two OpenSpec workflow steps ask for a stronger model: the change review ski
 - **BREAKING**: the old `PI_CODING_AGENT_DIR` variable is no longer read. The default `~/.spirits/agent/` is unchanged, so existing data keeps working.
 - **BREAKING**: the compiled binary no longer reads `.env`, `.env.local`, or `.env.<NODE_ENV>` files from the start directory. Set API keys and other variables in the shell (`export ANTHROPIC_API_KEY=...` or `export SPIRITS_...`) or inline before the command instead.
 - Install telemetry and Pi-attributed provider headers are off by default. `settings.json` cannot enable them; use `PI_TELEMETRY=1` to opt in.
-- The first launch needs network access once: it downloads the pinned host tarball (59,061,180 bytes for Pi 1.10.0) and the spirits bundle into `~/.spirits/managed-pi`, which takes 182 MB on disk afterwards. Later launches verify the set locally, and `spirits managed-pi repair` rebuilds it. `PI_OFFLINE=1` applies to `spirits update`, not to the managed set.
+- The first launch needs network access once: it downloads the pinned Pi npm tree (`pi-node-modules.tar.gz`), the bundled Bun (`bun.tgz`), and the spirits bundle into `~/.spirits/managed-pi`. The set keeps both tarballs beside the extracted tree, so it is larger than the extracted tree alone; the release records the sizes in `docs/spirits-host-upgrade.md`. Later launches verify the set locally, and `spirits managed-pi repair` rebuilds it. `PI_OFFLINE=1` applies to `spirits update`, not to the managed set.
 
 ## Security
 

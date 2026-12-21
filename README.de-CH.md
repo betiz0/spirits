@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh.md) | **Deutsch (Schweiz)**
 
-spirits ist eine Erweiterungsbündelung plus ein schlanker Launcher für das offizielle [Pi](https://github.com/earendil-works/pi)-Artefakt, der das Ausführungsmodell von Prime Intellects [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun neu umsetzt. spirits enthält keinen Pi-Quellcode: `~/.spirits/managed-pi` hält das angepinnte offizielle Pi-Release, und die kompilierte `spirits`-Binärdatei prüft dieses Set und startet es mit geladener spirits-Erweiterung.
+spirits ist eine Erweiterungsbündelung plus ein schlanker Launcher für das offizielle [Pi](https://github.com/earendil-works/pi)-Artefakt, der das Ausführungsmodell von Prime Intellects [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun neu umsetzt. spirits enthält keinen Pi-Quellcode: `~/.spirits/managed-pi` hält ein angepinntes Set, dessen Pi der Abhängigkeitsbaum des offiziellen npm-Pakets (`pi-node-modules.tar.gz`) ist, gestartet von der mitgelieferten Bun des Sets (`bun.tgz`) mit `--no-env-file` und einer leeren `--config`. Die kompilierte `spirits`-Binärdatei prüft dieses Set und startet es mit geladener spirits-Erweiterung.
 
 Statt das Modell über eine Schleife einzelner Tool-Aufrufe zu steuern, erhält es bei spirits eine persistente TypeScript-REPL (`tsrepl`) als Hauptschnittstelle: Das Modell schreibt TypeScript-Zellen, behält den Zustand über Zellen hinweg, ruft Host-Funktionen auf und kann Kind-Agenten rekursiv starten. Agenten können zudem ihr eigenes Gedächtnis, ihre Skills und ihren Code-Mode-Prompt über Sitzungen hinweg pflegen (ein "Continual Harness").
 
@@ -51,10 +51,12 @@ Host und spirits-Erweiterungsbündel folgen dem spirits-Release, `spirits update
 
 ```sh
 spirits managed-pi update                                # das angepinnte Host-Set ohne die Binärdatei
-~/.spirits/managed-pi/current/pi/pi update --extensions  # Pakete und Model-Kataloge des Hosts
+B=~/.spirits/managed-pi/current
+$B/bun --no-env-file --config=$B/bunfig.toml run \
+  $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-Der zweite Befehl läuft auf der Host-Binärdatei: Der Launcher lädt das Erweiterungsbündel immer vor den Argumenten des Aufrufers, darum ist `spirits -- update ...` eine Eingabe ans Modell, kein Host-Befehl. Für die übrigen Host-Befehle (`install`, `remove`, `uninstall`, `list`, `config`, `auth`, `mcp`) gilt dasselbe: `spirits <befehl>` lehnt ab und nennt den Pfad der Host-Binärdatei.
+Der zweite Befehl startet den Host direkt: mit der mitgelieferten Bun des Sets, dem npm-Einstiegspunkt, ohne Erweiterungsargument. Das muss er: Der Launcher lädt das Erweiterungsbündel immer vor den Argumenten des Aufrufers, darum ist `spirits -- update ...` eine Eingabe ans Modell, kein Host-Befehl. Für die übrigen Host-Befehle (`install`, `remove`, `uninstall`, `list`, `config`, `auth`, `mcp`) gilt dasselbe: `spirits <befehl>` lehnt ab und nennt diesen Direktstartbefehl. Die leere `bunfig.toml` im Set sorgt dafür, dass die `.env` und `bunfig.toml` des Projekts den Host-Prozess nie erreichen.
 
 `install.sh` erneut ausführen funktioniert weiterhin: Bei der neusten Version wird der Download übersprungen, wenn die installierte Version übereinstimmt, und `spirits <version> is already up to date` ausgegeben. Mit `VERSION=x.y.z` erzwungen man erneuten Download und Ablage. Die 0.1.0-Binärdatei stammt vor dem Selbstupdate; von 0.1.0 braucht man einmal `install.sh`, danach funktioniert `spirits update`.
 
@@ -170,9 +172,9 @@ Im OpenSpec-Workflow verlangen nur zwei Schritte ein stärkeres Modell: die Vorp
 - Das Role-Badge zeichnet auf der Statuszeile der Erweiterung und liegt damit auf einer eigenen Zeile unter der Modellanzeige des Hosts; Position und Löschen teilt es mit dem Host nicht. Role-Befehle sind `/spirits-role ...`; der `/model`-Befehl des Hosts kennt kein Role-Argument.
 - Startet man in einer Sitzung mit physikalischem Modell einen Schritt, der eine Rolle erwartet, fragt die Erweiterung vorher: die Anfrage sagt, dass die Rolle jetzt nicht benutzt wird und wie man das Routing wieder einschaltet, und wartet 10 Sekunden. Lässt man sie ablaufen oder wählt »weiterfahren«, wird die Eingabe gesendet; wählt man »abbrechen« oder drückt Escape, wird nichts gesendet und der Schritt steht wieder dort, wo die Eingabe ihn vorgefunden hat. Die Frage gibt es nur im interaktiven Terminal, und von einer anderen Erweiterung gesendete Eingaben fragt sie nie – ein skriptgesteuertes Sitzung läuft nicht davon los.
 - Die Modell-Liste des Hosts zeigt das Routing-Modell als `spirits  auto` (`--list-models` mit context window 0 weil es je Anfrage aufgelöst wird).
-- Die eigenen Befehle des Hosts sind über `spirits` nicht erreichbar: `spirits update <weitere argumente>`, `spirits install`, `spirits list` und der Rest werden abgelehnt und nennen den Pfad der Host-Binärdatei. Der Launcher lädt zuerst das Erweiterungsbündel, und der Host dispatcht einen Befehl nur aus seinem ersten Argument.
+- Die eigenen Befehle des Hosts sind über `spirits` nicht erreichbar: `spirits update <weitere argumente>`, `spirits install`, `spirits list` und der Rest werden abgelehnt und nennen den Direktstartbefehl auf der mitgelieferten Bun des Sets und dem npm-Einstiegspunkt ohne Erweiterungsargument. Der Launcher lädt zuerst das Erweiterungsbündel, und der Host dispatcht einen Befehl nur aus seinem ersten Argument.
 - Keine automatischen Updates. Aktualisieren mit `spirits update` oder erneutem Installer-Lauf.
-- Der erste Start braucht Netzwerk: Er lädt den angepinnten Host-Tarball (59.061.180 Bytes für Pi 1.10.0) und das Erweiterungsbündel nach `~/.spirits/managed-pi`, danach belegt das Set 182 MB. Spätere Starts prüfen das Set lokal; `spirits managed-pi repair` baut es neu. `PI_OFFLINE=1` gilt für `spirits update`, nicht für das Managed-Set.
+- Der erste Start braucht Netzwerk: Er lädt den Abhängigkeitsbaum des angepinnten Pi npm-Pakets (`pi-node-modules.tar.gz`), die mitgelieferte Bun (`bun.tgz`) und das Erweiterungsbündel nach `~/.spirits/managed-pi`. Das Set behält beide Tarballs neben dem entpackten Baum, ist also größer als der entpackte Baum allein; die Größen stehen pro Release in `docs/spirits-host-upgrade.md`. Spätere Starts prüfen das Set lokal; `spirits managed-pi repair` baut es neu. `PI_OFFLINE=1` gilt für `spirits update`, nicht für das Managed-Set.
 - `rlm` ist synchron und serialisiert. Asynchrones Fan-out wurde im M5-Gate als No-Go entschieden (docs/decisions/m5-gate.md) und bleibt außerhalb des Rahmens.
 - Jeder `rlm`-Aufruf begrenzt einen Kindlauf standardmäßig auf 10 Minuten; `rlm.timeoutMinutes` (positive ganze Zahl, Minuten) in der `settings.json` des Agent-Verzeichnisses ändert die Grenze – ein fehlender oder ungültiger Wert lässt den Standard.
 - Konfiguration, Sitzungen und Authentifizierung liegen in `~/.spirits/agent/` (oder in `SPIRITS_CODING_AGENT_DIR`). Externe Erweiterungen gehören nach `~/.spirits/agent/extensions/`.

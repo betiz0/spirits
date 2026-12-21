@@ -7,6 +7,8 @@ import { computeEnvDefaults } from "../bin/env-defaults.ts";
 import { copyCallerEnv, installManagedSetAfterUpdate, runDefaultManaged, runManagedStartup } from "../bin/startup.ts";
 import { resolveLaunchAgentDir } from "../src/managed-pi/agent-dir-arg.ts";
 import { installManagedSet } from "../src/managed-pi/install.ts";
+import { hostExecutablePath } from "../src/managed-pi/host.ts";
+import { managedBunPath } from "../src/managed-pi/layout.ts";
 import type { ManagedSpawnRequest } from "../src/managed-pi/launch.ts";
 import { cleanupManagedFixture, directoryExists, makeManagedFixture, type ManagedFixture } from "./managed-pi-fixtures.ts";
 import { makeReleaseFixture, stopManagedReleaseFixtures } from "./managed-pi-release-fixtures.ts";
@@ -62,6 +64,7 @@ async function launch(
 		fetch,
 		home: value.home,
 		version: "0.1.0",
+		compiled: true,
 		io: { out: () => {}, err: (line) => errors.push(line) },
 		spawn: async (spawned) => {
 			request = spawned;
@@ -403,9 +406,14 @@ test("the default hand-off uses the pre-default environment copy", async () => {
 	expect(env?.PI_APP_NAME).toBeUndefined();
 	expect(env?.PI_CODING_AGENT_DIR).toBeUndefined();
 	expect(env?.ANTHROPIC_API_KEY).toBe("fixture-key");
-	expect(command[0]).toBe(join(value.root, "current", "pi", "pi"));
-	expect(command[1]).toBe("-e");
-	expect(command.slice(3)).toEqual(["--continue"]);
+	expect(command[0]).toBe(managedBunPath(value.root, value.fixture.manifest.setId));
+	expect(command[1]).toBe("--no-env-file");
+	expect(command[2]).toBe(`--config=${join(value.root, "current", "bunfig.toml")}`);
+	expect(command[3]).toBe("run");
+	expect(command[4]).toBe(hostExecutablePath(join(value.root, "current")));
+	expect(command[5]).toBe("-e");
+	expect(command[6]).toBe(join(value.root, "current", "spirits-extension.js"));
+	expect(command.slice(7)).toEqual(["--continue"]);
 });
 
 test("the managed install after an update follows the release the update reported", async () => {

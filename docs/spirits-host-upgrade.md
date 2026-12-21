@@ -5,8 +5,9 @@ spirits は Pi を内包しない。実行時に使うホストは `~/.spirits/m
 | 固定値 | 場所 | 意味 |
 | --- | --- | --- |
 | 型検査に使うホストの型 | `packages/spirits/package.json` の devDependencies `@earendil-works/pi-coding-agent` / `@earendil-works/pi-tui` | `tsc --noEmit` が拡張を検査する相手。実行時ではなく検査時にだけ効く |
-| 導入する artifact の版・名前・sha256・overlay 版 | `packages/spirits/src/constants.ts` の `PINNED_PI` | managed の一式が展開する公式配布物の実体 |
-| ホスト固有の形 | `packages/spirits/src/managed-pi/host.ts` の `HostDescriptor` | 実行ファイル名、bundle のロード引数、ホストが読む環境変数名、host が第一引数で dispatch するコマンド語 |
+| 導入する Pi と Bun の版 | `packages/spirits/src/constants.ts` の `PINNED_PI` | managed の Pi member (npm 依存ツリー) と同梱 Bun の版。Bun の npm パッケージ名もここ |
+| Pi の npm ツリーと同梱 Bun の tarball の SHA256、overlay の版と SHA256 | リリースの manifest (`spirits-managed-pi-manifest.json`) | リリースビルドが公式インストーラの版ごとの `package.json` と `package-lock.json` から依存ツリーを組み立てて計算する値。ソースの固定値ではない |
+| ホスト固有の形 | `packages/spirits/src/managed-pi/host.ts` の `HostDescriptor` | package root、エントリーポイント、bundle のロード引数、ホストが読む環境変数名、host が第一引数で dispatch するコマンド語 |
 
 版の更新とは、この 3 か所を同じ版にそろえて、実測で裏を取ることである。フォーク時代のような上流マージは存在しない。
 
@@ -20,15 +21,16 @@ spirits は Pi を内包しない。実行時に使うホストは `~/.spirits/m
 
 候補の門 (すべて真の版だけを対象にする):
 
-- 公式リリースとして公開済みで、対象 platform の配布物がリリースに並んでいる
-- その配布物の SHA256 がリリースの `SHA256SUMS` に在る
+- 公式リリースとして公開済みで、その版の Pi 公式インストーラの `package.json` と `package-lock.json` が公開済み (`https://pi.dev/api/installer/releases/<版>/`)
 - `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の対象版が両方 npm に公開済み
 - 両型パッケージの公開から `bunfig.toml` の `[install] minimumReleaseAge` (172800 秒 = 48 時間) が過ぎている
 
-門の確認コマンド (リポジトリルート。`--json` の `publishedAt` と `assets`、npm の `time["<版>"]` を読む。ビルド済み配布物の SHA256 はリリースの `SHA256SUMS` から取り、4. で実照合する):
+門の確認コマンド (リポジトリルート。`--json` の `publishedAt` と `assets`、npm の `time["<版>"]` を読む。Pi の artifact は 4. で組み立てる):
 
 ```sh
 gh release view v<版> --repo earendil-works/pi --json name,publishedAt,assets
+curl -fsS https://pi.dev/api/installer/releases/<版>/package.json | head -n 5
+curl -fsS https://pi.dev/api/installer/releases/<版>/package-lock.json | head -n 5
 curl -fsS https://registry.npmjs.org/@earendil-works%2Fpi-coding-agent | grep -o "\"<版>\":\"[^\"]*\""
 curl -fsS https://registry.npmjs.org/@earendil-works%2Fpi-tui | grep -o "\"<版>\":\"[^\"]*\""
 ```
@@ -40,9 +42,9 @@ curl -fsS https://registry.npmjs.org/@earendil-works%2Fpi-tui | grep -o "\"<版>
 | 記録する値 | 棄却の例 |
 | --- | --- |
 | 棄却した版 | `1.6.1` |
-| 満たさなかった条件 | 経過時間の門 (下記 3 パターンのいずれか 1 つ) |
-| 欠けていたもの | 対象 platform の配布物名、または未公開の型パッケージ名 (両者は別名で併記する) |
-| 実測した値 | `publishedAt` / `time["<版>"]`、`SHA256SUMS` の該当有無、門の残り秒数 |
+| 満たさなかった条件 | 経過時間の門 (下記 3 パターンのいずれか 1 つ)、または公式依存ファイルの欠落 |
+| 欠けていたもの | 対象 platform の配布物名、未公開の型パッケージ名、または欠けた公式依存ファイル名 (それぞれ別名で併記する) |
+| 実測した値 | `publishedAt` / `time["<版>"]`、`SHA256SUMS` の該当有無、門の残り秒数、`package.json` / `package-lock.json` の HTTP ステータス |
 | 処置 | 固定値を変更せず停止。対象版は据え置き、次版は別の計画で選定し直す |
 
  3 パターンの判定は次のとおり。
@@ -50,19 +52,20 @@ curl -fsS https://registry.npmjs.org/@earendil-works%2Fpi-tui | grep -o "\"<版>
  - **経過時間の門**: 型パッケージの `time["<版>"]` から 172800 秒を引いた残りがある間は棄却。片方だけ門を過ぎている場合は、過ぎていない方の名前を書く。
  - **`SHA256SUMS` に配布物が無い**: `grep 'pi-linux-x64.tar.gz' SHA256SUMS` が空、またはリリースに `pi-linux-x64.tar.gz` 自体が並ばない。欠けている配布物名を書く。
  - **型パッケージが揃わない**: `curl -fsS` の JSON に `<版>` の key が無い方を名指す。両方無い場合は両方書く。
+ - **公式依存ファイルが欠落**: `https://pi.dev/api/installer/releases/<版>/package.json` または `package-lock.json` が 404 のときは、その版を棄却して欠けたファイル名を書く。
 
  棄却した候補の SHA256 を `PINNED_PI` に書き写さない。門の判定は上の 3 コマンドの出力から行い、「新しいらしいから」で進めない。
 
 選定した版は 1 つの変更の中で固定する。実測中に新しい適格な stable が出ても、進行中の変更の対象版は動かさず、別の計画として選定し直す。
 **本次元の対象版: 1.10.0 (固定)**。
 
-本次元の実測 (2026-12-16、`gh api` の release と `SHA256SUMS`、`registry.npmjs.org`):
+本次元の実測 (2026-12-16、`gh api` の release と `SHA256SUMS`、`registry.npmjs.org`、`pi.dev` のインストーラ):
 
 | 記録する値 | 実測値 |
 | --- | --- |
 | リリース `v1.10.0` の公開日時 | `2026-12-11T22:48:19Z` (`isPrerelease` 偽) |
-| `pi-linux-x64.tar.gz` | 59,061,180 バイト |
-| リリース `SHA256SUMS` の `pi-linux-x64.tar.gz` | `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82` |
+| 公式インストーラ `package.json` | `https://pi.dev/api/installer/releases/1.10.0/package.json` が 200 |
+| 公式インストーラ `package-lock.json` | `https://pi.dev/api/installer/releases/1.10.0/package-lock.json` が 200 |
 | `@earendil-works/pi-coding-agent@1.10.0` 公開日時 | `2026-12-11T22:25:19.042Z` |
 | `@earendil-works/pi-tui@1.10.0` 公開日時 | `2026-12-11T22:20:18.827Z` |
 | 門の判定 (`minimumReleaseAge` 172800 秒) | 経過 約 102.5 時間 → **門を過ぎている (真)** |
@@ -104,39 +107,45 @@ cd packages/spirits && bun run check
 
 ホストの公開型が変わっていれば、その差分を src と test の実型に反映する。型を通すために assertion を緩めたり、型を `unknown` に潰したりしない。
 
-### 4. 公式配布物を取得して `SHA256SUMS` と照合する
+### 4. Pi の npm 依存ツリーと同梱 Bun を組み立てる
 
-リポジトリの外の作業ディレクトリ (例 `/tmp/pi-artifacts`) に、対象リリースの Linux x64 配布物とリリース本文の `SHA256SUMS` を落とす。ここは git の管理外で、後手順の artifact ルートとして使う。
+対象版の Pi は公式のコンパイル済みバイナリではなく、公式インストーラが使う版ごとの `package.json` と `package-lock.json` から `npm ci --ignore-scripts --omit=dev --include=optional` で組み立てた依存ツリーである。リリース工程 (`scripts/build-managed-pi-inputs.ts`) が次の順で組み立てる。
+
+1. `https://pi.dev/api/installer/releases/<版>/package.json` と `package-lock.json` を取得する (欠落した版は 1. の棄却条件どおり対象外)。
+2. 一時ディレクトリで `npm ci ...` を走らせて `node_modules` を得る。ライフサイクルスクリプトは実行しない。
+3. `pi/package.json` (npm package の `package.json` の写し)、`pi/pi` (npm エントリーポイント `dist/bundle/cli.js` の写し)、`pi/node_modules/` を `pi/` 配下にまとめ、`pi-node-modules.tar.gz` にする。`node_modules/.package-lock.json` は npm の版で変わりうるので archive に入れない。エントリは名前順、mtime は epoch、owner/group は `0`、mode は固定し、gzip の `-n` で時刻と入力ファイル名を記録しない。npm の相対シンボリックリンクは解決せず、そのままコピーする。
+4. 同梱 Bun の npm tarball (`@oven/bun-linux-x64`) を取得し、`bun.tgz` にする。
 
 ```sh
-cd /tmp/pi-artifacts
-gh release download v<版> --repo earendil-works/pi --pattern 'pi-linux-x64.tar.gz' --pattern 'SHA256SUMS'
-sha256sum pi-linux-x64.tar.gz
-grep 'pi-linux-x64.tar.gz' SHA256SUMS
+# リポジトリルート
+rm -rf dist && bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist
+sha256sum dist/pi-node-modules.tar.gz
+tar -tzf dist/pi-node-modules.tar.gz | grep -E '^pi/(package\.json|pi|node_modules/@earendil-works/pi-coding-agent/package\.json)$'
 ```
 
-完了確認は 2 つの SHA256 が一致すること。一致しなければここで中止する (`PINNED_PI` は触らない)。この照合済みの配布物だけを、次の手順の SHA256 実測の入力にする。リリース本文に書かれた値や npm の tarball の digest は代用にしない。
+完了確認は、`pi-node-modules.tar.gz` に `pi/package.json`・`pi/pi`・`pi/node_modules/@earendil-works/pi-coding-agent/package.json` が入ること、および組み立てた 2 つの tarball の SHA256 が 5. の manifest の `pi.artifact.sha256` / `bun.artifact.sha256` と一致することである。`npm` が無い環境では `bunx --bun npm@<版>` を `npm` として PATH に置く (ライフサイクルスクリプトを走らせない点は同じ)。
 
-### 4b. overlay の SHA256 を実測して `PINNED_PI` を更新する
+採用した版の digest を記録する: 組み立てた `pi-node-modules.tar.gz` と `bun.tgz` の SHA256、および直前のリリースの manifest に記録された同値。変わらない値ならそのまま、変わった値ならその差を「実測の記録」に並べる (9. の表)。
 
-`packages/spirits/src/constants.ts` の `PINNED_PI` (版、artifact 名、sha256、overlay 版、overlay sha256) を同じ版に更新する。2 つの SHA256 はどちらも 4. の配布物から実測する。
+### 4b. overlay の SHA256 を実測して manifest に記録する
 
-- `artifactSha256` は 4. で照合した tarball そのものの digest。
-- `overlaySha256` は、**展開した `pi/package.json` から生成する overlay `package.json` の本文の SHA256** である (`overlay.ts` の `createOverlayPackageJson` が返す `sha256`。ディレクトリやツリーの digest ではない)。生成は product と同じ実関数で行う。
+`PINNED_PI` は Pi と Bun の版、Bun の npm パッケージ名だけを持つ。overlay の版と SHA256 はリリースビルドが npm package の `package.json` から生成して manifest に記録する (`firstSupportedManifest()` の引数)。
+
+`overlaySha256` は、**`pi/node_modules/@earendil-works/pi-coding-agent/package.json` から生成する overlay `package.json` の本文の SHA256** である (`overlay.ts` の `createOverlayPackageJson` が返す `sha256`。ディレクトリやツリーの digest ではない)。生成は product と同じ実関数で行う。
 
 ```sh
-# リポジトリルート。4. で照合した tarball を展開し、overlay.ts の実関数で本文の digest を実測する
-rm -rf /tmp/pi-artifacts/extracted && mkdir -p /tmp/pi-artifacts/extracted
-tar -xzf /tmp/pi-artifacts/pi-linux-x64.tar.gz -C /tmp/pi-artifacts/extracted
+# リポジトリルート。組み立てた tarball を展開し、overlay.ts の実関数で本文の digest を実測する
+rm -rf /tmp/pi-npm-extracted && mkdir -p /tmp/pi-npm-extracted
+tar -xzf dist/pi-node-modules.tar.gz -C /tmp/pi-npm-extracted
 cat > /tmp/measure-overlay.ts <<'TS'
 import { readAndCreateOverlay } from "<repo>/packages/spirits/src/managed-pi/overlay.ts";
-const overlay = await readAndCreateOverlay("/tmp/pi-artifacts/extracted/pi");
+const overlay = await readAndCreateOverlay("/tmp/pi-npm-extracted/pi/node_modules/@earendil-works/pi-coding-agent");
 console.log(JSON.stringify({ version: overlay.version, sha256: overlay.sha256 }));
 TS
 bun /tmp/measure-overlay.ts
 ```
 
- 実測した `sha256` を `PINNED_PI.overlaySha256` へ書き、`packages/spirits/package.json` を書き換えた後のビルド成果物や、tarball と違うディレクトリから取った digest は使わない。overlay 版は `<host 版>-spirits.<n>` のまま、適用する overlay の内容 (HostDescriptor の identity) が変わらなければ `n` を上げない。実測せずに書き写した digest は導入時の検証 (`writeOverlayPackage` の期待値照合) で落ちる。
+ 実測した `sha256` が 5. の manifest の `overlay.sha256` と一致することを確認する。overlay 版は npm package の版から `<版>-spirits.<n>` で生成する。実測せずに書き写した digest は導入時の検証 (`writeOverlayPackage` の期待値照合) で落ちる。
 
 ### 5. 拡張 bundle と manifest を再生成する
 
@@ -144,18 +153,23 @@ bun /tmp/measure-overlay.ts
 bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist   # リポジトリルート
 ```
 
-`dist/spirits-managed-pi-extension.js` と `dist/spirits-managed-pi-manifest.json` (+ `.sha256`) ができる。manifest の `pi.version` と `pi.artifact.sha256` が 4. の固定値と一致することを確認する。ビルドは `packages/spirits/tsconfig.json` を使い、host の externals は `HostDescriptor.extensionExternals` (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox`) を外部のまま残す。
+`dist/spirits-managed-pi-extension.js`、`dist/pi-node-modules.tar.gz`、`dist/bun.tgz`、`dist/spirits-managed-pi-manifest.json` (+ 各 `.sha256`) ができる。manifest の `setId` が `pi-npm-<Pi の版>` であること、`pi.version` が `PINNED_PI.version` と一致すること、`pi.artifact.sha256` と `bun.artifact.sha256` が 4. の実測値と一致することを確認する。ビルドは `packages/spirits/tsconfig.json` を使い、host の externals は `HostDescriptor.extensionExternals` (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox`) を外部のまま残す。
 
 ### 6. 公式 artifact の互換性を実測する
 
-公式モードは 5. のビルド出力をそのまま入力にする。`--inputs` を渡すと manifest が bundle とホスト artifact のピンを兼ねるため、`--bundle-version` は manifest の値から取られる。
+公式モードは 5. のビルド出力を `--inputs` で渡す。`--inputs` を渡すと manifest が bundle とホスト artifact のピンを兼ねるため、`--bundle-version` は manifest の値から取られる。`--artifact-root` は別のディレクトリで、`loadOfficialArtifact` が読む `manifest.json`、同じ `pi-node-modules.tar.gz`、展開済みの `bun` を置く。`dist` には `manifest.json` と展開済み `bun` が無いため、`dist` をそのまま渡さない。公式モードは `pi-node-modules.tar.gz` を展開し、`pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` を `--artifact-root/bun` の同梱 Bun で起動して測る (`--no-env-file` と空の `--config` 付き)。同梱 Bun への fallback は無く、ランナー自身の Bun で測った結果を同梱 Bun の測定として記録しない。
 
 ```sh
-# リポジトリルート。--artifact-root には 4. で照合した tarball を置いたディレクトリを渡す
+# リポジトリルート。artifact root を dist から作り直す
+artifact_root="$(mktemp -d /tmp/spirits-pi-artifact-root.XXXXXX)"
+cp dist/spirits-managed-pi-manifest.json "$artifact_root/manifest.json"
+cp dist/pi-node-modules.tar.gz "$artifact_root/pi-node-modules.tar.gz"
+tar -xzf dist/bun.tgz -C "$artifact_root" --strip-components=2 package/bin/bun
+chmod 755 "$artifact_root/bun"
 mkdir -p openspec/changes/<change>/evidence
 bun scripts/managed-pi-compat/run.ts \
   --inputs dist \
-  --artifact-root /tmp/pi-artifacts \
+  --artifact-root "$artifact_root" \
   --commit "$(git rev-parse HEAD)" \
   --out openspec/changes/<change>/evidence/primary-result.json
 ```
@@ -164,7 +178,7 @@ bun scripts/managed-pi-compat/run.ts \
 
 完了確認は結果の `Compatibility met` が真、`failed` が 0 件、`not-run` が成功として扱われていないこと。`--host` は「別ビルドのホストを差し替えて動かす」モードで、固定成果物の互換性の証拠にはならない (`mode` が `substituted-host` として記録される)。単体での bundle 指定が必要な場合は `--bundle <path>` を明示する。
 
-この実測は **一次** (作業ツリー) である。結果 JSON の `commit` は来歴として記録されるだけで、`--commit` はその commit から bundle をビルドしないため、作業ツリーのまま走らせた実行は「対象 commit の bundle での実行」の証拠にならない。利用者にコミットを依頼した後は 10. で同じコマンドを再生成した bundle と一緒に再実行し、その結果 JSON のパスを証拠として残す。一次の結果は捨てずにパスを並べて記録する。
+この実測は **一次** (作業ツリー) である。結果 JSON の `commit` は来歴として記録されるだけで、`--commit` はその commit から bundle をビルドしないため、作業ツリーのまま走らせた実行は「対象 commit の bundle での実行」の証拠にならない。利用者にコミットを依頼した後は 10. で同じコマンドを再生成した bundle と一緒に再実行し、その結果 JSON のパスを証拠として残す。一次の結果は捨てずにパスを並べて記録する。正式測定の完了条件は、終了コード 0、必須観測がすべて `confirmed`、`failed` 0 件、`## Required observations not confirmed` が `none` であることである。
 
 `Compatibility met` の読み方には落とし穴がある。ランナーの定義では role / `/clear` / model のマトリクス行は「1 つでも目的が観測されれば confirmed」で、何個観測できたかは本文の行数にしか出ない。また `host-upgrade` の側は `confirmed` か `limited` を成功と数えるが、`managed-pi-compatibility` と実装は必須観測の `confirmed` を要求する。本変更は実装と同じ `Compatibility met` を正とし、この食い違いは直さない。判定の根拠として、必須観測の確認状況 (`## Required observations not confirmed` が `none` であること) と `not-run` の各行を必ず読む。
 
@@ -303,10 +317,12 @@ mkdir -p "$work"
 
 ### 7b. `commandWords` を新しい版の実際の CLI と照合する
 
-`HostDescriptor.commandWords` は「ホストが自己的第一引数でだけ dispatch する語」の一覧で、起動役はこの語を拒否して host 実行ファイルを案内する。これは**バージョンとともに変わる値**で、型 pin や `PINNED_PI` からは決まらない。版を上げるときは、1. で展開した host artifact 自身の `--help` と照合する。
+`HostDescriptor.commandWords` は「ホストが自己的第一引数でだけ dispatch する語」の一覧で、起動役はこの語を拒否して、拡張引数を付けない直接実行命令を案内する。これは**バージョンとともに変わる値**で、型 pin や `PINNED_PI` からは決まらない。版を上げるときは、4. で組み立てた npm ツリーの `cli.js` を同梱 Bun で起動したときの `--help` と照合する。
 
 ```sh
-<一式の host 実行ファイル> --help     # ~/.spirits/managed-pi/current/pi/pi
+set=<iso>/.spirits/managed-pi/current
+cli="$set/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+"$set/bun" --no-env-file "--config=$set/bunfig.toml" run "$cli" --help
 ```
 
 `--help` 自体は network も agent dir の書き換えもしないが、`HOME` は隔離したものを使う (`--help` の中で model catalog の更新や設定の初期化をしない)。
@@ -320,17 +336,20 @@ mkdir -p "$work"
 語ごとの実測は network に触れない形で取る。`<host> <word>` は引数なしでは usage か対話画面で止まるので、`</dev/null` と `timeout` を付け、出力の先頭数行と終了コードを記録する (command として dispatch さえていればよい。model への prompt になるのは不一致)。`config` のように対話 UI を開く語は、usage 行が出ない代わりに TUI の escape sequence が並ぶので、「コマンドとして dispatch された」根拠として usage 行か画面出力かを区別して書く。
 
 ```sh
-iso=/tmp/<iso>; host=<iso>/.spirits/managed-pi/current/pi/pi
+iso=/tmp/<iso>
 : "${iso:?iso が未設定}"            # 空の iso で HOME が空になり実 ~/.spirits を触る事故を防ぐ
+set="$iso/.spirits/managed-pi/current"
+cli="$set/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+run_host() { HOME="$iso" timeout 25 "$set/bun" --no-env-file "--config=$set/bunfig.toml" run "$cli" "$@"; }
 for word in install remove uninstall list config auth mcp; do
   HOME="$iso" timeout 25 spirits "$word" </dev/null >"/tmp/word-$word.log" 2>&1
   echo "spirits $word -> exit $?"
-  HOME="$iso" timeout 25 "$host" "$word" </dev/null >>"/tmp/word-$word.log" 2>&1
+  run_host "$word" </dev/null >>"/tmp/word-$word.log" 2>&1
   echo "host $word -> exit $?"
 done
 ```
 
-`update` はこの一覧に入れない (検証用版番号の起動役で打つと一式が本番版へ入れ替わる)。host 実行ファイルの版も `HOME="$iso" "$host" --version` で先に実測し、対象版であることを確認してから測る。
+`update` はこの一覧に入れない (検証用版番号の起動役で打つと一式が本番版へ入れ替わる)。host の版も `run_host --version` で先に実測し、対象版であることを確認してから測る。
 
 #### 7b の起動引数の照合
 
@@ -414,8 +433,9 @@ done
 sh scripts/self-update-smoke.sh <old-bin> <new-bin> <検証用版> [manifest] [bundle]
 ```
 
-- `<old-bin>` は直前のリリース (`spirits-v<直前版>`) の `spirits-linux-x64`、`<new-bin>` は本次元でビルドした `dist/spirits-linux-x64`。検証用版は直前版より大きく、起動役・bundle・manifest が組で揃ったものにする。
-- manifest の Pi artifact は公式 earendil-works/pi リリースの絶対 URL なので、この smoke は network 経由で実 tarball を落として manifest の checksum と照合する。
+- `<old-bin>` は直前のリリース (`spirits-v<直前版>`) の `spirits-linux-x64`、`<new-bin>` は本次元でビルドした `dist/spirits-linux-x64`。検証用版は直前版より大きく、起動役・bundle・manifest・2 つの tarball が組で揃ったものにする。`<old-bin>` は同一ソースで作った旧版風バイナリではなく、実際に公開した直前リリースの実体にする (pre-段2 の起動役の `spirits update` が npm の tarball を導入し、新しい起動役が移行する経路を測るため)。
+- smoke は manifest が指す `pi-node-modules.tar.gz` と `bun.tgz` を `<dir of new-binary>` から配信し、`.sha256` も添える。manifest の Pi artifact は release-relative なので、smoke が落とすのはこの 2 つだけである。
+- smoke は npm の layout (`<set>/pi/pi` と `<set>/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` の実行ビット、空の `<set>/bunfig.toml`、`<set>/bun`) を検証する。
 - 完了確認は終了コード 0 と、実行した環境 (host・network の有無) の記録。
 
  この smoke は検証用配信元に `bun scripts/free-port.ts` と `bun scripts/serve-static.ts` を使う (かつての `python3 -m http.server` の置き換えで、python は要らない)。bun が無い環境では **実行せずに未実行として記録し、結果の受領までこの手順は合格にしない**。
@@ -448,18 +468,23 @@ env -i PATH=/usr/bin:/bin:<bun の PATH> HOME=<実 HOME> \
 | --- | --- |
 | `docs/spirits-host-upgrade.md` | 本書の固定値と「実測の記録」 |
 | `docs/spirits-design.md` | 固定しているホストの版、`-- --version` の実測値、command 語の根拠 |
-| `docs/spirits-managed-pi.md` | 対応 set (版・SHA256) と互換の状況 |
+| `docs/spirits-managed-pi.md` | 対応 set (版・set id `pi-npm-<版>`・tarball の SHA256) と互換の状況 |
 | `docs/spirits-default-launch.md` | 初回起動の tarball サイズ・導入後の容量・戻し方 |
+| `docs/architecture/fixed-value-constants.md` | Pi と Bun の tarball の SHA256・overlay が manifest の値であること |
 | `README.md` / `README.ja.md` / `README.zh.md` / `README.de-CH.md` | tarball のサイズと導入後の容量 (4 言語すべて) |
 
 残りの確認は目視ではなく検索コマンドで取る (0 件が合格):
 
 ```sh
-rg -n "<旧の host 版>|<旧 tarball のサイズ>|<旧 artifact SHA256>" \
+rg -n "<旧の host 版>|<旧 tarball のサイズ>|<旧 artifact SHA256>|<旧 set id>" \
   README.md README.ja.md README.zh.md README.de-CH.md \
   docs/spirits-host-upgrade.md docs/spirits-design.md docs/spirits-managed-pi.md docs/spirits-default-launch.md
 rg -n "1\.5\.0" packages/spirits/src packages/spirits/test
+rg -n "pi-npm-|pi-node-modules|bunfig.toml" \
+  docs/spirits-managed-pi.md docs/spirits-host-upgrade.md docs/spirits-design.md docs/architecture/fixed-value-constants.md
 ```
+
+ 3 件目の検索は、npm の artifact・layout・set id が 4 つの文書に残っていることの確認 (各 1 件以上) である。
 
  2 件目の検索は、`packages/spirits/test/fixtures/architecture/**` の fixture リテラルと「1.5.0 で観測した」と明記した歴史的注記だけが残ってよい (design D5)。
 
@@ -475,8 +500,13 @@ rg -n "1\.5\.0" packages/spirits/src packages/spirits/test
 git rev-parse HEAD
 bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist
 bun scripts/build-binaries.ts --version <spirits の版>          # 起動役も同じ commit から再生成
+artifact_root="$(mktemp -d /tmp/spirits-pi-artifact-root.XXXXXX)"
+cp dist/spirits-managed-pi-manifest.json "$artifact_root/manifest.json"
+cp dist/pi-node-modules.tar.gz "$artifact_root/pi-node-modules.tar.gz"
+tar -xzf dist/bun.tgz -C "$artifact_root" --strip-components=2 package/bin/bun
+chmod 755 "$artifact_root/bun"
 final=/tmp/<change>-final   # 空の dir から始める (一次と同じ dir に出すと下の理由で要約が上書きされる)
-bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root /tmp/pi-artifacts --commit <その SHA> --out "$final/final-result.json"
+bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root "$artifact_root" --commit <その SHA> --out "$final/final-result.json"
 mv "$final/final-result.json" openspec/changes/<change>/evidence/final-result.json
 mv "$final/managed-pi-compat-result.md" openspec/changes/<change>/evidence/managed-pi-compat-result-final.md
 ```
@@ -485,13 +515,15 @@ mv "$final/managed-pi-compat-result.md" openspec/changes/<change>/evidence/manag
 
  再生成は**承認された commit の作業ツリー**で行う (`git status` が clean であること。dirty のまま生成すると、一次の実測と区別できない)。
 
-完了確認は `Compatibility met` が真、`failed` が 0 件、`not-run` が成功として扱われていないこと、結果 JSON の来歴 (`commit`) が 10.1 の SHA と一致すること。一次と正式の 2 つの結果 JSON のパスが「実測の記録」に並ぶまで、この更新は**完了として扱わず**、OpenSpec の archive も行わない。
+完了確認は、終了コード 0、`Compatibility met` が真、必須観測がすべて `confirmed` (`## Required observations not confirmed` が `none`)、`failed` が 0 件、`not-run` が成功として扱われていないこと、結果 JSON の来歴 (`commit`) が 10.1 の SHA と一致すること。一次と正式の 2 つの結果 JSON のパスが「実測の記録」に並ぶまで、この更新は**完了として扱わず**、OpenSpec の archive も行わない。
 
 ## 失敗時の中止
 
 - 2〜9 のいずれかで失敗したら、`packages/spirits/package.json` と `PINNED_PI` の変更を戻す。中途半端なピンだけを残すと、次以降の実測がどの版に対して取られたか分からなくなる。
 - 10. の正式な再測定が失敗した場合は、コミット済みの中身を戻す操作にはしない (コミットは利用者の承認済みである)。リリースと OpenSpec の archive を行わず、失敗内容と取り得る手段 (修正の再承認で続行 / 本変更の差し戻し) を利用者に報告して判断を受ける。
-- `tsc` による型検査 (3.)、公式配布物の `SHA256SUMS` 照合 (4.)、公式 artifact での互換性実測 (6.) が失敗した場合は**そこで中止し、固定値をコミットしない**。
+- `tsc` による型検査 (3.)、Pi の npm 依存ツリーの組み立て (4.)、npm 版 artifact での互換性実測 (6.) が失敗した場合は**そこで中止し、固定値をコミットしない**。
+- 公式依存ファイル (`package.json` / `package-lock.json`) が欠落した版を採用した場合は、その版を棄却して固定値を変更しない (1. の棄却条件)。
+- 公式依存ファイルの欠落時の棄却、採用時の digest の記録 (4.)、実測値と旧値の照合 (4.)、一次検証と正式測定の区別 (6. と 10.)、順序・実行可能なコマンド・失敗時の中止条件は、この手順の完了条件である。
 - network を要求する検証 (7c.) と tmux / strace を要求する検証 (8. の tmux-verify suite) は、それらを実行できる環境で走らせ、終了コード 0 の記録を受け取るまで合格として扱わない。受け取れない間は未実行としてタスクに残す。実行役が python で無くなったことで、この規則から実行面の制限は減っている (bun はこの repo の実行時)。
 - `bun.lock` を更新した場合は、依存の移動がホストのピン (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、推移的に入る `@earendil-works/pi-ai`、`typebox`) の移動を伴っていないかを `scripts/check-lockfile-commit.mjs` が報告する。意図した移動だけを `PI_ALLOW_LOCKFILE_CHANGE=1` でコミットする。
 - 互換性ランナーで `failed` が出た場合は、ホスト側 API の変化である。実装で塞ぐか判断して、判断を design の D 節に追記する。`not-run` を以て成功とはしない。
@@ -500,11 +532,13 @@ mv "$final/managed-pi-compat-result.md" openspec/changes/<change>/evidence/manag
 
 0.7.x までの `spirits update` は拡張更新の引数を受け付けていた。現行は自己更新形 (`update`、`update self`、`update pi`、`update --self` に `--force` と trust フラグを付けた形) だけを受け付け、`spirits update --all` は案内して非ゼロで終了する。**旧版からの移行は `spirits update` を使ってください**。
 
-ホストと拡張 bundle は spirits のリリースに従うので、`spirits update` がそのままホストの更新でもある。host 側の package と model catalog を更新するのは host 実行ファイル自身である。
+ホストと拡張 bundle は spirits のリリースに従うので、`spirits update` がそのままホストの更新でもある。host 側の package と model catalog を更新するのは host 自身である。拡張引数を付けずに同梱 Bun と npm エントリーポイントで直接実行する。
 
 ```sh
-spirits managed-pi update                                # 実行ファイルを変えずに pinned の一式を更新
-~/.spirits/managed-pi/current/pi/pi update --extensions  # host の package と model catalog
+spirits managed-pi update                # 実行ファイルを変えずに pinned の一式を更新
+B=~/.spirits/managed-pi/current
+$B/bun --no-env-file --config=$B/bunfig.toml run \
+  $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
 `spirits -- update ...` や `spirits install` / `spirits list` は host に届かない。起動役が拡張 bundle を常に先に渡すため、host はそれを model への prompt として扱い、コマンドとしては dispatch しない (Pi 1.5.0 で実測)。host のコマンドを打つときは必ず host 実行ファイルを指定する。
@@ -622,21 +656,22 @@ bun scripts/build-binaries.ts --version 0.7.2-fork
 | --- | --- |
 | ホストの版 | `1.10.0` (リリース `v1.10.0` 公開 `2026-12-11T22:48:19Z`、`isPrerelease` 偽) |
 | 型の pin | `@earendil-works/pi-coding-agent@1.10.0` (公開 `2026-12-11T22:25:19.042Z`)、`@earendil-works/pi-tui@1.10.0` (公開 `2026-12-11T22:20:18.827Z`)。`minimumReleaseAge` 172800 秒の門は約 102.5 時間経過で真 |
-| 公式配布物 | `pi-linux-x64.tar.gz` 59,061,180 バイト、SHA256 `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82` (リリースの `SHA256SUMS` と一致)。展開後の `pi/pi` は 123,631,792 バイト・mode 755・SHA256 `751cbf0ae60a3783a90c9490798cfdd79fa2e49fda1125ea8a87658af6a1b4f2` |
-| overlay | `1.10.0-spirits.1`、SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c` (照合済み tarball を展開し `readAndCreateOverlay` の実関数で生成した本文から実測。identity のみで版の `n` は上げない) |
+| Pi の npm ツリー | `pi-node-modules.tar.gz` 26,500,724 バイト、SHA256 `62dced9b61e90a8f69fb379e0c156150285d58947ccceb622689d8bbdf0651c0` (検証用ビルド `0.9.15-smoke`。同じ installer lockfile から `npm ci --ignore-scripts --omit=dev --include=optional` を走らせ、名前順・固定 mtime/所有者・gzip `-n` で組み立てた決定論的 archive。2 回組み立てで digest 一致)。展開後の `pi/` は 123,743,224 バイト |
+| 同梱 Bun | `bun.tgz` 80,756,368 バイト、SHA256 `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` (`@oven/bun-linux-x64-1.5.0.tgz` そのもの)。展開して `<set>/bun` に置く (159,201,928 バイト) |
+| overlay | `1.10.0-spirits.1`、SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c` (npm package の `package.json` から `readAndCreateOverlay` の実関数で生成した本文から実測。identity のみで版の `n` は上げない) |
 | 拡張 bundle | `spirits-managed-pi-extension.js` 763,913 バイト、SHA256 `602a0216ab0586d64d5501640e428a633a56c924e9509f2906213a59650d29fd` (検証用版 0.9.5-verify) |
 | 起動役 | `spirits-linux-x64` 81,405,408 バイト、sha256 先頭 16 桁 `240a24d889c80a0f` (検証用版 0.9.5-verify) |
-| manifest | `setId` = `pi-1.10.0`、`pi.version` / `pi.artifact.sha256` / `overlay` は上の固定値と一致、`extension.version` = `0.9.5-verify` |
+| manifest | `setId` = `pi-npm-1.10.0`、`pi.version` / `pi.artifact.sha256` / `bun.artifact.sha256` / `overlay` は上の値と一致、`extension.version` = `0.9.15-smoke` |
 
 `1.9.1` を踏まない理由: `1.9.1` で入った one-time の Radius 案内は `1.10.0` の Changed に 「The one-time Pi to Radius intro no longer plays on startup.」 と明記され、中間版でしか見えない確認を増やさないほうが最終状態の検証に集中できるため (`upgrade-pi-host-1-10-0` design D1)。
 
 型の pin の export 差分 (`1.8.0` → `1.10.0`): `@earendil-works/pi-coding-agent` は `SystemPromptModel` と `PendingNamespace` が増え、削除は 0 件。`@earendil-works/pi-tui` の top-level export 集合は変化なし。
 
-導入 (隔離 HOME `/tmp/h1100-iso`、loopback 配信):
+導入 (隔離 HOME `/tmp/h-npm`、`file://` の manifest URL、`SPIRITS_CODING_AGENT_DIR` などの指定を落とした環境):
 
-- 導入後の容量: **182 MB** (`du -sb` で 191,105,813 バイト。前回固定の 1.8.0 の 190,723,286 バイトから **+382,527 バイト (+0.201%)** で、撤回条件の 2 割超過は無い)。
-- 導入時間: **715 ms** (`installManagedSet` 全体。loopback HTTP 取得 → SHA256 検証 → 展開 → overlay → 記録。1.8.0 の 698 ms と並べて記録のみで採用の条件にしない)。
+- 導入後の容量 (決定論的 archive 再組み立て前の実測): **391 MB** (`du -sb` で 391,536,663 バイト。内訳は展開した `pi/` 123,795,589 バイト、`<set>/bun` 159,201,928 バイト、取得した `pi-node-modules.tar.gz` と `bun.tgz` の 2 tarball)。旧形式 (公式コンパイル済みバイナリ) の 182 MB より大きいのは、Pi が単一実行ファイルではなく npm 依存ツリーで、そのまま 2 tarball を set に残すためである。
 - `spirits -- --version` は **`1.10.0`** を返す (`env -i PATH=/usr/bin:/bin HOME=<iso> dist/spirits-linux-x64 -- --version`)。
+- npm の layout は `<set>/pi/pi` (npm エントリーポイントの写し、mode 755)、`<set>/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`、空の `<set>/bunfig.toml`、`<set>/bun` である。起動は同梱 Bun で `cli.js` を `--no-env-file --config=<set>/bunfig.toml` 付きで実行する。
 
 routed model 節 (2 群の実装):
 
@@ -713,7 +748,7 @@ codemode の挙動変化が利用者に効く範囲:
 - 内訳は前回固定の 1.8.0 の一次実測 (49 観測 = confirmed 46 / not-run 3) と**同一**で、増えた観測も減った観測もない (`not-run` 3 件は 1.6.0 / 1.8.0 の記録と同じ、観測不能な 3 件: 既存 agent dir への write-back、永続 settings 書き込み API、direct execute probe の対照拡張)。
 - マトリクスは **13 目的中 11 を観測** (`roleApi` は 1.10.0 でも偽。`registerModelRoles` は無い)。
 - **正式 (承認済み commit からの再測定)**: 承認済み commit `26a538904332d96b5320ec5d9375f135d1e50b53` から別の detached worktree (`git worktree add --detach /tmp/h1100-formal-wt <その SHA>`) を作って `bun install --frozen-lockfile --ignore-scripts` で hydrate し、拡張 bundle と起動役を再生成して公式モードを `--commit <その SHA>` で通した。結果は `confirmed=46`、`limited=0`、`unavailable=0`、`not-run=3`、`failed=0`、`Compatibility met` 真、`## Required observations not confirmed` は **none** (必須観測 32 件がすべて confirmed。`not-run` 3 件は必須一覧の外で、一次と同じ観測不能な 3 件 = 既存 agent dir への write-back / 永続 settings 書き込み API / direct execute probe の対照拡張)。観測 49 項目を名前で突合して追加・削除・状態の変化はいずれも 0 件で、一次の内訳と完全一致。結果 JSON は `openspec/changes/upgrade-pi-host-1-10-0/evidence/final-result.json` (sha256 `4d9d772a3f98a1cb4690c90315835b433ff27f6656aae745f5de88ecd7c7f19f`)、人の可読な要約は `openspec/changes/upgrade-pi-host-1-10-0/evidence/managed-pi-compat-result-final.md` (sha256 `3b1d5a717965936eb6e2135f4922454cf93454179e11cc5aab9864e869cc64f9`。ランナーは結果 JSON と同じ場所に `managed-pi-compat-result.md` を書くため、一次の要約を残す目的でリネームしてある)。
-- 正式測定の来歴: `targetCommit` = `26a538904332d96b5320ec5d9375f135d1e50b53`、`runnerProvenance.commit` も同じ、`runnerProvenance.clean` = **真** (`untracked` 0 件、`diffSha256` = 差分が無いことのハッシュ `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)、`workingTreeClean` = 真。測られた bundle は `0.9.5-verify` / sha256 `8feaed8ad68e8c70e31774327fce51ed6e381d7cb19cbcb9f38521e07ea94620` (763,962 バイト) で、一次の `602a0216…` (763,913 バイト) とは異なる。一次のビルドが task 10.1 / 10.2 (model-section を投影ベースへ直した follow-up) より前だったためで、正式はそれ込みの承認済み commit の本文である。host artifact `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82`、host 実行ファイル `751cbf0ae60a3783a90c9490798cfdd79fa2e49fda1125ea8a87658af6a1b4f2`、overlay `1.10.0-spirits.1` / `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c`、manifest set `pi-1.10.0`。ランナーは `bun 1.4.2`、host のランタイムは `bun 1.4.4`。worktree は実行後に `git worktree remove --force` で外したので、JSON 内の `runtime.extension.path` と `logs[].command` が指す `/tmp/h1100-formal-wt` は存在しない。
+- 正式測定の来歴: `targetCommit` = `26a538904332d96b5320ec5d9375f135d1e50b53`、`runnerProvenance.commit` も同じ、`runnerProvenance.clean` = **真** (`untracked` 0 件、`diffSha256` = 差分が無いことのハッシュ `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)、`workingTreeClean` = 真。測られた bundle は `0.9.5-verify` / sha256 `8feaed8ad68e8c70e31774327fce51ed6e381d7cb19cbcb9f38521e07ea94620` (763,962 バイト) で、一次の `602a0216…` (763,913 バイト) とは異なる。一次のビルドが task 10.1 / 10.2 (model-section を投影ベースへ直した follow-up) より前だったためで、正式はそれ込みの承認済み commit の本文である。host artifact (npm ツリー) `2b507cd2928987f0afbf19e4d956cb89bcc7bd5be58ab0bf5480719d5423554e`、host エントリーポイント `dist/bundle/cli.js`、同梱 Bun `1.5.0` / `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6`、overlay `1.10.0-spirits.1` / `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c`、manifest set `pi-npm-1.10.0`。worktree は実行後に `git worktree remove --force` で外したので、JSON 内の `runtime.extension.path` と `logs[].command` が指す `/tmp/h1100-formal-wt` は存在しない。
 
 推移依存の移動 (`bun.lock`):
 
@@ -725,7 +760,7 @@ codemode の挙動変化が利用者に効く範囲:
 - `bun run check` は biome / `tsc -p tsconfig.scripts.json` / `packages/spirits` の型検査が 0 件。`cd packages/spirits && bun test` は **2281 pass / 0 fail** (155 files、routed model 節のテスト 9 件を含む — 深い検証 C-1 の follow-up で `context_edit` の省略を見る 2 件を増やした)。skip は 0 件。
 - `bash scripts/test-clean-env.sh` (CI と同じ環境) は full の 4 suite を走らせて **exit 0**、最終行 `ok - all suites passed with no spirits or pi variables in the environment`。内訳は check 報告 0 件、test 2281 pass / 0 fail、install suite 132 passed / 0 failed、tmux-verify suite 185 passed / 0 failed (走らずに 0 になった suite は無い)。
 - 同じツリーで他のコマンドを並行させた別の run では `test/child-entry.test.ts` の tsrepl 子プロセスの 2 case (`入れ子の undefined は親で元の形になる` / `終了した子は消え、次のセルは新しい子で走る`) が「セル用の子プロセスを起動できなかった (SIGABRT)」で落ちた (3 回中 2 回)。同じ 2 case を単独実行すると通り、落ちた時間帯はコンテナの空きメモリが 2.3 GB 程度まで詰まっていた。プロセス生成のリソース不足で host 版の破損は示さない (手順 8 の「マシンが混むと境界落ち」の注記と同じ性質) が、上の exit 0 は他の作業を止めた状態で取ったものとする。
-- 自己更新 smoke は **実行済み・終了コード 0**。旧実体はリリース `spirits-v0.9.4` の `spirits-linux-x64` (`spirits 0.9.4 (Bun 1.4.2)`)、新実体は検証用版 `0.9.5-verify` の build。最終行は `Self-update smoke passed: spirits 0.9.5-verify (Bun 1.4.2)` で、`Managed set verified [after-update]: current -> releases/pi-1.10.0` と `[after-current-version-run]: current -> releases/pi-1.10.0` を通った。host 版 `1.10.0` の実出力は smoke から取らず、隔離一式の `-- --version` 実測を使う (手順 7c の規則どおり)。
+- 自己更新 smoke は **実行済み・終了コード 0** (前リリース実バイナリ `spirits-v0.9.14` の `spirits-linux-x64` = `spirits 0.9.14 (Bun 1.4.2)`、新実体は検証用版 `0.9.15-smoke` の build)。最終行は `Self-update smoke passed: spirits 0.9.15-smoke (Bun 1.5.0)` で、`Managed set verified [after-update]: current -> releases/pi-npm-1.10.0` と `[after-current-version-run]: current -> releases/pi-npm-1.10.0` を通った。pre-段2 の起動役が導入した set は Bun の記録が無く、新しい起動役が既定経路・隔離経路のどちらでもない指定で移行して再導入するため、`--config` と `<set>/bun` を持つ npm の layout が検証できた。host 版 `1.10.0` の実出力は smoke から取らず、隔離一式の `-- --version` 実測を使う (手順 7c の規則どおり)。
 
 ## 実測の記録 (Pi 1.8.0)
 

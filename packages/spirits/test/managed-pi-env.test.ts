@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { computeManagedEnv, managedSessionDir, MANAGED_CELL_BUN_ENV } from "../src/managed-pi/environment.ts";
 import { CHILD_CELL_BUN_ENV } from "../src/repl/protocol.ts";
 
-const PACKAGE_DIR = "/managed/current/pi";
+const SET_DIR = "/managed/current";
+const PACKAGE_DIR = join(SET_DIR, "pi", "node_modules", "@earendil-works", "pi-coding-agent");
 const AGENT_DIR = "/home/tester/.spirits/managed-pi/agent";
 
 const SESSION_DIR = join(AGENT_DIR, "sessions");
@@ -31,6 +32,8 @@ test("pins session storage and the package directory", () => {
 	const env = compute({ PI_PACKAGE_DIR: "/tmp/decoy" });
 	expect(env.SPIRITS_CODING_AGENT_SESSION_DIR).toBe(join(AGENT_DIR, "sessions"));
 	expect(managedSessionDir(AGENT_DIR)).toBe(join(AGENT_DIR, "sessions"));
+	// The npm package root is the directory the host reads its identity and assets from.
+	expect(PACKAGE_DIR).toBe(join(SET_DIR, "pi", "node_modules", "@earendil-works", "pi-coding-agent"));
 	expect(env.PI_PACKAGE_DIR).toBe(PACKAGE_DIR);
 });
 
@@ -85,7 +88,7 @@ test("defaults telemetry only when unset", () => {
 test("managed の子環境は一式の Bun を名指しする", () => {
 	// A set that recorded the Bun digest hands its `<set>/bun` to the environment, and the tsrepl
 	// child runs on it (design D5).
-	const bunPath = join(PACKAGE_DIR, "..", "bun");
+	const bunPath = join(SET_DIR, "bun");
 	const env = computeManagedEnv({
 		env: {},
 		packageDir: PACKAGE_DIR,

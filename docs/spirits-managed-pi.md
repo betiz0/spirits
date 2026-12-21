@@ -27,28 +27,31 @@ spirits managed-pi help
 manifest は release 資産 `spirits-managed-pi-manifest.json` として配布し、次の項目を持つ。
 
 - `schemaVersion`: 形式版。現在は `1`。
-- `setId`: release set の識別子。`releases/<set-id>/` の名前になる。
+- `setId`: release set の識別子。`releases/<set-id>/` の名前になる。npm 版 Pi の set は `pi-npm-<pi-version>` (例: `pi-npm-1.10.0`) で、公式コンパイル済みバイナリを Pi として使っていた set (`pi-<pi-version>`) とは別の値になる。
 - `platform`: 対応プラットフォーム。現在は `linux-x64` のみ。
 - `pi.version`: 専用 Pi の版。
-- `pi.artifact.url` / `pi.artifact.sha256`: 公式 Pi artifact の取得元と SHA256。url は絶対 URL または manifest URL からの相対（リリース資産名のみ）。相対で配布するのが実際のリリースの形であり、導入時には `releases/<set-id>/manifest.json` へ**絶対 URL へ解決したうえで保存**する。`repair` は保存済み manifest だけを見るため、この解決が無いと相対 URL の set を復旧できない。
+- `pi.artifact.url` / `pi.artifact.sha256`: 専用 Pi の npm 依存ツリーの tarball (`pi-node-modules.tar.gz`) の取得元と SHA256。リリース工程が Pi 公式インストーラの版ごとの `package.json` と `package-lock.json` から `npm ci --ignore-scripts --omit=dev --include=optional` で組み立て、tarball のルートは `pi/` (`pi/package.json`、`pi/pi`、`pi/node_modules/`) である。url は絶対 URL または manifest URL からの相対（リリース資産名のみ）。相対で配布するのが実際のリリースの形であり、導入時には `releases/<set-id>/manifest.json` へ**絶対 URL へ解決したうえで保存**する。`repair` は保存済み manifest だけを見るため、この解決が無いと相対 URL の set を復旧できない。
 - `extension.version`: spirits 拡張 bundle の版。
 - `extension.artifact.url` / `extension.artifact.sha256`: bundle の取得元と SHA256。
 - `bun.version`: 一式に同梱する Bun の版。起動役が `PINNED_PI` (Pi の版と同じ場所) に持つ固定値で、manifest 生成と検証が同じ値を読む。
-- `bun.artifact.url` / `bun.artifact.sha256`: Bun の npm tarball (`@oven/bun-linux-x64`) の取得元と SHA256。展開して `package/bin/bun` を `<set>/bun` に置く。
+- `bun.artifact.url` / `bun.artifact.sha256`: Bun の npm tarball (`@oven/bun-linux-x64`) を spirits のリリース資産 `bun.tgz` として配ったものの取得元と SHA256。導入と repair は npm registry を要求しない。展開して `package/bin/bun` を `<set>/bun` に置く。
 - `overlay.version` / `overlay.sha256`: 生成する overlay `package.json` の版と SHA256。
 - `assets`: 追加アセットの `name`、`url`、`sha256`。
 
-現在の対応 set は Pi `1.10.0`、Linux x64、公式 `pi-linux-x64.tar.gz`、SHA256 `9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82`、overlay `1.10.0-spirits.1` (SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c`)、同梱 Bun `1.5.0` (`@oven/bun-linux-x64` の tarball SHA256 `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6`)。直前の set は Pi `1.8.0`、SHA256 `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0`、overlay `1.8.0-spirits.1` (SHA256 `ed810c83fa653670042b6d5ab88f9f44dfcf975f69d88282ff8c25f2074a3fbd`)。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で bundle と manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
+現在の対応 set は Pi npm 版 `@earendil-works/pi-coding-agent` `1.10.0`、Linux x64、set id `pi-npm-1.10.0` である。Pi の tarball (`pi-node-modules.tar.gz`) と overlay の SHA256 はリリースビルドが計算して manifest に記録する値で、ソースの固定値ではない。同梱 Bun は `1.5.0` で、リリース資産 `bun.tgz` の SHA256 は `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` (`@oven/bun-linux-x64-1.5.0.tgz` そのもの)。直前の set は公式コンパイル済みバイナリ (`pi-linux-x64.tar.gz`) を Pi として使っていた。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で Pi の npm tarball・同梱 Bun tarball・bundle・manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
 
 ## 配置とロールバック
 
 ```text
 ~/.spirits/managed-pi/
   releases/<set-id>/
-    pi/
-    pi.tar.gz               # 取得した Pi tarball (set 内に残る。起動時の検証は読まない)
-    bun                     # 同梱 Bun 実行ファイル (tsrepl の子が動くランタイム)
-    bun.tgz                 # 取得した Bun tarball (set 内に残る。起動時の検証は読まない)
+    pi/package.json          # npm package の package.json (overlay の当て先)
+    pi/pi                    # npm エントリーポイント (dist/bundle/cli.js) のコピー
+    pi/node_modules/         # npm 依存ツリー (Pi 本体は pi/node_modules/@earendil-works/pi-coding-agent)
+    pi.tar.gz                # 取得した Pi tarball (set 内に残る。起動時の検証は読まない)
+    bun                      # 同梱 Bun 実行ファイル (Pi 本体と tsrepl の子が動くランタイム)
+    bunfig.toml              # 空の設定ファイル (起動時に --config で渡す)
+    bun.tgz                  # 取得した Bun tarball (set 内に残る。起動時の検証は読まない)
     spirits-extension.js
     manifest.json
     installed.json
@@ -59,9 +62,9 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 
 導入と更新は同じ managed root 内の `.spirits-tmp-<pid>` で行い、全 checksum の検証後に `releases/` へ移す。`current` は symlink の rename で切り替える。失敗時は一時ディレクトリだけを削除し、旧 set を起動可能なまま残す。
 
-導入は `<set>/bun` の展開済み実行ファイルの digest を `installed.json` の `bunSha256` に記録し、起動時の検証はネットワークを使わずその値と `<set>/bun` を照合する。digest が欠落・改変された set は Pi を起動せず、`spirits managed-pi repair` を示して非ゼロで終了する。
+導入は `<set>/bun` の展開済み実行ファイルの digest を `installed.json` の `bunSha256` に、`<set>/bunfig.toml` の digest を `bunfigSha256` に記録し、起動時の検証はネットワークを使わずそれらの値と照合する。digest が欠落・改変された set は Pi を起動せず、`spirits managed-pi repair` を示して非ゼロで終了する。
 
-`bunSha256` を記録しない旧形式の set (Bun 同梱以前の起動役が導入した set) は Bun の検証対象外で、Bun 無しでそのまま起動でき、tsrepl の子は実行中の Bun (`process.execPath`) で動く。既定経路の初回起動がその set を未導入として現行バイナリのリリースから manifest を取り直して再導入し、`<set>/bun` を配置する。
+`bunSha256` または `bunfigSha256` を記録しない旧形式の set (npm 版 Pi より前の起動役が導入した set) は Bun の検証対象外なので起動せず、`spirits managed-pi update` を含む明示更新の案内を示して非ゼロで終了する。コンパイル済み起動役の既定経路と隔離経路は、そのような set を未導入として現行バイナリのリリースから manifest を取り直して再導入してから起動する (set id が一致する場合も、記録が無いことで区別する)。未コンパイル実行は取得せず、導入方法を示して非ゼロで終了する。
 
 隔離 agent dir を作成するのは Pi 起動経路だけである。`install`、`update`、`repair`、wrapper の `help` は既存 agent dir と隔離 agent dir のどちらを作成・変更しない。これら release 操作は `releases/` と `current` だけを扱う。
 
@@ -93,7 +96,7 @@ Pi を spawn する前に次を拒否し、理由・固定の隔離 agent dir・
 
 ## identity と保存先
 
-overlay `package.json` は公式 artifact の `name` と `version` を保ち、`piConfig` を次のようにする。
+overlay `package.json` は npm package の `name` と `version` を保ち、`piConfig` を次のようにする。
 
 ```json
 { "piConfig": { "configDir": ".pi", "name": "spirits" } }
@@ -105,13 +108,13 @@ wrapper は起動前に次を設定する。値は解決済みの隔離 agent di
 - `SPIRITS_CODING_AGENT_SESSION_DIR`: `<managed root>/agent/sessions` に固定する。
 - `PI_CODING_AGENT_DIR` と `PI_CODING_AGENT_SESSION_DIR`: 子プロセス環境から除去する。
 - `PI_APP_NAME` と `PI_CONFIG_DIR`: 立てない。公式 Pi は identity を実行ファイル隣の `package.json` の `piConfig` から決める (`APP_NAME = piConfigName || "pi"`) で、これらの環境変数自体を読まない。よって identity は overlay `package.json` のみに一本化し、旧版のインストールが残す変数は除去する (立てても効かず、存在すれば存在するほど「効くノブがある」と誤解させる)。
-- `PI_PACKAGE_DIR`: 管理された Pi の package dir に固定する。
+- `PI_PACKAGE_DIR`: 管理された Pi の package root (`<set>/pi/node_modules/@earendil-works/pi-coding-agent`) に固定する。
 - `PI_SKIP_VERSION_CHECK=1`: 常に固定する(呼び出し側の値は上書きし、通常起動と同じ扱い)。
 - `PI_TELEMETRY=0`: 未設定時だけ既定する。明示された値は保持する。
-- `SPIRITS_TSREPL_CELL_BUN`: `installed.json` に `bunSha256` を記録する set では `<set>/bun` に固定する。managed 経路の tsrepl の子プロセスはこの実行ファイルで起動する(子の起動引数 `--no-env-file run -` と標準入力で本体を渡す仕組みは変えない)。`bunSha256` を記録しない旧形式 set では立てず、外側に残った値も除去する。
+- `SPIRITS_TSREPL_CELL_BUN`: `installed.json` に `bunSha256` を記録する set では `<set>/bun` に固定する。managed 経路の tsrepl の子プロセスはこの実行ファイルで起動する(子の起動引数 `--no-env-file run -` と標準入力で本体を渡す仕組みは変えない)。`bunSha256` を記録しない旧形式 set は起動しないため、その set の子も起動しない。
 - API キー、proxy、provider 設定など保存先以外の変数は保持する。
 
-session dir を環境で固定するのは、継承値やプロジェクトの `settings.sessionDir` が隔離領域外へ保存先を切り替えられないようにするためである。起動は `<managed root>/current/pi/pi` を絶対パスで spawn し、stdio と終了コードを引き継ぐ。
+session dir を環境で固定するのは、継承値やプロジェクトの `settings.sessionDir` が隔離領域外へ保存先を切り替えられないようにするためである。起動は `<managed root>/current` の同梱 Bun で npm エントリーポイント (`pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`) を明示して行い、`--no-env-file` と、set に置いた空の `bunfig.toml` を指す `--config=<set>/bunfig.toml` を付ける。これは利用者のプロジェクトの `.env` と `bunfig.toml` が Pi のプロセスに効かないようにするためで、Pi をコンパイル済みバイナリとして起動していた頃と同じ挙動である。stdio と終了コードを引き継ぐ。
 
 ## 設定の永続書き込み
 
@@ -286,11 +289,11 @@ bun scripts/managed-pi-compat/run.ts --host /tmp/pi-bolt-host.json --out <tmp>/r
 
 `--host` の記述子は JSON オブジェクトで、`label` / `executable` / `packageDir` / `bundle` / `piVersion` と任意の `note` を持つ。パスは絶対パスか `~` 始まりで、`--artifact-root` などの set を選ぶフラグとは併用できない。代用ホストの実行では拡張 bundle を spawn のたびに読み直して digest を再検証する。実行ファイルは検証しない(差し替えたビルドにはこの検査が信用する digest が無い)ため、その旨が `official artifact and bundle verified` 項目の butし書きに出る。製品側の起動時検証 (`src/managed-pi/verify.ts`) は変更しない。
 
-`--inputs` は `build-managed-pi-inputs.ts` の出力ディレクトリを渡す。bundle と、その digest を記録した manifest が 1 回のビルドからそろうので、`--bundle` のように別々の場所を指して取り違える余地が無い。併用しない限り `--bundle-version` は manifest の `extension.version` から決まり、`--artifact-root` には公式 tarball だけを置いておけばよく、staging 自身の `manifest.json` は読まない。
+`--inputs` は `build-managed-pi-inputs.ts` の出力ディレクトリを渡す。bundle と、その digest を記録した manifest が 1 回のビルドからそろうので、`--bundle` のように別々の場所を指して取り違える余地が無い。併用しない限り `--bundle-version` は manifest の `extension.version` から決まり、`--artifact-root` には公式の npm tarball (`pi-node-modules.tar.gz`) と同梱 Bun (`bun.tgz`) を置いておけばよく、staging 自身の `manifest.json` は読まない。
 
 - `--mode` は `official`(既定)か `fixture`。`--host` を渡すと mode は `substituted` になる。全結果に `mode` が付き、ラベルは official が `official`、fixture が `fixture-only`、代用ホストが `substituted-host`。fixture の成功も代用ホストの成功も、公式 Pi の互換性成立の根拠にはしない。代用ホストで測ったものは evidence に `substitutedHost`(label・実行ファイル・package dir・bundle・pi バージョン)として残り、要約にもその旨を 2 行出す。
-- `fixture` でも `--bundle` を受け付ける。指定すると、インストール済み set の Pi をそのままで、拡張だけを入れ替えた set を作業ルートの中に作って測る(既定はインストール済み set そのままなので、作業ツリーの変更は測らない)。set は製品の `verifyManagedSet` を通すため、起動できない set は項目の実行前に落ちる。Pi 側はコピーであって link ではない。`verifyManagedSet` は Pi ディレクトリの overlay package.json を見て、無ければ作るため、link にするとユーザーのインストール済み set まで書き換えうる。公式 tarball はコピーしない(fixture 経路は展開済みツリーを起動するだけ)。
-- `official` では `--artifact-root`(公式 tarball を置いたステージング領域)、拡張 bundle(`--inputs` か `--bundle`)、`--commit`(対象 commit)が必須。bundle は manifest が `extension.artifact.sha256` で記録したものと一致しなければ測定しない。manifest の `pi.artifact.sha256` が製品の信頼基準 `MANAGED_PI_FIRST_ARTIFACT_SHA256` と一致しない場合、結果を書かず非ゼロで終了する。
+- `fixture` でも `--bundle` を受け付ける。指定すると、インストール済み set の Pi をそのままで、拡張だけを入れ替えた set を作業ルートの中に作って測る(既定はインストール済み set そのままなので、作業ツリーの変更は測らない)。set は製品の `verifyManagedSet` を通すため、起動できない set は項目の実行前に落ちる。Pi 側はコピーであって link ではない。`verifyManagedSet` は npm package root の overlay package.json を見て、無ければ作るため、link にするとユーザーのインストール済み set まで書き換えうる。公式 tarball はコピーしない(fixture 経路は展開済みツリーを起動するだけ)。
+- `official` では `--artifact-root`(公式の npm tarball と同梱 Bun を置いたステージング領域)、拡張 bundle(`--inputs` か `--bundle`)、`--commit`(対象 commit)が必須。公式モードは検証済みの同梱 Bun (`<artifact-root>/bun`) で npm エントリーポイント (`pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`) を起動し、ランナー自身の Bun へ fallback しない。bundle は manifest が `extension.artifact.sha256` で記録したものと一致しなければ測定しない。manifest の `pi.artifact.sha256` が、測定入力とは独立して確認した対象リリースまたは承認済みビルドの値と一致しない場合、結果を書かず非ゼロで終了する (manifest と tarball の両方を非公式の組に差し替えても拒否する)。起動直前に同梱 Bun の版と Pi エントリーポイントを manifest と照合し、一致した場合にだけ起動する。
 - ランナーは一時 HOME、一時 agent dir、一時作業ディレクトリを用意し、製品の `resolveManagedAgentPaths` / `ensureManagedAgentDir` で隔離 agent dir を解決する。実 `~/.spirits/agent` などのユーザーデータは読み書きせず、PATH 上の `pi` も使わない。
 - 結果は JSON と、その隣に `managed-pi-compat-result.md` の要約を出力する。通常実行でリポジトリの `docs/` を書き換えない。
 - 保存前に API キー・トークン・proxy 認証をマスクする。

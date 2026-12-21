@@ -6,7 +6,8 @@ import { classifyManagedPiArgs } from "../src/managed-pi/classify.ts";
 import { runManagedCommand } from "../src/managed-pi/command.ts";
 import { installManagedSet } from "../src/managed-pi/install.ts";
 import { launchManagedPi } from "../src/managed-pi/launch.ts";
-import { readCurrentSet } from "../src/managed-pi/layout.ts";
+import { hostExecutablePath } from "../src/managed-pi/host.ts";
+import { readCurrentSet, managedBunPath } from "../src/managed-pi/layout.ts";
 import { repairManagedSet } from "../src/managed-pi/repair.ts";
 import { updateManagedSet } from "../src/managed-pi/update.ts";
 import { classifyUpdateArgs } from "../src/update/classify.ts";
@@ -54,7 +55,7 @@ test("managed commands leave the existing agent fixture unchanged", async () => 
 	await installManagedSet({ root: fixture.root, manifest: fixture.manifest, fetch, timeoutMs: 3000 });
 	await updateManagedSet({ root: fixture.root, manifest: fixture.manifest, fetch, timeoutMs: 3000 });
 	await repairManagedSet({ root: fixture.root, setId: fixture.manifest.setId, fetch, timeoutMs: 3000 });
-	await runManagedCommand({ root: fixture.root, action: { kind: "help" }, env: {}, fetch, home, version: "0.1.0", io: silent });
+	await runManagedCommand({ root: fixture.root, action: { kind: "help" }, env: {}, fetch, home, version: "0.1.0", compiled: true, io: silent });
 	// Version and the plain launch go through the production spawner (`spawnManagedProcess`), not a
 	// seam, so the test exercises the same child-process path the wrapper uses.
 	for (const args of [["--version"], []]) {
@@ -77,7 +78,6 @@ test("install, update, launch, and the compatibility runner complete on a fixtur
 	const first = await makeManagedFixture({ piScript: FAKE_RPC_PI_SCRIPT });
 	const second = await makeManagedFixture({
 		piScript: FAKE_RPC_PI_SCRIPT,
-		setId: "pi-1.5.0-update",
 		extensionBody: "export default function updated() {}\n",
 	});
 	fixtures.push(first, second);
@@ -100,7 +100,13 @@ test("install, update, launch, and the compatibility runner complete on a fixtur
 		io: silent,
 	});
 	expect(launched).toEqual({ exitCode: 0, launched: true });
-	expect(command[0]).toBe(join(first.root, "current", "pi", "pi"));
+	expect(command.slice(0, 5)).toEqual([
+		managedBunPath(first.root, second.manifest.setId),
+		"--no-env-file",
+		`--config=${join(first.root, "current", "bunfig.toml")}`,
+		"run",
+		hostExecutablePath(join(first.root, "current")),
+	]);
 
 	const outDir = await mkdtemp(join(tmpdir(), "spirits-managed-integration-result-"));
 	try {

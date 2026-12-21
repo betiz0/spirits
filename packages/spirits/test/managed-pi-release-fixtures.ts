@@ -13,7 +13,7 @@ import { MANAGED_PI_EXTENSION_ASSET_NAME, MANAGED_PI_MANIFEST_ASSET_NAME } from 
 import { managedRoot } from "../src/managed-pi/layout.ts";
 import { firstSupportedManifest, type ManagedManifest } from "../src/managed-pi/manifest.ts";
 import { createOverlayPackageJson, sha256Hex } from "../src/managed-pi/overlay.ts";
-import { OFFICIAL_PACKAGE } from "./managed-pi-fixtures.ts";
+import { NPM_PACKAGE_NAME, OFFICIAL_PACKAGE } from "./managed-pi-fixtures.ts";
 
 /** The stand-in Pi records its arguments and the environment entries that decide storage. */
 const RECORDING_PI_SCRIPT = `#!/bin/sh
@@ -52,20 +52,28 @@ const managedReleaseFixtures: Array<{ stop(): Promise<void> }> = [];
 
 export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): Promise<ReleaseFixture> {
 	const work = await mkdtemp(join(tmpdir(), "spirits-default-route-"));
-	const source = join(work, "source", "pi");
-	await mkdir(source, { recursive: true });
-	await writeFile(join(source, "package.json"), OFFICIAL_PACKAGE);
-	await writeFile(join(source, "pi"), RECORDING_PI_SCRIPT);
-	await chmod(join(source, "pi"), 0o755);
+	// The npm tree the release builds: `pi/package.json` and `pi/pi` beside `pi/node_modules/`.
+	const source = join(work, "source");
+	const piDir = join(source, "pi");
+	const packageDir = join(piDir, "node_modules", NPM_PACKAGE_NAME);
+	await mkdir(join(packageDir, "dist", "bundle"), { recursive: true });
+	await writeFile(join(piDir, "package.json"), OFFICIAL_PACKAGE);
+	await writeFile(join(piDir, "pi"), RECORDING_PI_SCRIPT);
+	await chmod(join(piDir, "pi"), 0o755);
+	await writeFile(join(packageDir, "package.json"), OFFICIAL_PACKAGE);
+	await writeFile(join(packageDir, "dist", "bundle", "cli.js"), RECORDING_PI_SCRIPT);
 	const archive = join(work, "pi.tar.gz");
-	const tar = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", join(work, "source"), "."] });
+	const tar = Bun.spawnSync({ cmd: ["tar", "-czf", archive, "-C", source, "pi"] });
 	if (tar.exitCode !== 0) throw new Error(tar.stderr.toString());
 	const archiveBytes = new Uint8Array(await Bun.file(archive).arrayBuffer());
 	// Local stand-in for the npm Bun tarball, so the default route and repair never fetch from the
 	// real registry.
 	const bunBin = join(work, "source-bun", "package", "bin");
 	await mkdir(bunBin, { recursive: true });
-	await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho bundled-bun \"$@\"\n");
+	// The bundled Bun, faked: the managed launch starts the host as `bun --no-env-file
+	// --config=<set>/bunfig.toml run <entry>`, so the fixture drops the runtime flags and execs the
+	// entry point directly. The recording host then runs without a real Bun.
+	await writeFile(join(bunBin, "bun"), '#!/bin/sh\n# bundled-bun fixture: drop the managed launch runtime flags and exec the host entry point.\nshift 3\nexec "$@"\n');
 	const bunArchive = join(work, "bun.tgz");
 	const bunTar = Bun.spawnSync({ cmd: ["tar", "-czf", bunArchive, "-C", join(work, "source-bun"), "."] });
 	if (bunTar.exitCode !== 0) throw new Error(bunTar.stderr.toString());
@@ -82,24 +90,22 @@ export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): P
 				return new Response(`${JSON.stringify(manifest, null, "\t")}\n`);
 			}
 			if (path.endsWith("/pi.tar.gz")) return new Response(archiveBytes);
+			if (path.endsWith("/pi.tar.gz.sha256")) return new Response(`${sha256Hex(archiveBytes)}  pi.tar.gz\n`);
 			if (path.endsWith("/bun.tgz")) return new Response(bunArchiveBytes);
+			if (path.endsWith("/bun.tgz.sha256")) return new Response(`${sha256Hex(bunArchiveBytes)}  bun.tgz\n`);
 			if (path.endsWith("/spirits-managed-pi-extension.js")) return new Response(EXTENSION_BODY);
 			return new Response("not found", { status: 404 });
 		},
 	});
 	const baseUrl = `http://127.0.0.1:${server.port}`;
-	const base = firstSupportedManifest({
-		version: "0.1.0",
-		url: `${baseUrl}/spirits-managed-pi-extension.js`,
-		sha256: sha256Hex(EXTENSION_BODY),
-	});
+	const base = firstSupportedManifest(
+		{ version: "0.1.0", url: `${baseUrl}/spirits-managed-pi-extension.js`, sha256: sha256Hex(EXTENSION_BODY) },
+		{ url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) },
+		{ url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
+		{ version: "1.10.0-spirits.1", sha256: overlay.sha256 },
+	);
 	const manifest: ManagedManifest = {
 		...base,
-		pi: { version: base.pi.version, artifact: { url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) } },
-		bun: {
-			version: base.bun.version,
-			artifact: { url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
-		},
 		extension: options.relativeExtensionUrl
 			? {
 					...base.extension,
@@ -109,7 +115,6 @@ export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): P
 					},
 				}
 				: base.extension,
-		overlay: { ...base.overlay, sha256: overlay.sha256 },
 	};
 	managedReleaseFixtures.push({
 		stop: async () => {

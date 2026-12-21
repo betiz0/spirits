@@ -95,6 +95,7 @@ export async function runManagedStartup(options: ManagedStartupOptions): Promise
 		fetch: options.fetch,
 		home: options.home,
 		version: options.version,
+		compiled: options.compiled,
 	};
 	if (options.cwd !== undefined) command.cwd = options.cwd;
 	if (options.io !== undefined) command.io = options.io;

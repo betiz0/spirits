@@ -142,8 +142,10 @@ export interface CompatEvidence {
 	};
 	/** Official artifact tarball SHA256. */
 	artifactSha256?: string;
-	/** SHA256 of the extracted official executable. */
+	/** SHA256 of the extracted official entry point. */
 	executableSha256?: string;
+	/** Version the bundled Bun reported, matched against the manifest before the first spawn. */
+	bunVersion?: string;
 	/** Target-commit extension bundle version. */
 	bundleVersion?: string;
 	/** Target-commit extension bundle SHA256. */

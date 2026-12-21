@@ -9,7 +9,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { MANAGED_PI_PLATFORM, PINNED_PI } from "../constants.ts";
+import { MANAGED_PI_PLATFORM, managedSetId, PINNED_PI } from "../constants.ts";
 
 /** One downloadable artifact with its expected SHA256. */
 export interface ManagedArtifact {
@@ -94,29 +94,8 @@ export class ManagedManifestError extends Error {
 	}
 }
 
-/** Release download origin of the pinned official Pi artifact. */
-const PINNED_PI_RELEASE_ORIGIN = "https://github.com/earendil-works/pi/releases/download";
-
-/** Origin npm serves package tarballs from. */
-const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
-
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const SET_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
-
-/** Download URL of the pinned official Pi artifact. */
-function pinnedPiArtifactUrl(): string {
-	return `${PINNED_PI_RELEASE_ORIGIN}/v${PINNED_PI.version}/${PINNED_PI.artifactName}`;
-}
-
-/**
- * Download URL of the pinned Bun tarball, derived the way {@link pinnedPiArtifactUrl} derives the
- * host's from its release: registry origin, the scoped package name, and the unscoped file name npm
- * publishes the tarball under (`@oven/bun-linux-x64` → `bun-linux-x64-<version>.tgz`).
- */
-function pinnedBunArtifactUrl(): string {
-	const unscoped = PINNED_PI.bunNpmPackage.replace(/^@[^/]+\//, "");
-	return `${NPM_REGISTRY_ORIGIN}/${PINNED_PI.bunNpmPackage}/-/${unscoped}-${PINNED_PI.bunVersion}.tgz`;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -286,23 +265,30 @@ export async function loadManagedManifest(path: string): Promise<StoredManagedMa
 }
 
 /**
- * The supported set, built from `PINNED_PI` (the pinned Pi version, Linux x64 today). The version is
- * never written here, so a host bump cannot leave this note behind.
+ * The supported set, built from `PINNED_PI` and the artifacts the release build computed. The Pi
+ * npm tree, the bundled Bun tarball, and the identity overlay `package.json` are built by the release
+ * from the pinned host version, so their URLs and digests arrive as parameters; this manifest is
+ * their trust root, the same way the extension bundle's SHA256 already is (design D1 of
+ * `run-pi-from-npm-on-bundled-bun`).
  *
  * The extension checksum is filled in by `scripts/build-managed-pi-inputs.ts`; this function is the
  * code-level description of the host and overlay half so tests and docs can refer to it.
  */
-export function firstSupportedManifest(extension: { url: string; sha256: string; version: string }): ManagedManifest {
+export function firstSupportedManifest(
+	extension: { url: string; sha256: string; version: string },
+	piArtifact: ManagedArtifact,
+	bunArtifact: ManagedArtifact,
+	overlay: ManagedOverlay,
+): ManagedManifest {
 	return parseManagedManifest({
 		schemaVersion: 1,
-		setId: `pi-${PINNED_PI.version}`,
+		// The npm tree is a different host than the compiled binary, so the id differs from the
+		// compiled-binary set id a launcher built before this change installed (design D5).
+		setId: managedSetId(),
 		platform: MANAGED_PI_PLATFORM,
 		pi: {
 			version: PINNED_PI.version,
-			artifact: {
-				url: pinnedPiArtifactUrl(),
-				sha256: PINNED_PI.artifactSha256,
-			},
+			artifact: piArtifact,
 		},
 		extension: {
 			version: extension.version,
@@ -310,11 +296,11 @@ export function firstSupportedManifest(extension: { url: string; sha256: string;
 		},
 		bun: {
 			version: PINNED_PI.bunVersion,
-			artifact: { url: pinnedBunArtifactUrl(), sha256: PINNED_PI.bunArtifactSha256 },
+			artifact: bunArtifact,
 		},
 		overlay: {
-			version: PINNED_PI.overlayVersion,
-			sha256: PINNED_PI.overlaySha256,
+			version: overlay.version,
+			sha256: overlay.sha256,
 		},
 		assets: [],
 	});

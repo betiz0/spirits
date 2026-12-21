@@ -30,8 +30,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # No Pi build step: the host is the pinned official artifact, so a release needs nothing but
-      # the launcher, the extension bundle and the compatibility theme assets.
+      # The host is the pinned official npm tree, assembled in the managed-inputs step below, so a
+      # release needs nothing but the launcher, the extension bundle and the compatibility theme assets.
       - name: Test spirits
         run: |
           set -euo pipefail
@@ -51,6 +51,9 @@ jobs:
           set -euo pipefail
           bun scripts/build-binaries.ts --version "${GITHUB_REF_NAME#spirits-v}"
 
+      # Build the managed inputs: the extension bundle and its manifest, plus the npm Pi tree
+      # (`pi-node-modules.tar.gz`) and the bundled Bun (`bun.tgz`) the manifest pins. The Pi tree is
+      # assembled once here from the official installer's lockfile, so the user's machine runs no npm.
       - name: Build managed Pi inputs
         run: |
           set -euo pipefail
@@ -77,12 +80,17 @@ jobs:
           test -f dist/spirits-managed-pi-extension.js.sha256
           test -f dist/spirits-managed-pi-manifest.json
           test -f dist/spirits-managed-pi-manifest.json.sha256
+          test -f dist/pi-node-modules.tar.gz
+          test -f dist/pi-node-modules.tar.gz.sha256
+          test -f dist/bun.tgz
+          test -f dist/bun.tgz.sha256
 
       - name: Smoke test
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c spirits-linux-x64.sha256)
           (cd dist/theme && sha256sum -c dark.json.sha256 && sha256sum -c light.json.sha256)
+          (cd dist && sha256sum -c pi-node-modules.tar.gz.sha256 && sha256sum -c bun.tgz.sha256)
           version="${GITHUB_REF_NAME#spirits-v}"
           first_line=$(dist/spirits-linux-x64 --version | head -n 1)
           case "$first_line" in
@@ -116,6 +124,10 @@ jobs:
             dist/spirits-managed-pi-extension.js.sha256 \
             dist/spirits-managed-pi-manifest.json \
             dist/spirits-managed-pi-manifest.json.sha256 \
+            dist/pi-node-modules.tar.gz \
+            dist/pi-node-modules.tar.gz.sha256 \
+            dist/bun.tgz \
+            dist/bun.tgz.sha256 \
             --title "spirits ${version}" \
             --notes "Embedded Bun: ${bun_version}" \
             "${prerelease_args[@]}"

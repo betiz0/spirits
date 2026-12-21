@@ -57,9 +57,10 @@ test("art colour tokens come from the header's own list", () => {
 test("theme colours resolve through the vars indirection", async () => {
 	const packageDir = await mkdtemp(join(tmpdir(), "spirits-theme-"));
 	try {
-		await mkdir(join(packageDir, "theme"), { recursive: true });
+		// The npm package the run launches carries its themes under dist/modes/interactive/theme/.
+		await mkdir(join(packageDir, "dist", "modes", "interactive", "theme"), { recursive: true });
 		await writeFile(
-			join(packageDir, "theme", "dark.json"),
+			join(packageDir, "dist", "modes", "interactive", "theme", "dark.json"),
 			JSON.stringify({ vars: { violet: "okhsl(295 50% 67%)", muted: "okhsl(229 6% 67%)" }, colors: { border: "okhsl(231 57% 65%)", accent: "violet", dim: "okhsl(229 8% 56%)", muted: "muted" } }),
 		);
 		const themes = observeThemeArtColours(packageDir, readArtColorTokens(HEADER_SOURCE));

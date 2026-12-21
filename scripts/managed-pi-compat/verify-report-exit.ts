@@ -39,7 +39,7 @@ import { computeManagedEnv } from "../../packages/spirits/src/managed-pi/environ
 import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-pi/layout.ts";
 import type { FakeReply } from "./fake-provider.ts";
 import { startFakeProvider } from "./fake-provider.ts";
-import { stageFixtureBundle } from "./fixture-bundle.ts";
+import { stagedLaunchCommand, stageFixtureBundle } from "./fixture-bundle.ts";
 import { createCompatRunner } from "./runner.ts";
 
 /** The answer the stopped run leaves behind, which the auto-save must file whole. */
@@ -205,7 +205,7 @@ async function runCase(spec: CaseSpec, inputs: string): Promise<CaseResult> {
 
 	const child = Bun.spawn(
 		[
-			staged.set.piExecutable,
+			...stagedLaunchCommand(staged.set),
 			"--mode",
 			"rpc",
 			"--no-session",

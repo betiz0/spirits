@@ -28,7 +28,7 @@ import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-
 import { sha256Hex } from "../../packages/spirits/src/managed-pi/overlay.ts";
 import { SUMMARIZATION_MARKERS } from "./clear-boundary.ts";
 import { type FakeProviderRequest, startFakeProvider } from "./fake-provider.ts";
-import { stageFixtureBundle } from "./fixture-bundle.ts";
+import { stagedLaunchCommand, stageFixtureBundle } from "./fixture-bundle.ts";
 import { FITGATE_HANDLED_MARKER, FITGATE_TEMPLATE_MARKER, FITGATE_WAIT_MARKER } from "./fixtures/fit-gate-probe.ts";
 import type { RpcProbeResult, RpcRecord, RpcRequest, RpcStep } from "./rpc.ts";
 import { runStagedRpcProbe } from "./rpc.ts";
@@ -211,7 +211,7 @@ async function main(): Promise<number> {
 		bundle: bundlePath,
 		workRoot: runner.workRoot,
 	});
-	const managedPi = staged.set.piExecutable;
+	const managedCommand = stagedLaunchCommand(staged.set);
 	const packageDir = staged.set.packageDir;
 
 	/** Launch options every scenario repeats through the same probe and provider fixture. */
@@ -227,7 +227,7 @@ async function main(): Promise<number> {
 		});
 		return {
 			command: [
-				managedPi,
+				...managedCommand,
 				"--mode",
 				"rpc",
 				"--no-session",

@@ -6,9 +6,17 @@ import { ChildSupervisor } from "../src/repl/supervisor.ts";
 import { createBuiltinHostFns } from "../src/repl/hostfns.ts";
 import { HostFnRegistry } from "../src/repl/registry.ts";
 import { makeToolContext } from "./support.ts";
-import { MANAGED_PI_EXTENSION_ASSET_NAME, MANAGED_PI_MANIFEST_ASSET_NAME, PINNED_PI, RELEASE_ARTIFACT_NAME, THEME_ASSET_NAMES } from "../src/constants.ts";
+import {
+	MANAGED_PI_BUN_ASSET_NAME,
+	MANAGED_PI_EXTENSION_ASSET_NAME,
+	MANAGED_PI_MANIFEST_ASSET_NAME,
+	MANAGED_PI_PI_ASSET_NAME,
+	PINNED_PI,
+	RELEASE_ARTIFACT_NAME,
+	THEME_ASSET_NAMES,
+} from "../src/constants.ts";
 import { firstSupportedManifest } from "../src/managed-pi/manifest.ts";
-import { sha256Hex } from "../src/managed-pi/overlay.ts";
+import { createOverlayPackageJson, sha256Hex } from "../src/managed-pi/overlay.ts";
 import {
 	assertSelfContainedChildBody,
 	buildChildBody,
@@ -17,10 +25,38 @@ import {
 } from "../../../scripts/build-managed-pi-inputs.ts";
 import { checkManagedBundleVersion } from "../../../scripts/check-managed-pi-bundle-version.ts";
 
+/** The npm package's metadata, the identity overlay's source (design D4). */
+const NPM_PACKAGE_JSON = `${JSON.stringify(
+	{ name: "@earendil-works/pi-coding-agent", version: PINNED_PI.version, piConfig: { configDir: ".pi" } },
+	null,
+	"\t",
+)}\n`;
+
+/**
+ * The two tarballs the manifest pins, as a build input.
+ *
+ * They stand in for the artifacts `buildPiNpmArtifact` and `buildBunArtifact` produce, so the bundle
+ * build is measured without a registry. They live in their own directory because the build's output
+ * directory is what the release attaches.
+ */
+async function buildFixtureArtifacts(dir: string): Promise<{
+	piTarballPath: string;
+	bunTarballPath: string;
+	packageJson: string;
+}> {
+	const inputs = join(dir, "inputs");
+	await mkdir(inputs, { recursive: true });
+	const piTarballPath = join(inputs, MANAGED_PI_PI_ASSET_NAME);
+	const bunTarballPath = join(inputs, MANAGED_PI_BUN_ASSET_NAME);
+	await writeFile(piTarballPath, "fixture pi npm tree");
+	await writeFile(bunTarballPath, "fixture bun tarball");
+	return { piTarballPath, bunTarballPath, packageJson: NPM_PACKAGE_JSON };
+}
+
 test("build inputs include manifest and bundle checksums", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-"));
 	try {
-		const result = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const result = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...(await buildFixtureArtifacts(dir)) });
 		expect(result.bundlePath).toBe(join(dir, MANAGED_PI_EXTENSION_ASSET_NAME));
 		expect(result.manifestPath).toBe(join(dir, MANAGED_PI_MANIFEST_ASSET_NAME));
 		expect(result.manifest.extension.artifact.sha256).toBe(sha256Hex(await readFile(result.bundlePath, "utf8")));
@@ -37,6 +73,38 @@ test("build inputs include manifest and bundle checksums", async () => {
 	}
 }, 30_000);
 
+// The manifest is the trust root of the release-computed artifacts (design D1): the digests it records
+// are the ones the build read from the tarballs it was handed, and the overlay digest comes from the
+// npm package's own package.json. A manifest that named anything else would install a set nothing
+// measured.
+test("the built manifest records the digests of the build inputs", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-inputs-"));
+	try {
+		const inputs = await buildFixtureArtifacts(dir);
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...inputs });
+		expect(built.manifest.pi.artifact).toEqual({
+			url: MANAGED_PI_PI_ASSET_NAME,
+			sha256: sha256Hex(await readFile(inputs.piTarballPath)),
+		});
+		expect(built.manifest.bun.artifact).toEqual({
+			url: MANAGED_PI_BUN_ASSET_NAME,
+			sha256: sha256Hex(await readFile(inputs.bunTarballPath)),
+		});
+		expect(built.manifest.overlay.sha256).toBe(createOverlayPackageJson(inputs.packageJson).sha256);
+		expect(built.manifest.overlay.version).toBe(`${PINNED_PI.version}-spirits.1`);
+		const written = JSON.parse(await readFile(built.manifestPath, "utf8")) as {
+			pi: { artifact: { sha256: string } };
+			bun: { artifact: { sha256: string } };
+			overlay: { sha256: string };
+		};
+		expect(written.pi.artifact.sha256).toBe(built.manifest.pi.artifact.sha256);
+		expect(written.bun.artifact.sha256).toBe(built.manifest.bun.artifact.sha256);
+		expect(written.overlay.sha256).toBe(built.manifest.overlay.sha256);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 30_000);
+
 // The panel imports `SettingsList` and `SelectList` from pi-tui. The managed Pi already loaded both,
 // and a bundle that carried its own copy would draw a list whose theme and key handling belong to a
 // different module instance than the host's. Externalizing is what keeps them the same instance, and a
@@ -44,7 +112,7 @@ test("build inputs include manifest and bundle checksums", async () => {
 test("keeps pi-tui external", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-tui-"));
 	try {
-		const result = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const result = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...(await buildFixtureArtifacts(dir)) });
 		const bundle = await readFile(result.bundlePath, "utf8");
 
 		// The host package is named as an import rather than a bundled module.
@@ -65,7 +133,11 @@ test("keeps pi-tui external", async () => {
 test("the bundle embeds the version the manifest records", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-version-"));
 	try {
-		const result = await buildManagedInputs({ version: "9.9.9-test", outDir: dir });
+		const result = await buildManagedInputs({
+			version: "9.9.9-test",
+			outDir: dir,
+			...(await buildFixtureArtifacts(dir)),
+		});
 		const bundle = await readFile(result.bundlePath, "utf8");
 		expect(result.manifest.extension.version).toBe("9.9.9-test");
 		// A define that did not apply leaves the bare identifier behind and the bundle falls back to
@@ -88,7 +160,7 @@ test("the bundle embeds the version the manifest records", async () => {
 test("the bundle carries the paste builder's body, not only its name", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-paste-"));
 	try {
-		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...(await buildFixtureArtifacts(dir)) });
 		const bundle = await readFile(built.bundlePath, "utf8");
 
 		// `fenceFor`'s own arithmetic: one longer than the longest backtick run, never below the floor the
@@ -116,7 +188,7 @@ test("the bundle carries the paste builder's body, not only its name", async () 
 test("the bundle carries the review paste builder's body, not only its name", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-review-paste-"));
 	try {
-		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...(await buildFixtureArtifacts(dir)) });
 		const bundle = await readFile(built.bundlePath, "utf8");
 
 		// The wiring check `reviewForm` does on the template it is handed.
@@ -130,23 +202,19 @@ test("the bundle carries the review paste builder's body, not only its name", as
 }, 60_000);
 
 // The release manifest is what an install fetches the pinned Bun from, and the build script reaches it
-// only through `firstSupportedManifest`. The written file must carry the same pinned version and digest
-// `PINNED_PI` names (task 1.3), or the release would install a runtime nothing pinned.
+// only through `firstSupportedManifest`. The written file must carry the same pinned version and the
+// digest of the tarball the build was handed, or the release would install a runtime nothing pinned.
 test("the built manifest carries the pinned bun member", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-bun-"));
 	try {
-		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const inputs = await buildFixtureArtifacts(dir);
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...inputs });
 		const written = JSON.parse(await readFile(built.manifestPath, "utf8")) as {
 			bun?: { version?: string; artifact?: { url?: string; sha256?: string } };
 		};
 		expect(written.bun?.version).toBe(PINNED_PI.bunVersion);
-		expect(written.bun?.artifact?.sha256).toBe(PINNED_PI.bunArtifactSha256);
-		const reference = firstSupportedManifest({
-			version: "9.9.9",
-			url: MANAGED_PI_EXTENSION_ASSET_NAME,
-			sha256: "0".repeat(64),
-		});
-		expect(built.manifest.bun).toEqual(reference.bun);
+		expect(written.bun?.artifact?.sha256).toBe(sha256Hex(await readFile(inputs.bunTarballPath)));
+		expect(written.bun?.artifact?.url).toBe(MANAGED_PI_BUN_ASSET_NAME);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
@@ -154,11 +222,12 @@ test("the built manifest carries the pinned bun member", async () => {
 
 test("the version check rejects a bundle built for another version", () => {
 	const bundle = `const version = "0.7.0"; export const line = () => version;`;
-	const manifest = firstSupportedManifest({
-		version: "0.7.0",
-		url: "spirits-managed-pi-extension.js",
-		sha256: "0".repeat(64),
-	});
+	const manifest = firstSupportedManifest(
+		{ version: "0.7.0", url: "spirits-managed-pi-extension.js", sha256: "0".repeat(64) },
+		{ url: MANAGED_PI_PI_ASSET_NAME, sha256: "1".repeat(64) },
+		{ url: MANAGED_PI_BUN_ASSET_NAME, sha256: "2".repeat(64) },
+		{ version: "0.7.0-spirits.1", sha256: "3".repeat(64) },
+	);
 	expect(checkManagedBundleVersion(bundle, manifest, "0.7.0").ok).toBe(true);
 	const mismatch = checkManagedBundleVersion(bundle, manifest, "0.8.0");
 	expect(mismatch.ok).toBe(false);
@@ -180,18 +249,25 @@ test("the version check rejects a bundle built for another version", () => {
 test("the bundle carries the cell child body, and the body runs alone", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-managed-build-child-"));
 	try {
-		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		const built = await buildManagedInputs({ version: "9.9.9", outDir: dir, ...(await buildFixtureArtifacts(dir)) });
 		const bundle = await readFile(built.bundlePath, "utf8");
 		expect(built.childBody.length).toBeGreaterThan(1000);
 		// The marker is the build script's own constant: the check and the build cannot drift apart.
 		expect(bundle).toContain(CHILD_BODY_MARKER);
-		// No second asset: the directory holds the bundle, the manifest, and their checksums only.
-		expect((await readdir(dir)).sort()).toEqual([
-			`${MANAGED_PI_EXTENSION_ASSET_NAME}.sha256`,
-			MANAGED_PI_EXTENSION_ASSET_NAME,
-			`${MANAGED_PI_MANIFEST_ASSET_NAME}.sha256`,
-			MANAGED_PI_MANIFEST_ASSET_NAME,
-		].sort());
+		// No second asset: the build's own outputs are the bundle, the manifest, and their checksums. The
+		// tarballs are inputs here, so they sit in their own directory and do not count.
+		const files = (await readdir(dir, { withFileTypes: true }))
+			.filter((entry) => entry.isFile())
+			.map((entry) => entry.name)
+			.sort();
+		expect(files).toEqual(
+			[
+				`${MANAGED_PI_EXTENSION_ASSET_NAME}.sha256`,
+				MANAGED_PI_EXTENSION_ASSET_NAME,
+				`${MANAGED_PI_MANIFEST_ASSET_NAME}.sha256`,
+				MANAGED_PI_MANIFEST_ASSET_NAME,
+			].sort(),
+		);
 
 		// The body a build produced is what a child runs. This is the one check that the text is complete:
 		// a body with a dangling import starts and fails, and only running it says so.
@@ -240,7 +316,7 @@ test("build inputs preserve existing release assets", async () => {
 		await writeFile(join(dir, RELEASE_ARTIFACT_NAME), "compiled-binary");
 		await writeFile(join(dir, "theme", "dark.json"), "{}");
 		await writeFile(join(dir, "theme", "light.json"), "{}");
-		await buildManagedInputs({ version: "9.9.9", outDir: dir });
+		await buildManagedInputs({ version: "9.9.9", outDir: dir, ...(await buildFixtureArtifacts(dir)) });
 		expect(await readFile(join(dir, RELEASE_ARTIFACT_NAME), "utf8")).toBe("compiled-binary");
 		expect(await readFile(join(dir, "theme", "dark.json"), "utf8")).toBe("{}");
 		expect(await readFile(join(dir, "theme", "light.json"), "utf8")).toBe("{}");
@@ -258,7 +334,13 @@ test("release workflow attaches the managed inputs without dropping defaults", a
 		join(import.meta.dir, "..", "..", "..", ".github", "workflows", "spirits-release.yml"),
 		"utf8",
 	);
-	for (const artifact of [MANAGED_PI_EXTENSION_ASSET_NAME, MANAGED_PI_MANIFEST_ASSET_NAME, RELEASE_ARTIFACT_NAME]) {
+	for (const artifact of [
+		MANAGED_PI_EXTENSION_ASSET_NAME,
+		MANAGED_PI_MANIFEST_ASSET_NAME,
+		MANAGED_PI_PI_ASSET_NAME,
+		MANAGED_PI_BUN_ASSET_NAME,
+		RELEASE_ARTIFACT_NAME,
+	]) {
 		expect(workflow).toContain(`dist/${artifact}`);
 	}
 	expect(workflow).toContain("dist/theme/dark.json");

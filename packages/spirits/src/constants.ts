@@ -857,19 +857,17 @@ export const MANAGED_PI_CURRENT_LINK_NAME = "current";
 export const MANAGED_PI_PLATFORM = "linux-x64";
 
 /**
- * The official Pi host this build is pinned to. Updating a host version means editing this object
- * and nothing else, and the steps in `docs/spirits-host-upgrade.md` (type mirror check, bundle and
- * manifest rebuild, official-mode compatibility run) all key off it.
+ * The Pi host this build is pinned to, and the Bun runtime that ships in the same set.
+ * Updating a host version means editing this object and nothing else, and the steps in
+ * `docs/spirits-host-upgrade.md` (type mirror check, npm tree build, manifest rebuild,
+ * official-mode compatibility run) all key off it.
  *
- * `artifactSha256` is the trust root of the downloaded artifact, taken from the release `SHA256SUMS`
- * file. `overlaySha256` is the digest of the generated `package.json` the identity overlay writes
- * into the extracted artifact, so it changes when the artifact's own `package.json` changes.
- *
- * The `bun` fields pin the Bun runtime that ships in the same set, kept beside the host version on
- * purpose (design D2 of `bundle-bun-in-managed-set`): the cell child of the managed route runs on
- * it, and a host bump that moves the runtime is one edit of this object. `bunArtifactSha256` is the
- * SHA256 of the npm tarball, fixed together with a cross-check against the `integrity` (sha512) the
- * registry publishes for the same tarball.
+ * The host artifact and the Bun tarball are built by the release — the Pi member is the npm
+ * dependency tree of {@link version}, and the Bun member is the pinned runtime tarball — so their
+ * URLs and SHA256s are properties of the release build and live in the release manifest, not here.
+ * `firstSupportedManifest()` takes them as parameters, and the manifest is their trust root, the
+ * same way the extension bundle's SHA256 already is (design D1 of `run-pi-from-npm-on-bundled-bun`).
+ * The Bun version and npm package stay here because they are source facts the release build reads.
  */
 export const PINNED_PI = {
 	/** Host version the managed set installs. */
@@ -878,35 +876,37 @@ export const PINNED_PI = {
 	bunVersion: "1.5.0",
 	/** npm package carrying the Bun build for {@link MANAGED_PI_PLATFORM}. */
 	bunNpmPackage: "@oven/bun-linux-x64",
-	/** SHA256 of the npm tarball of {@link bunVersion}, cross-checked against the registry `integrity`. */
-	bunArtifactSha256: "ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6",
-	/** Release asset name of the host artifact for {@link MANAGED_PI_PLATFORM}. */
-	artifactName: "pi-linux-x64.tar.gz",
-	/** SHA256 of the host artifact. */
-	artifactSha256: "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82",
-	/** Overlay version recorded in the manifest for this pinned Pi version. */
-	overlayVersion: "1.10.0-spirits.1",
-	/** SHA256 of the overlay `package.json` generated from the pinned artifact. */
-	overlaySha256: "5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c",
 } as const;
+
+/**
+ * Set id of the managed set this build installs. The Pi member is the npm tree, so the id differs
+ * from the compiled-binary set id a launcher built before this change installed; a compiled launcher
+ * treats any other id as not installed and re-resolves the manifest from its own release (design D5).
+ */
+export function managedSetId(): string {
+	return `pi-npm-${PINNED_PI.version}`;
+}
 
 /** Pinned Pi version, kept as a name for the manifest and the build scripts. */
 export const MANAGED_PI_FIRST_PI_VERSION = PINNED_PI.version;
 
-/** Official Pi release asset for the pinned set. */
-export const MANAGED_PI_FIRST_ARTIFACT_NAME = PINNED_PI.artifactName;
+/** Release asset name of the Pi npm tree tarball (`pi/package.json`, `pi/pi`, `pi/node_modules/`). */
+export const MANAGED_PI_PI_ASSET_NAME = "pi-node-modules.tar.gz";
 
-/** SHA256 of the pinned official Pi artifact. */
-export const MANAGED_PI_FIRST_ARTIFACT_SHA256 = PINNED_PI.artifactSha256;
+/** Release asset name of the bundled Bun tarball, served beside the Pi tarball. */
+export const MANAGED_PI_BUN_ASSET_NAME = "bun.tgz";
 
-/** SHA256 of the overlay package.json generated from the pinned artifact. */
-export const MANAGED_PI_FIRST_OVERLAY_SHA256 = PINNED_PI.overlaySha256;
-
-/** Overlay version recorded for the pinned set. */
-export const MANAGED_PI_FIRST_OVERLAY_VERSION = PINNED_PI.overlayVersion;
+/** Suffix of the `.sha256` sidecar the release attaches beside each tarball. */
+export const MANAGED_PI_SHA256_SUFFIX = ".sha256";
 
 /** Extension bundle release asset name. */
 export const MANAGED_PI_EXTENSION_ASSET_NAME = "spirits-managed-pi-extension.js";
+
+/**
+ * Pi tree directory name inside a release set. Holds the npm tree (`node_modules/`) and the two files
+ * a launcher built before the npm tree touched (`package.json`, `pi`) (design D2).
+ */
+export const MANAGED_PI_SET_PI_DIR_NAME = "pi";
 
 /** Extension bundle file name inside a release set. */
 export const MANAGED_PI_SET_EXTENSION_NAME = "spirits-extension.js";
@@ -919,6 +919,12 @@ export const MANAGED_PI_SET_INSTALLED_STATE_NAME = "installed.json";
 
 /** Bundled Bun executable file name inside a release set. */
 export const MANAGED_PI_SET_BUN_NAME = "bun";
+
+/**
+ * Empty config file placed in the set and passed to the bundled Bun with `--config`, so the user's
+ * project `bunfig.toml` never reaches the Pi process (design D2 of `run-pi-from-npm-on-bundled-bun`).
+ */
+export const MANAGED_PI_SET_BUNFIG_NAME = "bunfig.toml";
 
 /** Manifest release asset name. */
 export const MANAGED_PI_MANIFEST_ASSET_NAME = "spirits-managed-pi-manifest.json";

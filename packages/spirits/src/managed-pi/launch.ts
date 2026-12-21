@@ -7,7 +7,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { MANAGED_PI_SET_EXTENSION_NAME } from "../constants.ts";
+import { MANAGED_PI_SET_BUNFIG_NAME, MANAGED_PI_SET_EXTENSION_NAME, MANAGED_PI_UPDATE_COMMAND } from "../constants.ts";
 import {
 	assertManagedLaunchArgs,
 	ensureManagedAgentDir,
@@ -17,11 +17,16 @@ import {
 import { applyChildEnv, computeManagedEnv, type ManagedEnv } from "./environment.ts";
 import { hostExecutablePath, hostPackageDir, OFFICIAL_PI_HOST, type HostDescriptor } from "./host.ts";
 import { managedCurrentPath, managedRoot, readCurrentSet } from "./layout.ts";
+import { installManagedSetFromRelease } from "./release-assets.ts";
+import { releaseTagForVersion } from "../update/release.ts";
+import type { FetchLike } from "../update/types.ts";
 import {
 	assertSupportedManagedPlatform,
 	managedSetFailureMessage,
 	ManagedSetError,
+	managedSetIsCurrent,
 	verifyManagedSet,
+	type VerifiedManagedSet,
 } from "./verify.ts";
 
 /** Spawn request handed to the test seam. */
@@ -52,6 +57,15 @@ export interface LaunchManagedPiOptions {
 	arch?: string;
 	/** Host the set runs. Defaults to the official Pi. */
 	host?: HostDescriptor;
+	/**
+	 * True for the compiled launcher. Only it knows the release its set comes from, so only it
+	 * migrates a set this build does not install; a source run refuses it with the install guidance
+	 * (design D6).
+	 */
+	compiled?: boolean;
+	/** Version embedded in the running binary; with {@link fetch} it names the release to migrate from. */
+	version?: string;
+	fetch?: FetchLike;
 }
 
 /** Result of a launch attempt. */
@@ -101,7 +115,29 @@ export async function launchManagedPi(options: LaunchManagedPiOptions): Promise<
 	try {
 		const host = options.host ?? OFFICIAL_PI_HOST;
 		const setId = await resolveLaunchSetId(root, options.setId);
-		const verified = await verifyManagedSet(root, setId, host);
+		// The isolated route migrates exactly as the default route does (design D6): a set this build
+		// does not install — another id, or the pre-Bun shape — is reinstalled from the running
+		// binary's own release before the spawn. A set that exists under the right id but fails
+		// verification is left alone and refused below.
+		let verified: VerifiedManagedSet;
+		if (await managedSetIsCurrent(root, setId)) {
+			verified = await verifyManagedSet(root, setId, host);
+		} else if (!options.compiled || options.version === undefined || options.fetch === undefined) {
+			throw new ManagedSetError(
+				`The managed Pi set ${setId} is not the set this launcher runs, and this launch cannot fetch a replacement.\nRun \`${MANAGED_PI_UPDATE_COMMAND}\` to reinstall it.`,
+			);
+		} else {
+			const tag = releaseTagForVersion(options.version);
+			io.out(`The managed Pi set ${setId} does not belong to this launcher. Reinstalling it from ${tag}...`);
+			const installed = await installManagedSetFromRelease({
+				root,
+				tag,
+				env,
+				fetch: options.fetch,
+				io,
+			});
+			verified = await verifyManagedSet(root, installed.setId, host);
+		}
 		assertSupportedManagedPlatform(
 			verified.manifest.platform,
 			options.platform ?? process.platform,
@@ -147,11 +183,11 @@ export interface SpawnManagedSetOptions {
 	/** Host to spawn. Defaults to the official Pi. */
 	host?: HostDescriptor;
 	/**
-	 * The set's bundled Bun, as `verifyManagedSet()` reported it. A set that recorded the Bun digest
-	 * names its `<set>/bun` and its cell children run on it; a legacy set reports nothing and the
-	 * variable is dropped, leaving its cells on the launcher's own Bun (design D10).
+	 * The set's bundled Bun, as `verifyManagedSet()` reported it. It starts the host and the tsrepl
+	 * cell children; a set without the recorded Bun digest is refused before this is read (design D6),
+	 * so every caller that reaches the spawn has one.
 	 */
-	bunExecutable?: string;
+	bunExecutable: string;
 }
 
 /**
@@ -160,8 +196,9 @@ export interface SpawnManagedSetOptions {
  * `current` is used so the launched path is exactly the selected set and a concurrent update cannot
  * leave the wrapper using a path that is no longer current. Every route reaches the host through
  * here, so the command form, the environment sanitize, and the inherited stdio cannot drift apart.
- * The command itself comes from the host descriptor: the executable path and the arguments that
- * load the spirits bundle.
+ * The command itself comes from the host descriptor: the set's bundled Bun, the flags that keep the
+ * user's project `.env` and `bunfig.toml` out, the host entry point, and the arguments that load the
+ * spirits bundle.
  */
 export async function spawnManagedSet(options: SpawnManagedSetOptions): Promise<number> {
 	const host = options.host ?? OFFICIAL_PI_HOST;
@@ -177,7 +214,19 @@ export async function spawnManagedSet(options: SpawnManagedSetOptions): Promise<
 		cellBunPath: options.bunExecutable,
 	}));
 	const bundle = join(currentDir, MANAGED_PI_SET_EXTENSION_NAME);
-	const command = [hostExecutablePath(currentDir, host), ...host.extensionArgs(bundle), ...options.args];
+	// The launch prefix comes from the host descriptor (design D3): the set's bundled Bun, the flags
+	// that keep the user's project `.env` and `bunfig.toml` out, and the host entry point. The
+	// extension arguments and the caller's arguments follow. The empty set `bunfig.toml` is read
+	// through `current`, the same directory the entry point and the bundle are read from.
+	const command = [
+		...host.launchCommand({
+			bun: options.bunExecutable,
+			bunfig: join(currentDir, MANAGED_PI_SET_BUNFIG_NAME),
+			cli: hostExecutablePath(currentDir, host),
+		}),
+		...host.extensionArgs(bundle),
+		...options.args,
+	];
 	const spawn = options.spawn ?? spawnManagedProcess;
 	return await spawn({
 		command,

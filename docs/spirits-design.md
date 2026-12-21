@@ -57,12 +57,12 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 ```
 ┌─────────────────────────────────────────────────────────┐
 │ ~/.spirits/bin/spirits  (起動役、Pi のソースを含まない)   │
-│  ├─ managed の一式を検証 → current/pi/pi を spawn        │
+│  ├─ 一式を検証して同梱 Bun で cli.js を spawn            │
 │  ├─ 環境の既定値 (agent dir、テレメトリ無効化)          │
 │  └─ 自己更新 (実行ファイル → その版の managed 一式)     │
 │        │ -e current/spirits-extension.js                 │
 │        ▼                                                 │
-│ 公式 Pi (managed-pi/current/pi/pi、変更しない)           │
+│ 公式 Pi (current の npm ツリーの cli.js、変更しない)     │
 │  ├─ agent loop / LLM プロバイダ I/F                     │
 │  ├─ TUI / セッション永続化 (JSONL)                       │
 │  └─ Extension API                                        │
@@ -79,7 +79,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 └─────────────────────────────────────────────────────────┘
 ```
 
-配布物は 2 層に分かれる。起動役は `bun build --compile` の単一実行ファイルで、ホストのソースを運ばない。ホストとそのテーマは `~/.spirits/managed-pi` の公式 artifact が提供し、実行ファイルと同じディレクトリには何も置かない。
+配布物は 2 層に分かれる。起動役は `bun build --compile` の単一実行ファイルで、ホストのソースを運ばない。ホストは `~/.spirits/managed-pi/releases/<set-id>/pi/node_modules/` の npm 依存ツリー (`@earendil-works/pi-coding-agent`) が提供し、同じ set の同梱 Bun (`<set>/bun`) で動く。実行ファイルと同じディレクトリには何も置かない。
 
 責務の分離(Prime Agent の設計を踏襲):
 
@@ -198,7 +198,7 @@ import 許可範囲:
 
 製品名・実行環境識別・送信名義を spirits に揃える。対象は CLI 表示、TUI ヘッダ、agent dir、テレメトリ。実装の詳細と代替案は `openspec/changes/add-product-identity/design.md` を参照。
 
-- **identity の overlay**: 起動役は導入済みのホスト package.json に `piConfig.name = "spirits"` を書く (`configDir` 未指定なら `.pi`)。ホスト自身に env で名前を押し付けず、配布物の manifest を overlay することで、ホストが自分で読む identity を spirits に揃える。overlay 後の package.json も検証対象で、壊れた一式は起動しない
+- **identity の overlay**: 起動役は導入済みの npm package root (`<set>/pi/node_modules/@earendil-works/pi-coding-agent/package.json`) に `piConfig.name = "spirits"` を書く (`configDir` 未指定なら `.pi`)。ホスト自身に env で名前を押し付けず、配布物の manifest を overlay することで、ホストが自分で読む identity を spirits に揃える。overlay 後の package.json も検証対象で、壊れた一式は起動しない
 - **設定ディレクトリ**: `CONFIG_DIR_NAME` は `.pi` のまま維持する。project 設定・skills・prompts・extensions は `.pi` から読み、リポジトリの `.pi/` 開発リソースと上流エコシステムの互換を保つ
 - **agent dir**: `ENV_AGENT_DIR` は `APP_NAME` から派生し `SPIRITS_CODING_AGENT_DIR` になる(**BREAKING**: 旧 `PI_CODING_AGENT_DIR` は読まない)。既定は `~/.spirits/agent/` で、env-defaults が未設定時に設定する。設定・認証・セッション・拡張の保存先は変わらない
 - **TUI ヘッダ**: spirits 拡張が `session_start` で `ctx.ui.setHeader` を呼び、最上部から ASCII アート(4 行)・ワードマーク・`resolveSpiritsVersion()` のバージョン・キーヒント・オンボーディング文をこの順で表示する。ASCII アートの本文と行別のテーマトークン割り当ては `colorful-startup-mark` が正本で、ビルトインテーマでは truecolor / 256 色のどちらでも 4 行の解決後の色が互いに異なることが要求される(行の順序は `product-identity`)。`quietStartup: true` 時はヘッダを設定せず、起動ヘルプの展開キーに `setExpanded` で追従する。アート以外の色もテーマトークン(`accent` / `dim` / `muted`)を使う
@@ -250,7 +250,7 @@ OpenSpec ワークフローのうち変更レビューと深い検証の 2 ス�
 spirits は Pi をフォークしない。ホストは公式配布物であり、版の更新は「固定値をそろえて実測し直す」作業である。手順の正本は [`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md)。
 
 1. **変更の置き場所**: 新規コードはすべて `packages/spirits/` 配下。ホストのソース差分は常に 0 で、差し込み点は拡張 API と `piConfig.name` の overlay に限る
-2. **固定値は 3 か所**: devDependencies の型の pin、`PINNED_PI` (版・artifact 名・sha256・overlay 版)、`HostDescriptor` (実行ファイル名・bundle のロード引数・環境変数名・host が第一引数で dispatch するコマンド語)
+2. **固定値は 3 か所**: devDependencies の型の pin、`PINNED_PI` (Pi と Bun の版、Bun の npm パッケージ名)、`HostDescriptor` (package root・エントリーポイント・bundle のロード引数・環境変数名・host が第一引数で dispatch するコマンド語)。Pi の npm ツリーと同梱 Bun の tarball の SHA256、overlay の版と SHA256 はリリースビルドが計算して manifest に記録する (ソースの固定値ではない。`docs/architecture/fixed-value-constants.md`)
 3. **型検査**: devDependencies の公式パッケージの宣言に対する `tsc --noEmit` に一本化する。手写しの型宣言は置かず、必要なら `src/types/host.ts` のように公式 export から derived alias を切る
 4. **検証の順序**: 型の pin → `tsc` → `PINNED_PI` → bundle / manifest 再生成 → 互換性ランナー公式モード → tmux 検証 → `bun test` / `bun run check`。途中で失敗したら中止し、固定値をコミットしない
 5. **lockfile**: root の `bun.lock` 1 本。`bun install --frozen-lockfile --ignore-scripts` で再解決しないことを CI と pre-commit で確認する
@@ -364,7 +364,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     └─ tsconfig.json         拡張と test の型検査 (noEmit)
 ├─ scripts/
 │  ├─ build-binaries.ts        起動役のコンパイル・チェックサム・互換用テーマ資産のコピー
-│  ├─ build-managed-pi-inputs.ts  拡張 bundle と manifest の生成
+│  ├─ build-managed-pi-inputs.ts  Pi の npm tarball・同梱 Bun tarball・拡張 bundle・manifest の生成
 │  ├─ check-managed-pi-bundle-version.ts  manifest と版の突き合わせ
 │  ├─ check-lockfile-commit.mjs  lockfile の gate (pre-commit から呼ばれる)
 │  ├─ free-port.ts             空き TCP ポートを 1 件選んで放す (シェル suite のヘルパ)

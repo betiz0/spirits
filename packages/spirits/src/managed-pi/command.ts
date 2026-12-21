@@ -30,10 +30,16 @@ export interface ManagedCommandOptions {
 	fetch: FetchLike;
 	home: string;
 	/**
-	 * Version embedded in the running binary. `install` and `update` resolve the manifest of
-	 * `spirits-v<version>`, so the set always comes from the release the command runs from.
+	 * Version embedded in the running binary. `install`, `update`, and the launch migration resolve
+	 * the manifest of `spirits-v<version>`, so the set always comes from the release the command runs
+	 * from.
 	 */
 	version: string;
+	/**
+	 * True for the compiled launcher. Only it knows the release its set comes from, so only it
+	 * migrates a set this build does not install (design D6).
+	 */
+	compiled: boolean;
 	cwd?: string;
 	io?: ManagedIo;
 	/** Test-only spawn seam handed to the launch path; production uses the real spawner. */
@@ -164,6 +170,9 @@ export async function runManagedCommand(options: ManagedCommandOptions): Promise
 				cwd: options.cwd,
 				io,
 				spawn: options.spawn,
+				compiled: options.compiled,
+				version: options.version,
+				fetch: options.fetch,
 			});
 			return result.exitCode;
 		}

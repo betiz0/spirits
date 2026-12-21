@@ -2,15 +2,36 @@ import { expect, test } from "bun:test";
 import { applyHostIdentity, hostDescriptor, hostExecutablePath, hostPackageDir, MANIFEST_HOST_KIND_PI, OFFICIAL_PI_HOST, type HostPackageJson } from "../src/managed-pi/host.ts";
 import { ENV_MANAGED_AGENT_DIR, ENV_MANAGED_SESSION_DIR, ENV_PACKAGE_DIR, ENV_SKIP_VERSION_CHECK, ENV_TELEMETRY, SPIRITS_APP_NAME } from "../src/constants.ts";
 
-test("the official Pi descriptor names the host and its paths", () => {
+test("the official Pi descriptor names the npm package root and its entry point", () => {
 	expect(OFFICIAL_PI_HOST.id).toBe("pi");
 	expect(OFFICIAL_PI_HOST.packageName).toBe("@earendil-works/pi-coding-agent");
+	expect(OFFICIAL_PI_HOST.packageDir).toBe("pi/node_modules/@earendil-works/pi-coding-agent");
+	expect(OFFICIAL_PI_HOST.executableName).toBe("dist/bundle/cli.js");
 	expect(hostPackageDir("/home/u/.spirits/managed-pi/current")).toBe(
-		"/home/u/.spirits/managed-pi/current/pi",
+		"/home/u/.spirits/managed-pi/current/pi/node_modules/@earendil-works/pi-coding-agent",
 	);
 	expect(hostExecutablePath("/home/u/.spirits/managed-pi/current")).toBe(
-		"/home/u/.spirits/managed-pi/current/pi/pi",
+		"/home/u/.spirits/managed-pi/current/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
 	);
+});
+
+test("the launch command starts the npm entry point on the bundled Bun", () => {
+	// One prefix for the managed launch, the direct-execution guidance and the compatibility runner,
+	// so the runtime and the isolation flags cannot drift apart.
+	const paths = {
+		bun: "/set/bun",
+		bunfig: "/set/bunfig.toml",
+		cli: "/set/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+	};
+	const command = OFFICIAL_PI_HOST.launchCommand(paths);
+	expect(command[0]).toBe("/set/bun");
+	expect(command).toEqual([
+		"/set/bun",
+		"--no-env-file",
+		"--config=/set/bunfig.toml",
+		"run",
+		paths.cli,
+	]);
 });
 
 test("the official Pi loads the bundle with -e", () => {

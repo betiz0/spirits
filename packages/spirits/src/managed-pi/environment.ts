@@ -40,7 +40,7 @@ export type ManagedEnv = Readonly<Record<string, string | undefined>>;
 /** Inputs for the child environment. */
 export interface ManagedEnvOptions {
 	env: ManagedEnv;
-	/** Directory containing the managed overlay package.json. */
+	/** npm package root the child reads its identity and asset paths from. */
 	packageDir: string;
 	/** Agent directory the child stores under: the isolated dir, or the default route's agent dir. */
 	agentDir: string;
@@ -60,10 +60,12 @@ export interface ManagedEnvOptions {
 	/**
 	 * Path of the set's bundled Bun, passed as the runtime for tsrepl cell children.
 	 *
-	 * A set that recorded the Bun executable digest passes `verifyManagedSet()`'s `bunExecutable`; a
-	 * legacy set that recorded none passes nothing (design D10). Nothing is only "no name from this
-	 * route": the variable is dropped like the `removed` host names, so a value an outer process left
-	 * behind cannot name a runtime this set never verified.
+	 * `verifyManagedSet()` reports it for every set this build installs, because the npm tree always
+	 * ships a runtime and a set without the recorded digest is refused before launch (design D6 of
+	 * `run-pi-from-npm-on-bundled-bun`). The parameter stays optional so the no-managed-set run keeps
+	 * its cells on the launcher's own Bun; nothing is only "no name from this route", and the variable
+	 * is dropped like the `removed` host names so a value an outer process left behind cannot name a
+	 * runtime this set never verified.
 	 */
 	cellBunPath?: string;
 }

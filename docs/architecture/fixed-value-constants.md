@@ -107,6 +107,16 @@ host の値と同じ綴りを持っても、spirits が自分で定義した uni
 `packages/spirits/test/theme-assets-contract.test.ts` が、cell Bun の環境変数名の層間の複製は上の
 「cell Bun の環境変数名」の節が説明する `test/managed-pi-env.test.ts` が見る。
 
+## Pi と Bun の artifact の SHA256 はリリース manifest が持つ
+
+`PINNED_PI` (`constants.ts`) は Pi の版・Bun の版・Bun の npm パッケージ名を持つが、Pi の npm
+ツリー (`pi-node-modules.tar.gz`) と同梱 Bun (`bun.tgz`) の SHA256、および overlay の版と SHA256 は
+持たない。これらはリリースビルドが Pi 公式インストーラの版ごとの `package.json` と
+`package-lock.json` から依存ツリーを組み立てた結果から計算する値で、ソースを書く時点では存在しない
+(`run-pi-from-npm-on-bundled-bun` design D1)。信頼の根はリリース manifest で、導入は manifest の
+SHA256 とリリースが添付する `.sha256` を照合する。extension bundle の SHA256 が同じく manifest の
+値であるのと同じ扱いである。
+
 ## 注意事項
 
 - 除外は検査の代わりではない。このリポジトリには「定義値と一致するリテラルを報告する」汎用のリテラル検査は無い。上の「一致を保つ検査」も例外ではなく、照合対象は配布物名とタグ前置語の 2 語に限定される。

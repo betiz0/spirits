@@ -3,8 +3,11 @@ import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	managedBunfigPath,
 	managedBunPath,
 	managedCurrentPath,
+	managedPiDir,
+	managedPiExecutable,
 	managedReleasesDir,
 	managedSetDir,
 	managedTempDir,
@@ -12,6 +15,7 @@ import {
 	readCurrentSet,
 	switchCurrent,
 } from "../src/managed-pi/layout.ts";
+import { managedSetId, PINNED_PI } from "../src/constants.ts";
 
 const dirs: string[] = [];
 
@@ -48,6 +52,23 @@ test("failed switch keeps the previous set", async () => {
 
 test("the bundled Bun lives at the set root", () => {
 	expect(managedBunPath("/managed", "pi-1.10.0")).toBe(join(managedSetDir("/managed", "pi-1.10.0"), "bun"));
+});
+
+test("the set this build installs is the npm set, and its paths live under it", () => {
+	// The compiled-binary set id was `pi-<version>`; the npm set is a different directory, so a set
+	// another release installed is never reused (design D5).
+	const setId = managedSetId();
+	expect(setId).toBe(`pi-npm-${PINNED_PI.version}`);
+	expect(setId).not.toBe(`pi-${PINNED_PI.version}`);
+	const set = join(managedReleasesDir("/managed"), setId);
+	expect(managedSetDir("/managed", setId)).toBe(set);
+	expect(managedPiDir("/managed", setId)).toBe(
+		join(set, "pi", "node_modules", "@earendil-works", "pi-coding-agent"),
+	);
+	expect(managedPiExecutable("/managed", setId)).toBe(
+		join(set, "pi", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js"),
+	);
+	expect(managedBunfigPath("/managed", setId)).toBe(join(set, "bunfig.toml"));
 });
 
 test("temporary directory stays inside the managed root", async () => {

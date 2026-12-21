@@ -20,6 +20,14 @@ import { THEME_ASSETS_DIR_NAME } from "../../packages/spirits/src/constants.ts";
 import type { CompatState } from "./runner.ts";
 
 /**
+ * The theme directory the host reads, relative to its npm package root.
+ *
+ * The host resolves its asset paths from `getPackageDir()`, so the theme JSON files sit under
+ * `dist/modes/interactive/theme/` of the package directory the run launched.
+ */
+const PI_THEME_ASSETS_SUBDIR = join("dist", "modes", "interactive", THEME_ASSETS_DIR_NAME);
+
+/**
  * The colour tokens the startup art paints, in draw order, read out of `header.ts`.
  *
  * `ART_LINES` is the product's own list, and reading it from the source text keeps the observation
@@ -63,7 +71,7 @@ function resolveThemeColour(entry: unknown, vars: Record<string, unknown>): { ra
  * can paint on.
  */
 export function observeThemeArtColours(packageDir: string, tokens: readonly string[]): ThemeObservation[] {
-	const themeDir = join(packageDir, THEME_ASSETS_DIR_NAME);
+	const themeDir = join(packageDir, PI_THEME_ASSETS_SUBDIR);
 	if (!existsSync(themeDir)) return [];
 	const observations: ThemeObservation[] = [];
 	for (const name of readdirSync(themeDir)
@@ -103,7 +111,7 @@ export function classifyThemeArtColours(
 		return { state: "not-run", detail: "the header source named no colour tokens to look for" };
 	}
 	if (observations.length === 0) {
-		return { state: "not-run", detail: `the launched host ships no theme file under ${THEME_ASSETS_DIR_NAME}/` };
+		return { state: "not-run", detail: `the launched host ships no theme file under ${PI_THEME_ASSETS_SUBDIR}/` };
 	}
 	const problems: string[] = [];
 	const readings: string[] = [];

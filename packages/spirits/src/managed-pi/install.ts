@@ -11,13 +11,18 @@ import { chmod, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	MANAGED_PI_SET_BUN_NAME,
+	MANAGED_PI_SET_BUNFIG_NAME,
 	MANAGED_PI_SET_EXTENSION_NAME,
 	MANAGED_PI_SET_MANIFEST_NAME,
 } from "../constants.ts";
 import { guardTempDir } from "../update/cleanup.ts";
 import { resolveIdleTimeoutMs } from "../update/timeout.ts";
 import type { EnvLike, FetchLike } from "../update/types.ts";
-import { downloadManagedArtifact, resolveManagedArtifactUrl } from "./artifact.ts";
+import {
+	assertManagedArtifactSidecar,
+	downloadManagedArtifact,
+	resolveManagedArtifactUrl,
+} from "./artifact.ts";
 import {
 	commitReleaseDir,
 	managedTempDir,
@@ -73,6 +78,14 @@ const BUN_ARCHIVE_NAME = "bun.tgz";
 
 /** Scratch directory inside the temporary directory the npm tarball is extracted into. */
 const BUN_EXTRACT_DIR_NAME = "bun-npm";
+
+/**
+ * Content of the empty Bun config file the set carries and the launch passes with `--config`.
+ *
+ * Empty on purpose: the file exists only to point the bundled Bun away from the user's project
+ * `bunfig.toml`, and a key in it would become a knob the managed route never documents (design D2).
+ */
+const BUNFIG_CONTENT = "";
 
 /** Path of the Bun executable inside an npm tarball, relative to the extraction root. */
 const BUN_TARBALL_EXECUTABLE = join("package", "bin", "bun");
@@ -143,6 +156,14 @@ export async function installManagedSet(options: InstallManagedSetOptions): Prom
 	try {
 		await mkdir(tempDir, { recursive: true });
 		const archivePath = join(tempDir, HOST_ARCHIVE_NAME);
+		// The release publishes a `.sha256` beside each tarball; a manifest that names a tarball other
+		// than the one the release shipped is caught before the tarball is extracted (design D1).
+		await assertManagedArtifactSidecar({
+			fetch: options.fetch,
+			artifact: options.manifest.pi.artifact,
+			baseUrl: options.baseUrl,
+			timeoutMs,
+		});
 		await downloadManagedArtifact({
 			fetch: options.fetch,
 			artifact: options.manifest.pi.artifact,
@@ -151,7 +172,10 @@ export async function installManagedSet(options: InstallManagedSetOptions): Prom
 			timeoutMs,
 		});
 		await extractTarGz(archivePath, tempDir);
+		// The tarball root is `pi/`, so the tree lands at `<set>/pi/node_modules/` and the entry point
+		// at `<set>/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` (design D2).
 		await chmod(hostExecutablePath(tempDir, host), 0o755);
+		await Bun.write(join(tempDir, MANAGED_PI_SET_BUNFIG_NAME), BUNFIG_CONTENT);
 
 		// The npm tarball nests everything under `package/`, so it goes to its own scratch
 		// directory and only the executable is moved to `<set>/bun`. The mode is set explicitly
@@ -159,6 +183,12 @@ export async function installManagedSet(options: InstallManagedSetOptions): Prom
 		const bun = options.manifest.bun;
 		if (bun !== undefined) {
 			const bunArchivePath = join(tempDir, BUN_ARCHIVE_NAME);
+			await assertManagedArtifactSidecar({
+				fetch: options.fetch,
+				artifact: bun.artifact,
+				baseUrl: options.baseUrl,
+				timeoutMs,
+			});
 			await downloadManagedArtifact({
 				fetch: options.fetch,
 				artifact: bun.artifact,

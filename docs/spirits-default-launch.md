@@ -6,7 +6,7 @@
 
 | 項目 | 挙動 |
 |---|---|
-| 起動するもの | `~/.spirits/managed-pi/current/pi/pi` + `current/spirits-extension.js` |
+| 起動するもの | `~/.spirits/managed-pi/current` の同梱 Bun で npm エントリーポイント (`pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`) を起動し、`--no-env-file` と空の `current/bunfig.toml` を `--config` で渡す。拡張 bundle は `current/spirits-extension.js` |
 | agent dir | `--agent-dir <dir>` > `SPIRITS_CODING_AGENT_DIR` > `~/.spirits/agent` の順 (下記の「保存先を決める規則」) |
 | CLI 引数 | そのままホストへ (`--continue`、`--resume`、`--session`、`--session-dir`、`--export`、`--agent-dir` など)。読み取りだけで書き換えない |
 | サブコマンド | `spirits update`、`spirits managed-pi`、`--version` / `-v` |
@@ -14,7 +14,7 @@
 | 起動ヘッダー | 拡張がホストの header API で描く。アート・`spirits v<版>`・キーヒント |
 | role 表示 | 拡張の status line（[spirits-managed-pi.md](spirits-managed-pi.md) の「已知の制約」） |
 
-`spirits list` / `install` / `config` などの host コマンド語は起動役が拒否し、host 実行ファイルを案内する。`--` の後は model への入力になる（[`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「旧版の利用者への注意」）。
+`spirits list` / `install` / `config` などの host コマンド語は起動役が拒否し、拡張引数を付けずに同梱 Bun と npm エントリーポイントで直接実行する命令を案内する（host は自分の先頭引数でのみコマンドを振り分けるため、`-e` を付けた起動では model への入力になる）。`--` の後は model への入力になる（[`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「旧版の利用者への注意」）。
 
 `SPIRITS_CODING_AGENT_SESSION_DIR` は既定経路では固定しない。Pi はこの変数を「session ディレクトリそのもの」として扱い、既定値の `<agent dir>/sessions/<エンコードした cwd>/` を使わなくなるため、既定経路で固定すると既存のセッション配置が変わってしまう。継承値があればそのまま子に渡る（fork と同じ）。
 
@@ -39,7 +39,7 @@ managed の一式（公式 Pi と拡張 bundle）は、**起動役のバイナ�
 - `scripts/install.sh` … 実行ファイルを配置した後、同じタグの manifest URL を指定して導入する
 - 初回の `spirits` 起動 … 一式が無ければ、そのバイナリのリリースから取得して導入する
 
-初回起動が落とするもの (Pi 1.10.0 の実測、`docs/spirits-host-upgrade.md` の「実測の記録」から写した値): ホストの tarball **59,061,180 バイト** と spirits の拡張 bundle。導入後の一式は **182 MB**（展開した `pi/` と取得した tarball を置きっぱなしにする内訳。`du -sb` で 191,105,813 バイト）。導入時間の実測は 715 ms（loopback 配信・`installManagedSet` 全体）。後の起動は一式をローカルで検証するだけ。
+初回起動が落とするもの: Pi の npm 依存ツリー (`pi-node-modules.tar.gz`)、同梱 Bun (`bun.tgz`)、spirits の拡張 bundle。導入後の一式は、展開した `pi/` と `bun`、取得した 2 つの tarball を置きっぱなしにしたものになる。tarball のバイト数と導入後の一式のサイズはリリースごとに [`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「実測の記録」で測る。後の起動は一式をローカルで検証するだけである。
 
 一式が無く、取得もできなかった場合は黙って別のホストを起動しない。理由、`spirits managed-pi repair`、取得元を表示して非ゼロで終わる。
 
@@ -160,7 +160,7 @@ agent dir を読む経路は 1 つになった。fork 時代に測った往復�
 
 ```sh
 bun scripts/build-managed-pi-inputs.ts --version <版> --out dist
-bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root <公式 tarball の dir> --commit HEAD --out /tmp/compat/result.json
+bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root <公式 npm tarball と bun.tgz の dir> --commit HEAD --out /tmp/compat/result.json
 ```
 
 完了確認は `Compatibility met` が真、`failed` が 0 件、必須観測の `limited` / `unavailable` / `not-run` を成功として数えないこと。実データで確かめるときは上記のバックアップを自分で取ったうえで、`~/.spirits/managed-pi/agent` を使う隔離経路で行う。

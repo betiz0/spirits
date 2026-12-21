@@ -96,7 +96,7 @@ import { computeManagedEnv } from "../../packages/spirits/src/managed-pi/environ
 import { managedRoot, readCurrentSet } from "../../packages/spirits/src/managed-pi/layout.ts";
 import { sha256Hex } from "../../packages/spirits/src/managed-pi/overlay.ts";
 import { type FakeProviderRequest, type FakeReply, startFakeProvider } from "./fake-provider.ts";
-import { stageFixtureBundle } from "./fixture-bundle.ts";
+import { stagedLaunchCommand, stageFixtureBundle } from "./fixture-bundle.ts";
 import type { RpcRecord, RpcRequest, RpcStep } from "./rpc.ts";
 import { runStagedRpcProbe } from "./rpc.ts";
 import { createCompatRunner } from "./runner.ts";
@@ -573,7 +573,7 @@ async function main(): Promise<number> {
 	let afterErrorCounts = { runs: 0, ends: 0, settles: 0, settled: 0 };
 	const probed = await runStagedRpcProbe({
 		command: [
-			staged.set.piExecutable,
+			...stagedLaunchCommand(staged.set),
 			"--mode",
 			"rpc",
 			"--no-session",

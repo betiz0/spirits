@@ -2,7 +2,7 @@
 
 [English](README.md) | **日本語** | [简体中文](README.zh.md) | [Deutsch (Schweiz)](README.de-CH.md)
 
-spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifact の上に動く拡張 bundle と薄い起動役で、Prime Intellect の [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) が実現している実行モデルを TypeScript / Bun で再実装するプロジェクトです。Pi のソースは含みません。`~/.spirits/managed-pi` に固定した公式 Pi のリリースを置き、コンパイルした `spirits` 実行ファイルがその一式を検証してから、spirits 拡張をロードして起動します。
+spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifact の上に動く拡張 bundle と薄い起動役で、Prime Intellect の [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) が実現している実行モデルを TypeScript / Bun で再実装するプロジェクトです。Pi のソースは含みません。`~/.spirits/managed-pi` に固定した一式を置きます。その Pi は公式 npm package の依存ツリー (`pi-node-modules.tar.gz`) で、一式が同梱する Bun (`bun.tgz`) が `--no-env-file` と空の `--config` を付けて起動します。コンパイルした `spirits` 実行ファイルがその一式を検証してから、spirits 拡張をロードして起動します。
 
 個々のツール呼び出しのループではなく、永続 TypeScript REPL(`tsrepl`)をモデルの主インターフェースにします。モデルは TypeScript のセルを書き、セルをまたいで状態を保持し、ホスト関数を呼び出し、子エージェントを再帰的に起動できます。さらに、セッションを跨いで自分のメモリ・スキル・code-mode プロンプトを更新できます(Continual Harness)。
 
@@ -51,10 +51,12 @@ spirits update --force   # 最新版でもう一度ダウンロード
 
 ```sh
 spirits managed-pi update                                # 実行ファイルを変えずに pinned の一式を更新
-~/.spirits/managed-pi/current/pi/pi update --extensions  # host の package と model catalog
+B=~/.spirits/managed-pi/current
+$B/bun --no-env-file --config=$B/bunfig.toml run \
+  $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-2 つ目は host 実行ファイルで実行します。起動役は拡張 bundle を常に利用者の引数より先に渡すため、`spirits -- update ...` は model への prompt になり、host のコマンドにはなりません。host の他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) も同じで、`spirits <コマンド>` は拒否され、実行すべき host 実行ファイルのパスが表示されます。
+2 つ目は host を直接実行します。一式の同梱 Bun で npm エントリーポイントを起動し、拡張引数は付けません。これは必須で、起動役は拡張 bundle を常に利用者の引数より先に渡すため、`spirits -- update ...` は model への prompt になり、host のコマンドにはなりません。host の他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) も同じで、`spirits <コマンド>` は拒否され、この直接実行命令が表示されます。set に置いた空の `bunfig.toml` が効くことで、利用者のプロジェクトの `.env` と `bunfig.toml` は host のプロセスに届きません。
 
 `install.sh` の再実行も従来どおり動きます: 最新版の解決ではインストール済み版が一致すればダウンロードをスキップし、`spirits <version> is already up to date` を表示します。強制的に再取得して配置するには `VERSION=x.y.z` を使います。0.1.0 のバイナリは自己更新導入前なので、0.1.0 からは 1 回 `install.sh` を実行してください。以降は `spirits update` が使えます。
 
@@ -168,9 +170,9 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 - role のバッジは拡張の status 行に出すため、ホストのモデル表示とは別の行になり、表示位置も消去の有無も共有しません。role のコマンドは `/spirits-role ...` で、ホストの `/model` に role の引数はありません。
 - 物理モデルを選んでいるセッションで、ロールを期待するステップを始めるときは確認を出します。確認は、そのロールが今使われないことと振り分けを元に戻す手順を書いて 10 秒待ちます。時間切れでも「続行」を選んでも入力は送られ、「中止」でも Esc でも入力は送られず、ステップは入力を受ける前の状態に戻ります。確認は対話端末だけで、拡張機能が送った入力では出ないので、スクリプトで駆動するセッションは待ちません。
 - host のモデル一覧は振り分け用モデルを `spirits  auto` として出します (`--list-models` では context window が 0。リクエストごとに解決するため)。
-- host のコマンドは `spirits` 経由で使えません。`spirits update <その他の引数>`、`spirits install`、`spirits list` などは拒否され、host 実行ファイルのパスが表示されます。起動役が拡張 bundle を先に渡すため、host はコマンドを自身の第一引数のときにだけ dispatch します。
+- host のコマンドは `spirits` 経由で使えません。`spirits update <その他の引数>`、`spirits install`、`spirits list` などは拒否され、拡張引数を付けない同梱 Bun と npm エントリーポイントの直接実行命令が表示されます。起動役が拡張 bundle を先に渡すため、host はコマンドを自身の第一引数のときにだけ dispatch します。
 - 自動アップデートはありません。更新は `spirits update` かインストーラの再実行です。
-- 初回起動はネットワークが要ります。固定したホストの tarball (Pi 1.10.0 で 59,061,180 バイト) と spirits bundle を `~/.spirits/managed-pi` に取得し、導入後は 182 MB を使います。2 回目以降は導入済みの一式をローカルで検証し、壊れていたら `spirits managed-pi repair` で作り直します。`PI_OFFLINE=1` は `spirits update` に効き、managed 一式には効きません。
+- 初回起動はネットワークが要ります。固定した Pi の npm 依存ツリー (`pi-node-modules.tar.gz`)、同梱 Bun (`bun.tgz`)、spirits bundle を `~/.spirits/managed-pi` に取得します。一式は展開したツリーのほかに 2 つの tarball も残すため、展開した分より大きくなります。サイズはリリースごとに `docs/spirits-host-upgrade.md` が記録します。2 回目以降は導入済みの一式をローカルで検証し、壊れていたら `spirits managed-pi repair` で作り直します。`PI_OFFLINE=1` は `spirits update` に効き、managed 一式には効きません。
 - `rlm` は同期・直列です。非同期 fan-out は M5 のゲートで No-Go が確定し、対象外です(docs/decisions/m5-gate.md)。
 - 1 回の `rlm` の子実行時間は既定で 10 分までです。agent ディレクトリの `settings.json` に `rlm.timeoutMinutes`(正の整数、単位は分)を書くと変わり、未設定・不正な値は既定のままです。
 - 設定・セッション・認証は `~/.spirits/agent/`(`SPIRITS_CODING_AGENT_DIR` 指定時はそちら)。外部拡張は `~/.spirits/agent/extensions/` に置きます。

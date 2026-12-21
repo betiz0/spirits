@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { classifyManagedPiArgs, type ManagedPiAction } from "../src/managed-pi/classify.ts";
 import type { ManagedIo } from "../src/managed-pi/install.ts";
 import { hostExecutablePath, OFFICIAL_PI_HOST, type HostDescriptor } from "../src/managed-pi/host.ts";
-import { managedCurrentPath, managedRoot } from "../src/managed-pi/layout.ts";
+import { managedCurrentLaunchCommand, managedRoot } from "../src/managed-pi/layout.ts";
 import type { ManagedSpawn } from "../src/managed-pi/launch.ts";
 import { classifyHostCommandArgs, classifyOpenspecArgs, classifyUpdateArgs } from "../src/update/classify.ts";
 import {
@@ -212,17 +212,18 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				fetch: fetchImpl,
 				home,
 				version,
+				compiled,
 				io,
 			});
 		case "update-refusal":
-			io.err(formatUpdateRefusalMessage(plan.args, `${hostExecutablePath(managedCurrentPath(root))} update`));
+			io.err(formatUpdateRefusalMessage(plan.args, managedCurrentLaunchCommand(root)));
 			return 1;
 		case "host-command-refusal":
 			io.err(
 				formatHostCommandRefusalMessage(
 					plan.word,
 					plan.args,
-				hostExecutablePath(managedCurrentPath(root)),
+					managedCurrentLaunchCommand(root),
 				),
 			);
 			return 1;

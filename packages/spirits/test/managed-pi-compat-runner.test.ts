@@ -1,8 +1,36 @@
 import { expect, test } from "bun:test";
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { REQUIRED_OBSERVATIONS } from "../../../scripts/managed-pi-compat/evidence.ts";
+import {
+	buildOfficialIdentity,
+	createOfficialLaunchVerifier,
+	loadOfficialArtifact,
+	OfficialArtifactError,
+} from "../../../scripts/managed-pi-compat/official.ts";
 import { parseSubstitutedHost, substitutedIdentity } from "../../../scripts/managed-pi-compat/substituted-host.ts";
 import { createCompatRunner } from "../../../scripts/managed-pi-compat/runner.ts";
+import { cleanupManagedFixture, makeManagedFixture } from "./managed-pi-fixtures.ts";
+
+/** Stage an artifact root (release manifest, Pi tarball, bundled Bun) the official mode reads. */
+async function stageOfficialRoot(
+	fixture: Awaited<ReturnType<typeof makeManagedFixture>>,
+	options: { bunVersion?: string } = {},
+): Promise<string> {
+	const artifactRoot = join(fixture.work, "artifact-root");
+	await mkdir(artifactRoot, { recursive: true });
+	await cp(join(fixture.work, "pi.tar.gz"), join(artifactRoot, "pi.tar.gz"));
+	await writeFile(join(artifactRoot, "manifest.json"), `${JSON.stringify(fixture.manifest, null, "\t")}\n`);
+	// The bundled Bun the official mode launches the npm entry point on. The fixture reports the
+	// manifest's Bun version, then drops the managed launch runtime flags and execs the entry point.
+	await writeFile(
+		join(artifactRoot, "bun"),
+		`#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${options.bunVersion ?? fixture.manifest.bun.version}"; exit 0; fi\nshift 3\nexec "$@"\n`,
+	);
+	await chmod(join(artifactRoot, "bun"), 0o755);
+	return artifactRoot;
+}
 
 test("runner isolates HOME and agent dir", async () => {
 	const runner = await createCompatRunner();
@@ -234,6 +262,82 @@ test("a substituted host is labelled, identified, and never compatibility met", 
 		expect(summary).toContain("Not fixed-artifact compatibility");
 	} finally {
 		await runner.cleanup();
+	}
+});
+
+test("the official mode launches the npm entry point on the bundled Bun and records its provenance", async () => {
+	const fixture = await makeManagedFixture();
+	const workRoot = await mkdtemp(join(tmpdir(), "spirits-official-mode-"));
+	try {
+		const artifactRoot = await stageOfficialRoot(fixture);
+		const artifact = await loadOfficialArtifact({ artifactRoot, workRoot });
+		// The npm entry point runs on the bundled Bun, not on the runner's own runtime, with the empty
+		// config that keeps the user's project `.env` and `bunfig.toml` out (design D3/D8).
+		expect(artifact.launchCommand).toEqual([
+			join(artifactRoot, "bun"),
+			"--no-env-file",
+			`--config=${join(workRoot, "bunfig.toml")}`,
+			"run",
+			artifact.executablePath,
+		]);
+		expect(await Bun.file(join(workRoot, "bunfig.toml")).text()).toBe("");
+		expect(artifact.bunVersion).toBe(fixture.manifest.bun.version);
+		const identity = buildOfficialIdentity({
+			manifest: artifact.manifest,
+			manifestSha256: artifact.manifestSha256,
+			artifactSha256: artifact.artifactSha256,
+			executableSha256: artifact.executableSha256,
+			bunVersion: artifact.bunVersion,
+			bundleSha256: "d".repeat(64),
+		});
+		// The provenance names the npm tree, the entry point, and the bundled Bun version.
+		expect(identity.artifactSha256).toBe(fixture.manifest.pi.artifact.sha256);
+		expect(identity.executableSha256).toBe(artifact.executableSha256);
+		expect(identity.bunVersion).toBe("1.5.0");
+		// The entry point and the bundled Bun are re-checked before every spawn.
+		const verify = createOfficialLaunchVerifier(artifact);
+		await expect(verify()).resolves.toBeUndefined();
+		await writeFile(artifact.bunPath, "changed");
+		await expect(verify()).rejects.toBeInstanceOf(OfficialArtifactError);
+	} finally {
+		await rm(workRoot, { recursive: true, force: true });
+		await cleanupManagedFixture(fixture);
+	}
+});
+
+test("the official mode refuses an unofficial manifest-and-tarball pair", async () => {
+	const fixture = await makeManagedFixture();
+	const workRoot = await mkdtemp(join(tmpdir(), "spirits-official-unofficial-"));
+	try {
+		const artifactRoot = await stageOfficialRoot(fixture);
+		// The artifact root confirms one digest; a measurement manifest that names another is not the
+		// official artifact, so nothing is extracted and no result is produced.
+		const measurement = {
+			...fixture.manifest,
+			pi: { ...fixture.manifest.pi, artifact: { ...fixture.manifest.pi.artifact, sha256: "0".repeat(64) } },
+		};
+		const measurementPath = join(workRoot, "measurement-manifest.json");
+		await writeFile(measurementPath, JSON.stringify(measurement));
+		await expect(
+			loadOfficialArtifact({ artifactRoot, workRoot, manifestPath: measurementPath }),
+		).rejects.toBeInstanceOf(OfficialArtifactError);
+	} finally {
+		await rm(workRoot, { recursive: true, force: true });
+		await cleanupManagedFixture(fixture);
+	}
+});
+
+test("the official mode refuses a bundled Bun that is not the manifest version", async () => {
+	const fixture = await makeManagedFixture();
+	const workRoot = await mkdtemp(join(tmpdir(), "spirits-official-bun-"));
+	try {
+		const artifactRoot = await stageOfficialRoot(fixture, { bunVersion: "1.4.0" });
+		await expect(loadOfficialArtifact({ artifactRoot, workRoot })).rejects.toBeInstanceOf(
+			OfficialArtifactError,
+		);
+	} finally {
+		await rm(workRoot, { recursive: true, force: true });
+		await cleanupManagedFixture(fixture);
 	}
 });
 
