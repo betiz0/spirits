@@ -117,6 +117,22 @@ host の値と同じ綴りを持っても、spirits が自分で定義した uni
 SHA256 とリリースが添付する `.sha256` を照合する。extension bundle の SHA256 が同じく manifest の
 値であるのと同じ扱いである。
 
+## OpenSpec の版とアーカイブの SHA256 はリリース解決の結果
+
+OpenSpec CLI の配置は版を固定しない。`constants.ts` は OpenSpec の完全 URL と固定 SHA256 を持たず、
+選択版と digest は実行時に `Fission-AI/OpenSpec` の release 解決が得る値である。信頼の根は選択した
+release 自身の `SHA256SUMS` で、配置はその release の `openspec-linux-x64.tar.gz` の該当 entry と
+アーカイブのバイト列が一致したときだけ行われる (`bundle-latest-openspec` D2・D3)。
+固定値として Layer 2 に置くのは解決の契約語だけである。
+
+- `OPENSPEC_RELEASE_REPOSITORY` (`Fission-AI` / `OpenSpec`) と `OPENSPEC_RELEASE_TAG_PREFIX` (`v`) — release 一覧を読む repository と tag 前置語
+- `OPENSPEC_RELEASE_MIN_AGE_SECONDS` (`172800`) — 公開からの経過時間の門 (単位: 秒)
+- `OPENSPEC_ARCHIVE_ASSET_NAME` (`openspec-linux-x64.tar.gz`) と `OPENSPEC_CHECKSUM_ASSET_NAME` (`SHA256SUMS`) — 同じ release から取る 2 つの asset 名
+
+spirits 自身の更新 (`RELEASE_TAG_PREFIX`) には門がなく、`resolveLatestStableRelease` の年齢門と時計は
+呼び出し側の入力である。OpenSpec 用の値を spirits 自身の更新に流し込むと、公開直後の release を
+更新で受けられなくなる。
+
 ## 起動役と Bootstrap の配布物名・生成元
 
 `RELEASE_ARTIFACT_NAME` (`spirits-linux-x64`) は、通常の起動役である POSIX sh のシェル入口の資産名である。

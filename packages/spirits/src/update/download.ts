@@ -46,6 +46,71 @@ async function fetchOk(fetchImpl: FetchLike, url: string, timeoutMs: number): Pr
 	return response;
 }
 
+/**
+ * One `sha256sum`-style line in the form coreutils writes it: the 64-hex digest, exactly one space, a
+ * one-character mode field (a space for text mode, `*` for binary mode), then the file name verbatim to
+ * the end of the line. Nothing around the name is separator, so `hash  name ` names `name `, `hash   name`
+ * names ` name`, and `hash  *name` (text mode) names `*name`; none of them names `name`.
+ */
+const CHECKSUM_ENTRY_PATTERN = /^([0-9a-f]{64}) (?:[ *])(.+)$/i;
+
+/**
+ * The digest `assetName` carries in a `sha256sum`-style list, or `undefined` when the list has no such entry.
+ *
+ * A list covers every asset of a release, so reading the first line answers for the wrong file once a
+ * release attaches more than one. Entries are matched by name: the name is the text after the one-space
+ * separator and the one-character mode field, in full and unmodified, so an entry for a differently named
+ * file — an alias with a suffix, a trailing space, or a leading `*`, for example — is skipped rather than
+ * read as the target. Only the LF or CRLF line ending is removed from a line. A directory prefix is
+ * accepted.
+ */
+export function checksumEntryFor(text: string, assetName: string): string | undefined {
+	for (const line of text.split(/\r?\n/)) {
+		const entry = CHECKSUM_ENTRY_PATTERN.exec(line);
+		if (entry === null) continue;
+		const [, hash, name] = entry;
+		if (hash === undefined || name === undefined) continue;
+		if (name.slice(name.lastIndexOf("/") + 1) === assetName) return hash.toLowerCase();
+	}
+	return undefined;
+}
+
+/** Options accepted by `downloadChecksummedArtifact`. */
+export interface DownloadChecksummedArtifactOptions {
+	fetch: FetchLike;
+	/** URL of the asset to download. */
+	assetUrl: string;
+	/** URL of a `sha256sum`-style list covering several assets of the same release. */
+	checksumListUrl: string;
+	/** The entry of that list whose digest belongs to `assetUrl`. */
+	assetName: string;
+	/** Path of the partial file; the caller owns its parent directory. */
+	destinationPath: string;
+	/** Idle timeout for each request. Unit: milliseconds. */
+	timeoutMs: number;
+}
+
+/**
+ * Download one asset of a release, verified by its own entry in that release's checksum list.
+ *
+ * The list is read first, so a release that does not publish the asset is refused before its bytes are
+ * transferred. Everything after the digest is found is {@link downloadArtifactWithDigest}.
+ */
+export async function downloadChecksummedArtifact(options: DownloadChecksummedArtifactOptions): Promise<void> {
+	const response = await fetchOk(options.fetch, options.checksumListUrl, options.timeoutMs);
+	const expected = checksumEntryFor(await response.text(), options.assetName);
+	if (expected === undefined) {
+		throw new Error(`The checksum list has no SHA256 digest for ${options.assetName}.`);
+	}
+	await downloadArtifactWithDigest({
+		fetch: options.fetch,
+		artifactUrl: options.assetUrl,
+		expectedSha256: expected,
+		destinationPath: options.destinationPath,
+		timeoutMs: options.timeoutMs,
+	});
+}
+
 /** Options accepted by `downloadArtifactWithDigest`. */
 export interface DownloadArtifactWithDigestOptions {
 	fetch: FetchLike;

@@ -4,9 +4,10 @@
 #
 # Serves fixture releases (fake binary + .sha256 + releases JSON) with `bun scripts/serve-static.ts`
 # and runs install.sh against them. This tests the installer, not the real binary. Bun is the only
-# runtime the suite needs; no case shells out to python. The runners also use two util-linux tools:
-# `setsid` puts a run in a session with no controlling terminal, and `script` gives one a pseudo-terminal
-# so a case can answer the optional step's question.
+# runtime the suite needs; no case shells out to python.
+#
+# The runners use util-linux `setsid` so a run has no controlling terminal: the automatic OpenSpec step
+# must fetch without one and must ask nothing on one.
 #
 # Usage: sh scripts/install.test.sh
 
@@ -132,15 +133,17 @@ write_releases() {
 	} >"$output"
 }
 
-# The help a launcher prints when it knows nothing about OpenSpec. A case that wants the optional step
-# sets FAKE_SPIRITS_HELP to a help text containing `spirits openspec install`; one that models an older
+# The help a launcher prints when it knows nothing about OpenSpec. A case that wants the automatic step
+# sets FAKE_SPIRITS_HELP to a help text carrying the dynamic-fetch marker; one that models an older
 # launcher leaves it alone.
 DEFAULT_HELP="spirits - a coding agent that runs on a pinned official Pi host"
 
 # The installed binary has to be runnable, because install.sh runs it for the managed step:
 # `--version` for the re-run check and `managed-pi install` for the managed set. The manifest URL it
-# was handed goes to FAKE_MANAGED_INSTALL_LOG so a case can assert the installer pinned this release,
-# and FAKE_MANAGED_INSTALL_RC makes that step fail. The `content` argument is kept as a comment line
+# was handed is appended to FAKE_MANAGED_INSTALL_LOG so a case can assert the installer pinned this
+# release exactly once per run, and FAKE_MANAGED_INSTALL_RC makes that step fail. A called
+# `openspec install` is appended to FAKE_OPENSPEC_INSTALL_LOG (a failed fetch counts), and
+# FAKE_OPENSPEC_FAIL makes it fail. The `content` argument is kept as a comment line
 # so a case can still tell which release's artifact landed in the install directory.
 fake_binary_script() { # version content
 	cat <<EOF
@@ -152,6 +155,7 @@ case "\${1:-}" in
   openspec)
     case "\${2:-}" in
       install)
+        printf 'openspec install\\n' >> "\${FAKE_OPENSPEC_INSTALL_LOG:-/dev/null}"
         if [ "\${FAKE_OPENSPEC_FAIL:-}" = 1 ]; then
           echo 'spirits: OpenSpec was not installed. Checksum mismatch.' >&2
           exit 1
@@ -166,7 +170,7 @@ case "\${1:-}" in
         exit 1 ;;
     esac ;;
   managed-pi)
-    printf '%s\n' "\${SPIRITS_MANAGED_PI_MANIFEST_URL:-}" >"\${FAKE_MANAGED_INSTALL_LOG:-/dev/null}"
+    printf '%s\n' "\${SPIRITS_MANAGED_PI_MANIFEST_URL:-}" >>"\${FAKE_MANAGED_INSTALL_LOG:-/dev/null}"
     mkdir -p "\$HOME/.spirits/managed-pi/releases/fake"
     rm -f "\$HOME/.spirits/managed-pi/current"
     ln -s releases/fake "\$HOME/.spirits/managed-pi/current"
@@ -260,11 +264,6 @@ esac
 EOF
 chmod +x "$DARWIN_STUB_DIR/uname"
 
-# The optional OpenSpec step puts its question on the controlling terminal. Two runners below use this:
-# `script` gives a run a pseudo-terminal of its own, which is what a case answering the question needs, and
-# `setsid` takes the terminal away, which is what a run with nobody to ask looks like. Both are util-linux,
-# which is also what the CI runner has.
-
 # Fake `bun` used for the success-message case.
 cat >"$STUB_DIR/bun" <<'EOF'
 #!/bin/sh
@@ -318,9 +317,10 @@ RUN_OUT="$WORK/out"
 RUN_ERR="$WORK/err"
 RUN_RC=0
 
-# FAKE_MANAGED_INSTALL_LOG / FAKE_MANAGED_INSTALL_RC are read by the fake installed binary, which
-# install.sh runs for the managed step. `setsid` leaves the run with no controlling terminal, so the optional
-# OpenSpec step prints nothing about a question it has nobody to ask.
+# FAKE_MANAGED_INSTALL_LOG / FAKE_MANAGED_INSTALL_RC and FAKE_OPENSPEC_INSTALL_LOG /
+# FAKE_OPENSPEC_FAIL are read by the fake installed binary, which install.sh runs for the managed step
+# and the automatic OpenSpec step. `setsid` leaves every run with no controlling terminal: the automatic
+# step fetches there too, and asks nothing.
 run_install() { # home version path
 	: >"$RUN_OUT"
 	: >"$RUN_ERR"
@@ -330,23 +330,18 @@ run_install() { # home version path
 		FAKE_BOOTSTRAP_LOG="${FAKE_BOOTSTRAP_LOG:-}" FAKE_BOOTSTRAP_MANIFEST_LOG="${FAKE_BOOTSTRAP_MANIFEST_LOG:-}" \
 		FAKE_BOOTSTRAP_RC="${FAKE_BOOTSTRAP_RC:-0}" \
 		FAKE_SPIRITS_HELP="${FAKE_SPIRITS_HELP:-}" FAKE_OPENSPEC_FAIL="${FAKE_OPENSPEC_FAIL:-}" \
+		FAKE_OPENSPEC_INSTALL_LOG="${FAKE_OPENSPEC_INSTALL_LOG:-}" \
 		setsid sh "$INSTALL_SH" </dev/null >"$RUN_OUT" 2>"$RUN_ERR" || RUN_RC=$?
 }
 
-# The same run with a pseudo-terminal, for a case that answers the OpenSpec question. `script` copies its own
-# stdin into the terminal, so the answer file is what the installer's read of `/dev/tty` finds. A terminal
-# carries one stream, so both names read the same captured file.
-run_install_on_tty() { # home version path answer-file
-	: >"$RUN_OUT"
-	: >"$RUN_ERR"
-	RUN_RC=0
-	HOME="$1" VERSION="$2" SPIRITS_API_BASE_URL="$BASE_URL" SPIRITS_RELEASE_BASE_URL="$BASE_URL" PATH="$3" \
-		FAKE_MANAGED_INSTALL_LOG="${FAKE_MANAGED_INSTALL_LOG:-}" FAKE_MANAGED_INSTALL_RC="${FAKE_MANAGED_INSTALL_RC:-0}" \
-		FAKE_BOOTSTRAP_LOG="${FAKE_BOOTSTRAP_LOG:-}" FAKE_BOOTSTRAP_MANIFEST_LOG="${FAKE_BOOTSTRAP_MANIFEST_LOG:-}" \
-		FAKE_BOOTSTRAP_RC="${FAKE_BOOTSTRAP_RC:-0}" \
-		FAKE_SPIRITS_HELP="${FAKE_SPIRITS_HELP:-}" FAKE_OPENSPEC_FAIL="${FAKE_OPENSPEC_FAIL:-}" \
-		script -qec "sh '$INSTALL_SH'" /dev/null <"$4" >"$RUN_ERR" 2>&1 || RUN_RC=$?
-	RUN_OUT="$RUN_ERR"
+# The server log's length at a point in time, and how many lines logged after it name a pattern. Cases
+# use the pair to count the requests one installer run made: the executable asset must be asked for
+# exactly once even when the OpenSpec fetch failed.
+log_snapshot() {
+	wc -l <"$TEST_ROOT/server.log"
+}
+count_new_log() { # snapshot pattern
+	tail -n "+$(($1 + 1))" "$TEST_ROOT/server.log" | grep -c "$2" || true
 }
 
 run_uninstall() { # home path
@@ -865,140 +860,179 @@ assert_not_contains "old explicit VERSION does not request Bootstrap" \
 assert_eq "old explicit VERSION selects a managed set" "present" \
 	"$([ -e "$home/.spirits/managed-pi/current" ] && echo present || echo missing)"
 
-# 28. The optional OpenSpec step. Consent places the CLI next to the binary; every gate that fails
-# asks nothing. The answers come from a file standing in for the control terminal.
+# 28. The automatic OpenSpec step. A launcher whose help carries the dynamic-fetch marker is called
+# without a question, on a terminal or without one; every gate that fails asks nothing and keeps
+# whatever the placement path holds. The fixture marker is the same display the real launcher's
+# `--help` prints, and the suite pins both ends of that contract: the installer's grep string and the
+# constant behind the real help line.
+OPENSPEC_DYNAMIC_HELP_MARKER="latest stable OpenSpec"
 OPENSPEC_HELP="$DEFAULT_HELP
+  spirits openspec install                   fetch the latest stable OpenSpec CLI here"
+# The help of a launcher that knows only the old `spirits openspec install` marker: the fixed-version
+# fetch, with no dynamic release resolution.
+OPENSPEC_STATIC_HELP="$DEFAULT_HELP
   spirits openspec install                    place the standalone OpenSpec CLI here"
-printf 'y\n' >"$WORK/answer-yes"
-printf 'n\n' >"$WORK/answer-no"
+# The content the fake launcher's successful fetch places: the stand-in for the selected version. The
+# stand-in for a previously installed one too; both go through `printf` so the expectation carries a
+# real newline like the placed file does.
+OPENSPEC_PLACED_CONTENT=$(printf '#!/bin/sh\necho openspec')
+OLDER_OPENSPEC=$(printf '#!/bin/sh\necho an older openspec')
 
-# 28a. Consent on a fresh install: the subcommand is called and the CLI appears.
+assert_contains "the installer marker is the real launcher's help marker" \
+	"$(cat "$SCRIPT_DIR/../packages/spirits/src/constants.ts")" \
+	"OPENSPEC_DYNAMIC_HELP_MARKER = \"$OPENSPEC_DYNAMIC_HELP_MARKER\""
+assert_contains "the fixture help carries the marker" "$OPENSPEC_HELP" "$OPENSPEC_DYNAMIC_HELP_MARKER"
+assert_not_contains "the fixed-version fixture help does not carry the marker" "$OPENSPEC_STATIC_HELP" \
+	"$OPENSPEC_DYNAMIC_HELP_MARKER"
+
+# 28a. A fresh install on a run with no controlling terminal fetches: the subcommand is called exactly
+# once and the CLI appears with the selected version's content.
 make_release 0.6.0 "fake spirits 0.6.0"
 write_releases <<'EOF'
 spirits-v0.6.0 false false
 EOF
-home="$WORK/home-openspec-yes"
+home="$WORK/home-openspec-auto"
 mkdir -p "$home"
 FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$home" "0.6.0" "$STUB_DIR:$PATH" "$WORK/answer-yes"
-assert_eq "the consent path exits 0" "0" "$RUN_RC"
-assert_file_exists "consent places the OpenSpec CLI" "$home/.spirits/bin/openspec"
+FAKE_OPENSPEC_INSTALL_LOG="$WORK/openspec-auto.log"
+run_install "$home" "0.6.0" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_INSTALL_LOG=""
+assert_eq "the automatic step exits 0" "0" "$RUN_RC"
+assert_file_exists "the automatic step places the OpenSpec CLI" "$home/.spirits/bin/openspec"
 assert_executable "the placed OpenSpec CLI is executable" "$home/.spirits/bin/openspec"
-assert_contains "the consent path shows the question" "$(cat "$RUN_ERR")" "[y/N]"
-assert_contains "the consent path reports the placement" "$(cat "$RUN_ERR")" ".spirits/bin/openspec"
-# The question is on the terminal before the answer is read, so it stands above the placement line.
-case "$(cat "$RUN_ERR")" in
-	*"[y/N]"*".spirits/bin/openspec"*) pass "the consent path asks before it reads the answer" ;;
-	*) fail_test "the consent path asks before it reads the answer" ;;
-esac
+assert_content_eq "the automatic step places the selected version's content" \
+	"$home/.spirits/bin/openspec" "$OPENSPEC_PLACED_CONTENT"
+assert_eq "the automatic step calls the subcommand exactly once" "1" "$(wc -l <"$WORK/openspec-auto.log")"
+assert_contains "the automatic step reports the placement" "$(cat "$RUN_ERR")" ".spirits/bin/openspec"
+assert_not_contains "the automatic step asks nothing" "$(cat "$RUN_ERR")" "[y/N]"
+
+# 28b. An executable existing CLI whose content differs from the selected version is replaced on a
+# successful fetch.
+home="$WORK/home-openspec-replace"
+mkdir -p "$home/.spirits/bin"
+printf '#!/bin/sh\necho an older openspec\n' >"$home/.spirits/bin/openspec"
+chmod 755 "$home/.spirits/bin/openspec"
+FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
+FAKE_OPENSPEC_INSTALL_LOG="$WORK/openspec-replace.log"
+run_install "$home" "0.6.0" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_INSTALL_LOG=""
+assert_eq "a replacing fetch exits 0" "0" "$RUN_RC"
+assert_content_eq "a successful fetch replaces the existing CLI with the selected version" \
+	"$home/.spirits/bin/openspec" "$OPENSPEC_PLACED_CONTENT"
+assert_eq "a replacing fetch calls the subcommand exactly once" "1" "$(wc -l <"$WORK/openspec-replace.log")"
+
+# 28c. A failed fetch on the placement path: the reason is shown, the installer warns and still
+# succeeds, the existing CLI keeps its content, and neither the executable placement nor the managed
+# install is retried (each asked exactly once for this run).
+make_release 0.6.2 "fake spirits 0.6.2"
+write_releases <<'EOF'
+spirits-v0.6.2 false false
+EOF
+home="$WORK/home-openspec-failed"
+mkdir -p "$home/.spirits/bin"
+printf '#!/bin/sh\necho an older openspec\n' >"$home/.spirits/bin/openspec"
+chmod 755 "$home/.spirits/bin/openspec"
+FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
+FAKE_OPENSPEC_FAIL=1
+FAKE_MANAGED_INSTALL_LOG="$WORK/managed-failed-openspec.log"
+log_at=$(log_snapshot)
+run_install "$home" "0.6.2" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_FAIL=""
+assert_eq "a failed OpenSpec fetch exits 0" "0" "$RUN_RC"
+assert_content_eq "a failed fetch keeps the existing CLI's content" "$home/.spirits/bin/openspec" \
+	"$OLDER_OPENSPEC"
+assert_contains "a failed fetch reports its reason" "$(cat "$RUN_ERR")" "Checksum mismatch"
+assert_contains "a failed fetch warns that the run continues" "$(cat "$RUN_ERR")" \
+	"spirits and its managed set were left as they are"
+assert_executable "a failed fetch keeps the spirits binary" "$home/.spirits/bin/spirits"
+assert_eq "a failed fetch keeps the managed set" "present" \
+	"$([ -e "$home/.spirits/managed-pi/current" ] && echo present || echo missing)"
+assert_eq "a failed fetch does not re-request the executable asset" "1" \
+	"$(count_new_log "$log_at" "spirits-v0.6.2/spirits-linux-x64 200")"
+assert_eq "a failed fetch does not re-run the managed install" "1" \
+	"$(wc -l <"$WORK/managed-failed-openspec.log")"
+FAKE_MANAGED_INSTALL_LOG=""
 FAKE_SPIRITS_HELP=""
 
-# 28b. A refusal places nothing and still succeeds.
-home="$WORK/home-openspec-no"
+# 28d. A failed fetch on the same-version path that places nothing at all: the run stays successful,
+# places nothing, and the next run's binary still works.
+home="$WORK/home-openspec-fail-uptodate"
 mkdir -p "$home"
+run_install "$home" "0.6.2" "$STUB_DIR:$PATH"
 FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$home" "0.6.0" "$STUB_DIR:$PATH" "$WORK/answer-no"
-assert_eq "a refusal exits 0" "0" "$RUN_RC"
-assert_file_absent "a refusal places no OpenSpec CLI" "$home/.spirits/bin/openspec"
-assert_contains "a refusal says how to reopen it" "$(cat "$RUN_ERR")" "spirits openspec install"
+FAKE_OPENSPEC_FAIL=1
+run_install "$home" "" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_FAIL=""
+FAKE_SPIRITS_HELP=""
+assert_eq "the up-to-date run with a failed fetch exits 0" "0" "$RUN_RC"
+assert_contains "the up-to-date run still reports the version" "$(cat "$RUN_OUT")" "already up to date"
+assert_contains "the up-to-date failed fetch reports its reason" "$(cat "$RUN_ERR")" "Checksum mismatch"
+assert_file_absent "the up-to-date failed fetch places no OpenSpec CLI" "$home/.spirits/bin/openspec"
+assert_executable "the up-to-date failed fetch keeps the binary" "$home/.spirits/bin/spirits"
 
-# 28c. No control terminal: the step is skipped without asking.
-home="$WORK/home-openspec-notty"
-mkdir -p "$home"
-FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install "$home" "0.6.0" "$STUB_DIR:$PATH"
-assert_eq "a run without a terminal exits 0" "0" "$RUN_RC"
-assert_file_absent "a run without a terminal places no OpenSpec CLI" "$home/.spirits/bin/openspec"
-assert_not_contains "a run without a terminal asks nothing" "$(cat "$RUN_ERR")" "[y/N]"
-
-# 28d. A launcher without the subcommand is never asked, so nothing reaches the host either.
+# 28e. A launcher without the subcommand at all is never called, so nothing reaches the host either.
 home="$WORK/home-openspec-oldlauncher"
 mkdir -p "$home"
 FAKE_SPIRITS_HELP="$DEFAULT_HELP"
-run_install_on_tty "$home" "0.6.0" "$STUB_DIR:$PATH" "$WORK/answer-yes"
+FAKE_OPENSPEC_INSTALL_LOG="$WORK/openspec-old.log"
+run_install "$home" "0.6.0" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_INSTALL_LOG=""
+FAKE_SPIRITS_HELP=""
 assert_eq "an old launcher exits 0" "0" "$RUN_RC"
 assert_file_absent "an old launcher places no OpenSpec CLI" "$home/.spirits/bin/openspec"
-assert_not_contains "an old launcher is not asked" "$(cat "$RUN_ERR")" "[y/N]"
-FAKE_SPIRITS_HELP=""
+assert_file_absent "an old launcher's subcommand is never called" "$WORK/openspec-old.log"
 
-# 28e. Already installed: not asked again, and the existing file keeps its contents. The gate is that
-# something is there, so a file without an executable bit is left alone as well.
-make_release 0.6.1 "fake spirits 0.6.1"
-write_releases <<'EOF'
-spirits-v0.6.1 false false
-EOF
-home="$WORK/home-openspec-present"
+# 28f. A launcher that carries only the old fixed-version marker: no fetch, and an existing executable
+# CLI keeps its contents (spec 旧版の起動役では確認も取得もしない).
+home="$WORK/home-openspec-static-marker"
 mkdir -p "$home/.spirits/bin"
-printf 'the openspec that was already here\n' >"$home/.spirits/bin/openspec"
+printf '#!/bin/sh\necho the fixed-version openspec\n' >"$home/.spirits/bin/openspec"
 chmod 755 "$home/.spirits/bin/openspec"
-FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$home" "0.6.1" "$STUB_DIR:$PATH" "$WORK/answer-yes"
-assert_eq "an existing OpenSpec CLI is not asked about" "0" "$RUN_RC"
-assert_content_eq "an existing OpenSpec CLI keeps its contents" "$home/.spirits/bin/openspec" \
-	"the openspec that was already here"
+FAKE_SPIRITS_HELP="$OPENSPEC_STATIC_HELP"
+FAKE_OPENSPEC_INSTALL_LOG="$WORK/openspec-static.log"
+run_install "$home" "0.6.0" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_INSTALL_LOG=""
+FAKE_SPIRITS_HELP=""
+assert_eq "a fixed-version-marker launcher exits 0" "0" "$RUN_RC"
+assert_file_absent "a fixed-version-marker launcher's subcommand is never called" "$WORK/openspec-static.log"
+assert_content_eq "a fixed-version-marker launcher keeps the existing CLI's contents" \
+	"$home/.spirits/bin/openspec" "$(printf '#!/bin/sh\necho the fixed-version openspec')"
 
-not_exec_home="$WORK/home-openspec-present-not-exec"
+# 28g. A regular file without an executable bit is kept without a request, whatever the help says.
+not_exec_home="$WORK/home-openspec-not-exec"
 mkdir -p "$not_exec_home/.spirits/bin"
 printf 'a file that is not runnable\n' >"$not_exec_home/.spirits/bin/openspec"
 chmod 644 "$not_exec_home/.spirits/bin/openspec"
 FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$not_exec_home" "0.6.1" "$STUB_DIR:$PATH" "$WORK/answer-yes"
-assert_not_contains "an existing file that is not executable is not asked about" "$(cat "$RUN_ERR")" "[y/N]"
-assert_content_eq "an existing file that is not executable keeps its contents" \
+FAKE_OPENSPEC_INSTALL_LOG="$WORK/openspec-not-exec.log"
+run_install "$not_exec_home" "0.6.2" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_INSTALL_LOG=""
+FAKE_SPIRITS_HELP=""
+assert_eq "a non-executable existing file install exits 0" "0" "$RUN_RC"
+assert_file_absent "a non-executable existing file means zero fetch calls" "$WORK/openspec-not-exec.log"
+assert_content_eq "a non-executable existing file keeps its contents" \
 	"$not_exec_home/.spirits/bin/openspec" "a file that is not runnable"
 
-# A link whose target is gone still holds the placement path: `test -e` cannot see it, and a placement would
-# rename onto it and take whatever it points at along.
-dangling_home="$WORK/home-openspec-present-dangling"
+# 28h. A link whose target is gone still holds the placement path: `test -e` cannot see it, and a
+# placement would rename onto it and take whatever it points at along. Zero calls, link unchanged.
+dangling_home="$WORK/home-openspec-dangling"
 mkdir -p "$dangling_home/.spirits/bin"
 ln -s "$dangling_home/nowhere/openspec" "$dangling_home/.spirits/bin/openspec"
 FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$dangling_home" "0.6.1" "$STUB_DIR:$PATH" "$WORK/answer-yes"
-assert_not_contains "a dangling link is not asked about" "$(cat "$RUN_ERR")" "[y/N]"
+FAKE_OPENSPEC_INSTALL_LOG="$WORK/openspec-dangling.log"
+run_install "$dangling_home" "0.6.2" "$STUB_DIR:$PATH"
+FAKE_OPENSPEC_INSTALL_LOG=""
+FAKE_SPIRITS_HELP=""
+assert_eq "a dangling link install exits 0" "0" "$RUN_RC"
+assert_file_absent "a dangling link means zero fetch calls" "$WORK/openspec-dangling.log"
 assert_eq "a dangling link keeps the path it points at" \
 	"$(readlink "$dangling_home/.spirits/bin/openspec")" "$dangling_home/nowhere/openspec"
-FAKE_SPIRITS_HELP=""
-
-# 28f. A failed placement leaves the run successful and the spirits binary in place.
-home="$WORK/home-openspec-failed"
-mkdir -p "$home"
-FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-FAKE_OPENSPEC_FAIL=1
-run_install_on_tty "$home" "0.6.0" "$STUB_DIR:$PATH" "$WORK/answer-yes"
-FAKE_OPENSPEC_FAIL=""
-assert_eq "a failed OpenSpec placement exits 0" "0" "$RUN_RC"
-assert_file_absent "a failed placement leaves no OpenSpec CLI" "$home/.spirits/bin/openspec"
-assert_contains "a failed placement reports its reason" "$(cat "$RUN_ERR")" "Checksum mismatch"
-assert_executable "a failed placement keeps the spirits binary" "$home/.spirits/bin/spirits"
-assert_eq "a failed placement keeps the managed set" "present" \
-	"$([ -e "$home/.spirits/managed-pi/current" ] && echo present || echo missing)"
-
-# 28g. The consent path is taken on a same-version run that places nothing at all, and the question comes
-# before the answer is waited for.
-home="$WORK/home-openspec-uptodate"
-mkdir -p "$home"
-FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$home" "0.6.1" "$STUB_DIR:$PATH" "$WORK/answer-yes"
-assert_contains "the up-to-date run still asks" "$(cat "$RUN_ERR")" "[y/N]"
-assert_file_exists "the up-to-date run places the OpenSpec CLI" "$home/.spirits/bin/openspec"
-
-# 28h. A terminal nobody answers: the question is still put on it, and the silence reads as no.
-printf '' >"$WORK/answer-empty"
-home="$WORK/home-openspec-noanswer"
-mkdir -p "$home"
-FAKE_SPIRITS_HELP="$OPENSPEC_HELP"
-run_install_on_tty "$home" "0.6.1" "$STUB_DIR:$PATH" "$WORK/answer-empty"
-assert_eq "an unanswered question exits 0" "0" "$RUN_RC"
-assert_contains "an unanswered question shows what was asked" "$(cat "$RUN_ERR")" "[y/N]"
-assert_contains "an unanswered question says it was not installed" "$(cat "$RUN_ERR")" "was not installed"
-assert_file_absent "an unanswered question places no OpenSpec CLI" "$home/.spirits/bin/openspec"
-FAKE_SPIRITS_HELP=""
 
 # 28i. Uninstall names the placed CLI only when it is there, and never the shared skills.
-run_uninstall "$WORK/home-openspec-present" "$MIN_PATH_DIR"
+run_uninstall "$WORK/home-openspec-replace" "$MIN_PATH_DIR"
 assert_contains "uninstall names the placed OpenSpec CLI" "$(cat "$RUN_OUT")" "To remove the OpenSpec CLI"
 assert_not_contains "uninstall never names the shared skills" "$(cat "$RUN_OUT")" ".agents/skills"
-run_uninstall "$WORK/home-openspec-notty" "$MIN_PATH_DIR"
+run_uninstall "$WORK/home-openspec-oldlauncher" "$MIN_PATH_DIR"
 assert_not_contains "uninstall without a placed CLI names no OpenSpec line" "$(cat "$RUN_OUT")" "To remove the OpenSpec CLI"
 
 # --- Summary --------------------------------------------------------------------------------

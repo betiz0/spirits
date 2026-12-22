@@ -1,49 +1,54 @@
 /**
  * Placing the standalone OpenSpec CLI next to the launcher.
  *
- * The launcher's `openspec install` subcommand calls this. The archive is fetched from one fixed URL and
- * its **bytes** are hashed before anything is unpacked, because the release ships a kit (an executable
- * plus a licence) and only the archive as a whole carries the pinned digest (design Context F-10). Nothing
- * is written into the install directory until a verified archive has produced an executable: every failure
- * path leaves an existing `~/.spirits/bin/openspec` exactly as it was, which is what makes a refused or a
- * failed install safe to walk away from (spec `binary-distribution` / 検証失敗では配置しない).
+ * The launcher's `openspec install` subcommand calls this, and the installer and the self-update call the
+ * same function. Neither the version nor the digest is a fixed value: the release is resolved from the
+ * OpenSpec repository at run time (the newest stable `v*` release old enough to clear the age gate) and
+ * the archive's **bytes** are hashed against that same release's `SHA256SUMS` entry before anything is
+ * unpacked (`bundle-latest-openspec` D2, D3). Nothing is written into the install directory until a
+ * verified archive has produced an executable: every failure path leaves an existing
+ * `~/.spirits/bin/openspec` exactly as it was, which is what makes a refused or a failed install safe to
+ * walk away from (spec `binary-distribution` / 検証失敗では配置しない).
  *
- * The download is the one parameter a test replaces, and it answers with real archive bytes: unpacking,
- * the move onto the install path, and the PATH lookup are the code under test. The staging directory is
- * made inside the install directory, so the move of the verified executable never crosses devices.
+ * The fetch is the one parameter a test replaces, and it answers with a release list, a checksum list, and
+ * real archive bytes: the selection, the unpacking, the move onto the install path, and the PATH lookup are
+ * the code under test. The staging directory is made inside the install directory, so the move of the
+ * verified executable never crosses devices.
  */
 
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	OPENSPEC_ARCHIVE_ASSET_NAME,
 	OPENSPEC_ARCHIVE_NAME,
+	OPENSPEC_CHECKSUM_ASSET_NAME,
 	OPENSPEC_CLI_NAME,
 	OPENSPEC_CLI_TIMEOUT_MS,
 	OPENSPEC_PASS_THROUGH_LINE,
+	OPENSPEC_RELEASE_MIN_AGE_SECONDS,
+	OPENSPEC_RELEASE_REPOSITORY,
+	OPENSPEC_RELEASE_TAG_PREFIX,
 	OPENSPEC_SHADOW_TAIL,
-	OPENSPEC_STANDALONE_SHA256,
-	OPENSPEC_STANDALONE_URL,
 	SPIRITS_BIN_DIR_NAME,
 	SPIRITS_CONFIG_DIR_NAME,
 	UPDATE_TEMP_DIR_PREFIX,
 } from "../constants.ts";
 import { guardTempDir } from "./cleanup.ts";
-import { downloadArtifactWithDigest } from "./download.ts";
+import { downloadChecksummedArtifact } from "./download.ts";
+import { releaseAssetUrl, resolveLatestStableRelease, resolveReleaseBaseUrl } from "./release.ts";
 import type { EnvLike, FetchLike } from "./types.ts";
 
 /** Options accepted by {@link installOpenspecArtifact}. */
 export interface InstallOpenspecOptions {
 	/** Home directory the install directory hangs under. */
 	home: string;
-	/** Where the archive comes from: the only input a test replaces, answering with real bytes. */
+	/** Where the release list, the checksum list, and the archive come from: the input a test replaces. */
 	fetch: FetchLike;
-	/** Idle timeout for the download. Unit: milliseconds. */
+	/** Idle timeout for each request. Unit: milliseconds. */
 	timeoutMs?: number;
-	/** Environment consulted for the PATH lookup. */
+	/** Environment consulted for the fixture base URLs and the PATH lookup. */
 	env?: EnvLike;
-	/** SHA256 of the pinned archive. A test hands in the digest of the fixture its fetch serves. */
-	expectedSha256?: string;
 }
 
 /** What a placement did: where the file landed, or why it did not. */
@@ -62,6 +67,36 @@ function errorMessage(error: unknown): string {
 /** The install directory the launcher's own tools live in (`~/.spirits/bin`). */
 export function spiritsBinDir(home: string): string {
 	return join(home, SPIRITS_CONFIG_DIR_NAME, SPIRITS_BIN_DIR_NAME);
+}
+
+/**
+ * Whether an automatic caller may replace what sits on the placement path.
+ *
+ * Only an executable regular file is in scope for a replacement; a symbolic link (including one whose
+ * target is gone) would be renamed over and take whatever it points at with it, and a regular file the
+ * user running the update cannot execute is not a CLI spirits is allowed to run or overwrite
+ * (spec `binary-distribution` / 自動取得が置換する既存ファイルの範囲). "Executable" is the calling user's
+ * verdict, not any bit in the mode: a file whose execute bits belong to group or other only (0641, say)
+ * is not runnable by its owner, so `access(X_OK)` decides after `lstat` has confirmed a regular file.
+ * An empty path is fetchable. When `lstat` cannot answer, there is no safe verdict and the existing
+ * entry wins: skipping costs one skipped fetch, guessing wrong costs a user's file. Manual
+ * `spirits openspec install` does not consult this gate; its existing replacement and failure contract
+ * is unchanged.
+ */
+export async function autoFetchMayReplace(targetPath: string): Promise<boolean> {
+	let info;
+	try {
+		info = await lstat(targetPath);
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
+	}
+	if (info.isSymbolicLink() || !info.isFile()) return false;
+	try {
+		await access(targetPath, fsConstants.X_OK);
+	} catch {
+		return false;
+	}
+	return true;
 }
 
 /** The PATH directories of an environment, in order, skipping empty and relative entries. */
@@ -109,7 +144,27 @@ function placementMessage(placedPath: string, installDir: string, shadowDir: str
 }
 
 /**
- * Download the pinned archive, verify its bytes, and place its executable.
+ * The executable the verified archive holds, refused when it is not one.
+ *
+ * `lstat`, never `stat`: `tar` restores a symlink as a symlink, and following it would chmod the file it
+ * points at and move that file onto the install path. A target inside the staging directory is deleted by
+ * the cleanup right after, leaving a broken link; a target outside it puts one of the user's own files on
+ * the path the launcher runs (spec 検証済み archive のリンクを配置しない).
+ */
+async function verifiedExecutable(extractedDir: string): Promise<string> {
+	const source = join(extractedDir, OPENSPEC_CLI_NAME);
+	const info = await lstat(source).catch(() => undefined);
+	if (info?.isSymbolicLink()) {
+		throw new Error(`The archive holds ${OPENSPEC_CLI_NAME} as a symbolic link, which is not placed.`);
+	}
+	if (info === undefined || !info.isFile()) {
+		throw new Error(`The archive does not contain an executable ${OPENSPEC_CLI_NAME}.`);
+	}
+	return source;
+}
+
+/**
+ * Resolve the newest eligible OpenSpec release, verify its archive, and place its executable.
  *
  * The verification is of the archive itself and happens while it streams, so a mismatch never reaches the
  * unpacker. Extraction runs in a staging directory made inside the install directory, and only the verified
@@ -131,21 +186,28 @@ export async function installOpenspecArtifact(options: InstallOpenspecOptions): 
 	}
 	const guard = guardTempDir(tempDir);
 	try {
-		const archivePath = join(tempDir, OPENSPEC_ARCHIVE_NAME);
-		await downloadArtifactWithDigest({
+		const release = await resolveLatestStableRelease({
+			env,
 			fetch: options.fetch,
-			artifactUrl: OPENSPEC_STANDALONE_URL,
-			expectedSha256: options.expectedSha256 ?? OPENSPEC_STANDALONE_SHA256,
+			timeoutMs,
+			repository: OPENSPEC_RELEASE_REPOSITORY,
+			tagPrefix: OPENSPEC_RELEASE_TAG_PREFIX,
+			minAgeSeconds: OPENSPEC_RELEASE_MIN_AGE_SECONDS,
+		});
+		const assetUrl = (assetName: string) =>
+			releaseAssetUrl(OPENSPEC_RELEASE_REPOSITORY, release.tag, assetName, resolveReleaseBaseUrl(env));
+		const archivePath = join(tempDir, OPENSPEC_ARCHIVE_NAME);
+		await downloadChecksummedArtifact({
+			fetch: options.fetch,
+			assetUrl: assetUrl(OPENSPEC_ARCHIVE_ASSET_NAME),
+			checksumListUrl: assetUrl(OPENSPEC_CHECKSUM_ASSET_NAME),
+			assetName: OPENSPEC_ARCHIVE_ASSET_NAME,
 			destinationPath: archivePath,
 			timeoutMs,
 		});
 		const extractedDir = join(tempDir, "extracted");
 		await extractArchive(archivePath, extractedDir);
-		const source = join(extractedDir, OPENSPEC_CLI_NAME);
-		const info = await stat(source).catch(() => undefined);
-		if (info === undefined || !info.isFile()) {
-			throw new Error(`The archive does not contain an executable ${OPENSPEC_CLI_NAME}.`);
-		}
+		const source = await verifiedExecutable(extractedDir);
 		const targetPath = join(targetDir, OPENSPEC_CLI_NAME);
 		await chmod(source, 0o755);
 		await rename(source, targetPath);

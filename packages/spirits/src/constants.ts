@@ -48,9 +48,18 @@ export const ROLE_APPROVALS_FILE_NAME = "role-approvals.json";
 // Self update (`spirits update` and scripts/install.sh)
 // ---------------------------------------------------------------------------
 
+/** A GitHub repository, addressed as the pair the release resolver and the asset URLs need. */
+export interface GitHubRepository {
+	readonly owner: string;
+	readonly repo: string;
+}
+
 /** GitHub repository that hosts the release artifacts. Shared contract with scripts/install.sh. */
 export const GITHUB_OWNER = "betiz0";
 export const GITHUB_REPO = "spirits";
+
+/** The repository spirits' own releases come from, as the pair the release resolver takes. */
+export const SPIRITS_RELEASE_REPOSITORY: GitHubRepository = { owner: GITHUB_OWNER, repo: GITHUB_REPO };
 
 /** Release tag prefix; the version is appended (`spirits-v0.3.0`). */
 export const RELEASE_TAG_PREFIX = "spirits-v";
@@ -2104,16 +2113,30 @@ export const OPENSPEC_MIN_VERSION = "2.1.0";
 export const OPENSPEC_COMMAND_PREFIX = "opsx-";
 
 /**
- * The standalone OpenSpec archive the launcher installs, as a full URL (design Context F-10).
+ * The repository whose releases the OpenSpec CLI is fetched from.
  *
- * A fixed URL rather than a composed one, because the digest below pins exactly this asset: a moving
- * base URL would leave the checksum guessing about another release.
+ * Neither the selected version nor the archive's digest is a fixed value: the placement resolves the
+ * newest eligible release at run time and verifies the archive against the checksum list of that same
+ * release (`bundle-latest-openspec` D2, D3). Only the contract words below are pinned here.
  */
-export const OPENSPEC_STANDALONE_URL =
-	"https://github.com/Fission-AI/OpenSpec/releases/download/v2.4.1/openspec-linux-x64.tar.gz";
+export const OPENSPEC_RELEASE_REPOSITORY: GitHubRepository = { owner: "Fission-AI", repo: "OpenSpec" };
 
-/** SHA256 of {@link OPENSPEC_STANDALONE_URL}, the entry the same release's `SHA256SUMS` carries for it. */
-export const OPENSPEC_STANDALONE_SHA256 = "2eda46e7945b2cd046012e51077884f9f70d769ffc11caba5b29b408c2e2a1c0";
+/** Release tag prefix of {@link OPENSPEC_RELEASE_REPOSITORY}. */
+export const OPENSPEC_RELEASE_TAG_PREFIX = "v";
+
+/**
+ * The shortest age of an OpenSpec release the launcher will place. Unit: seconds (2 days).
+ *
+ * A release younger than this has had no independent use to fail in, and an unreadable `published_at`
+ * cannot clear the gate, so such a release is never eligible (spec `binary-distribution`).
+ */
+export const OPENSPEC_RELEASE_MIN_AGE_SECONDS = 172800;
+
+/** The archive asset of the selected release that holds the CLI. */
+export const OPENSPEC_ARCHIVE_ASSET_NAME = "openspec-linux-x64.tar.gz";
+
+/** The checksum list of the same release, whose entry for the archive is the digest of trust. */
+export const OPENSPEC_CHECKSUM_ASSET_NAME = "SHA256SUMS";
 
 /** Environment variable that keeps an `openspec` process spirits starts from sending usage analytics. */
 export const OPENSPEC_TELEMETRY_ENV = "OPENSPEC_TELEMETRY";
@@ -2192,17 +2215,30 @@ export const OPENSPEC_ARCHIVE_NAME = "openspec.tar.gz";
 /** Usage line shown for `spirits openspec <anything that is not install>`. */
 export const OPENSPEC_SUBCOMMAND_USAGE = "Usage: spirits openspec install";
 
-/** Why that usage line is the whole answer: there is one subcommand, and it needs consent in an installer. */
+/** Why that usage line is the whole answer: there is one subcommand, and it fetches and places the CLI. */
 export const OPENSPEC_SUBCOMMAND_NOTE =
-	"`install` is the only OpenSpec subcommand; it places the standalone CLI next to the launcher.";
+	"`install` is the only OpenSpec subcommand; it fetches the CLI and places it next to the launcher.";
 
 /**
- * What the installer's confirmation offers, so the same words appear in `--help` (design Decision 5).
+ * The phrase in {@link OPENSPEC_HELP_LINE} that identifies a launcher able to resolve and fetch the
+ * newest stable OpenSpec release (`bundle-latest-openspec` D1).
  *
- * The installer asks only when the placed binary exists and shows this line, which is how a script tells a
- * launcher that can install OpenSpec from one that cannot.
+ * The installer and the self-update call the automatic fetch only when the placed launcher's public
+ * `--help` carries this text (spec `binary-distribution` / インストーラによる OpenSpec の自動取得). A
+ * launcher that only knows the fixed-version `spirits openspec install` marker prints no such phrase,
+ * and those callers leave its existing OpenSpec file alone. `scripts/install.sh` and
+ * `scripts/install.test.sh` grep for exactly this string; the real 0.9.14 help contains the old marker
+ * but never this phrase.
  */
-export const OPENSPEC_HELP_LINE = "  spirits openspec install                     place the standalone OpenSpec CLI in ~/.spirits/bin";
+export const OPENSPEC_DYNAMIC_HELP_MARKER = "latest stable OpenSpec";
+
+/**
+ * The help line naming the OpenSpec subcommand, printed by the launcher's public `--help`.
+ *
+ * The line carries {@link OPENSPEC_DYNAMIC_HELP_MARKER}, so the help doubles as the capability marker
+ * the installer and the self-update read before an automatic fetch.
+ */
+export const OPENSPEC_HELP_LINE = `  spirits openspec install                   fetch the ${OPENSPEC_DYNAMIC_HELP_MARKER} CLI here`;
 
 /**
  * The tail of the shadow line, appended to the path that answers to `openspec` before the placed file.

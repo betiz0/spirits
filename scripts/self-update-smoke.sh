@@ -20,6 +20,13 @@
 # real spirits-v0.9.14 release or any target asset cannot be obtained, the migration check
 # remains incomplete; do not run this script and present its result as migration evidence.
 #
+# The fixture also serves a local OpenSpec release (one stable `v*` tag old enough to clear the
+# age gate, its `SHA256SUMS`, and its archive) and asserts the migration contract of
+# `bundle-latest-openspec`: the first update, run by the old launcher without dynamic-fetch support,
+# asks the OpenSpec endpoints nothing and keeps the existing `~/.spirits/bin/openspec`; the next
+# update, run by the new launcher, fetches the fixture release and replaces that file with the
+# archive's executable.
+#
 # The fixture needs network access only for assets the caller has not already supplied. The old
 # binary, new shell/helper, manifest, bundle, pi-node-modules.tar.gz, and bun.tgz must all exist
 # locally before the server starts.
@@ -93,6 +100,14 @@ BUN_TARBALL=${SPIRITS_SMOKE_BUN_TARBALL:-$NEW_BINARY_DIR/$BUN_TARBALL_ASSET}
 # binaries; nothing from this change onward asks for them.
 COMPAT_ASSETS="dark.json light.json"
 
+# The local OpenSpec release the launcher's automatic fetch resolves: one stable `v*` entry whose
+# published date clears the age gate, plus the archive and `SHA256SUMS` of that same tag. The
+# repository, tag prefix, and asset names are the contract in
+# packages/spirits/src/constants.ts (OPENSPEC_RELEASE_REPOSITORY and the asset names).
+OPENSPEC_RELEASE_PATH="repos/Fission-AI/OpenSpec/releases"
+OPENSPEC_DOWNLOAD_DIR="Fission-AI/OpenSpec/releases/download/v9.9.9"
+OPENSPEC_ARCHIVE="openspec-linux-x64.tar.gz"
+
 # Read the versions from the served manifest so the assertions do not duplicate the pins.
 SET_ID=$(sed -n 's/^[[:space:]]*"setId": "\([^"]*\)".*/\1/p' "$MANAGED_MANIFEST" | head -n 1)
 PI_VERSION=$(sed -n '/"pi"[[:space:]]*:/,/"extension"[[:space:]]*:/s/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$MANAGED_MANIFEST" | head -n 1)
@@ -147,6 +162,16 @@ for name in $COMPAT_ASSETS; do
 		serve_with_checksum "$THEME_SOURCE_DIR/$name"
 	fi
 done
+
+# Build and serve the OpenSpec release: an archive whose `openspec` is a distinguishable script,
+# the `SHA256SUMS` entry for it, and the release list the age gate accepts.
+mkdir -p "$SERVER_ROOT/repos/Fission-AI/OpenSpec" "$SERVER_ROOT/$OPENSPEC_DOWNLOAD_DIR" "$WORK_DIR/openspec-src"
+printf '#!/bin/sh\necho openspec 9.9.9 fixture\n' >"$WORK_DIR/openspec-src/openspec"
+chmod 755 "$WORK_DIR/openspec-src/openspec"
+tar -czf "$SERVER_ROOT/$OPENSPEC_DOWNLOAD_DIR/$OPENSPEC_ARCHIVE" -C "$WORK_DIR/openspec-src" openspec
+(cd "$SERVER_ROOT/$OPENSPEC_DOWNLOAD_DIR" && sha256sum "$OPENSPEC_ARCHIVE" >SHA256SUMS)
+printf '[{"tag_name":"v9.9.9","draft":false,"prerelease":false,"published_at":"2020-01-01T00:00:00Z"}]\n' \
+	>"$SERVER_ROOT/$OPENSPEC_RELEASE_PATH"
 
 PORT=$(bun "$SCRIPT_DIR/free-port.ts")
 bun "$SCRIPT_DIR/serve-static.ts" --port "$PORT" --dir "$SERVER_ROOT" >"$WORK_DIR/server.log" 2>&1 &
@@ -332,9 +357,13 @@ run_fresh_case() { # label home route-arg...
 	echo "No-set first launch verified [$fresh_label]" >&2
 }
 
-# Place the real old compiled launcher at the same path the installer and updater use.
+# Place the real old compiled launcher at the same path the installer and updater use, next to an
+# OpenSpec CLI an earlier placement left there. The first update must keep that file byte for byte.
 cp "$OLD_BINARY" "$INSTALL_DIR/spirits"
 chmod 755 "$INSTALL_DIR/spirits"
+printf 'the openspec from before the update\n' >"$INSTALL_DIR/openspec"
+chmod 755 "$INSTALL_DIR/openspec"
+cp "$INSTALL_DIR/openspec" "$WORK_DIR/openspec-before"
 if ! run_isolated "$FAKE_HOME" "$INSTALL_DIR/spirits" --version \
 	>"$WORK_DIR/old-version.out" 2>"$WORK_DIR/old-version.err"; then
 	fail_with_output "old launcher version check failed" "$WORK_DIR/old-version.out" "$WORK_DIR/old-version.err"
@@ -360,6 +389,19 @@ assert_no_temp_dirs after-update "$FAKE_HOME"
 assert_managed_set after-update "$FAKE_HOME"
 assert_routes after-update "$FAKE_HOME"
 
+# spec `self-update` / 非対応旧版からの初回更新では取得しない: the update ran on the old launcher, so
+# the OpenSpec endpoints were never asked and the existing CLI is the file that was already there.
+openspec_asks=$(grep -c 'Fission-AI/OpenSpec' "$WORK_DIR/server.log" || true)
+if [ "$openspec_asks" != 0 ]; then
+	echo "Error: the first update from the unsupported launcher requested OpenSpec $openspec_asks times." >&2
+	exit 1
+fi
+if ! cmp -s "$INSTALL_DIR/openspec" "$WORK_DIR/openspec-before"; then
+	echo "Error: the first update changed the existing OpenSpec CLI." >&2
+	exit 1
+fi
+echo "OpenSpec kept across the first update [$EXPECTED_VERSION migration]: 0 requests, file unchanged" >&2
+
 # The state a pre-managed release leaves behind: theme assets next to the executable. The updated
 # shell neither reads nor re-fetches them, so the fixture drops them and the run stays zero.
 rm -rf "$INSTALL_DIR/theme"
@@ -379,6 +421,23 @@ grep -q "already up to date" "$WORK_DIR/repair.out" || {
 	cat "$WORK_DIR/repair.out" >&2
 	exit 1
 }
+
+# spec `self-update` / 置換なしの自己更新でも自動取得する and 既存 CLI は成功時だけ置換する: this run
+# executes the new launcher, so the fixture release is fetched and the kept CLI is replaced by the
+# archive's executable.
+if ! grep -q "$OPENSPEC_RELEASE_PATH" "$WORK_DIR/server.log"; then
+	echo "Error: the second update did not resolve the OpenSpec release." >&2
+	exit 1
+fi
+if ! cmp -s "$INSTALL_DIR/openspec" "$WORK_DIR/openspec-src/openspec"; then
+	echo "Error: the second update did not replace the OpenSpec CLI with the selected version." >&2
+	exit 1
+fi
+[ -x "$INSTALL_DIR/openspec" ] || {
+	echo "Error: the fetched OpenSpec CLI is not executable." >&2
+	exit 1
+}
+echo "OpenSpec fetched on the second update: replaced with the fixture release's executable" >&2
 if [ -e "$INSTALL_DIR/theme" ]; then
 	echo "Error: the current-version run placed theme assets: $INSTALL_DIR/theme" >&2
 	exit 1

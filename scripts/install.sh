@@ -47,18 +47,16 @@ MANAGED_MANIFEST_URL_ENV="SPIRITS_MANAGED_PI_MANIFEST_URL"
 # Backups root holding the one-time agent directory backup taken before the first managed launch.
 BACKUP_DIR="$HOME/.spirits/backups"
 
-# The OpenSpec CLI this installer can ask to place, next to the spirits binary. The launcher's own
-# subcommand does the download, the sha256 check of the archive, and the placement; this script only
-# decides whether to ask (design Decision 5).
+# The OpenSpec CLI this installer places automatically, next to the spirits binary. The launcher's own
+# subcommand does the release resolution, the checksum check of the archive, and the placement; this
+# script only decides whether to call it (`bundle-latest-openspec` D1).
 OPENSPEC_BINARY="$INSTALL_DIR/openspec"
 
-# Text the placed launcher prints when it has the subcommand. A launcher too old for it prints no such
-# line, and the step is skipped rather than handing `openspec …` to the host.
-OPENSPEC_HELP_MARKER="spirits openspec install"
-
-# The control terminal the question is put on. It is not a parameter: pointing it at a file lets a pipeline
-# place a binary nobody agreed to, which is the one thing this step may not do.
-INSTALL_TTY="/dev/tty"
+# Text the placed launcher prints when it can fetch the newest stable OpenSpec release. A launcher that
+# only knows the fixed-version `spirits openspec install` marker prints no such line, and the automatic
+# step is skipped so its existing OpenSpec file stays as it is. Same string as
+# packages/spirits/src/constants.ts: OPENSPEC_DYNAMIC_HELP_MARKER.
+OPENSPEC_DYNAMIC_HELP_MARKER="latest stable OpenSpec"
 
 # Temporary directory prefix inside INSTALL_DIR. Shared contract with the self-update code
 # (packages/spirits/src/constants.ts): `.spirits-tmp-<pid>`.
@@ -256,38 +254,29 @@ finish_tmpdir() {
 	trap - EXIT INT TERM
 }
 
-# Ask about OpenSpec, and place it only on a yes. Every gate that fails ends the step in silence: anything
-# already at the placement path (the spec's "already installed" case, which must not be asked again or
-# overwritten, whatever its mode bits), a launcher without the subcommand, and a run with no controlling
-# terminal to ask on. A failed placement is reported and dropped: the spirits binary and the managed set this
-# run placed stay as they are, and the exit code stays 0.
+# Fetch OpenSpec automatically, best-effort, as the last step of both the placement path and the
+# up-to-date path. The step asks nothing and needs no terminal. It calls the placed launcher only when
+# both gates pass: the launcher's public `--help` carries the dynamic-fetch marker (one that only knows
+# the fixed-version `spirits openspec install` line is not asked, and its existing file stays as it is),
+# and the placement path is fetchable. A failed fetch reports its reason and the installer still
+# succeeds: the spirits binary and the managed set this run placed stay as they are, and neither is
+# re-placed.
 #
-# The placement path counts as taken by a link too, including one whose target is gone: the placement would
-# rename over it and take whatever it points at with it, and `test -e` alone cannot see a link that is.
-offer_openspec() {
-	if [ -e "$OPENSPEC_BINARY" ] || [ -L "$OPENSPEC_BINARY" ]; then
+# Only an executable regular file at the placement path is eligible for replacement. A link — including
+# one whose target is gone, which `test -e` cannot see — would be renamed over and take whatever it
+# points at with it, and a regular file without an executable bit is not a CLI to overwrite. Both are
+# kept without a request (spec `binary-distribution` / 自動取得が置換する既存ファイルの範囲).
+auto_install_openspec() {
+	if [ -L "$OPENSPEC_BINARY" ]; then
+		return 0
+	fi
+	if [ -e "$OPENSPEC_BINARY" ] && { [ ! -f "$OPENSPEC_BINARY" ] || [ ! -x "$OPENSPEC_BINARY" ]; }; then
 		return 0
 	fi
 	help=$("$INSTALLED_BINARY" --help 2>/dev/null) || return 0
 	case "$help" in
-		*"$OPENSPEC_HELP_MARKER"*) ;;
+		*"$OPENSPEC_DYNAMIC_HELP_MARKER"*) ;;
 		*) return 0 ;;
-	esac
-	# Is the terminal there at all? A run with no controlling terminal ends here, so nothing is printed about
-	# a question nobody can answer. The check runs in a subshell: on a failed redirection, `exec` would end
-	# the shell that attempts it.
-	if ! (: <"$INSTALL_TTY") 2>/dev/null; then
-		return 0
-	fi
-	# Asked before being read: nobody waits behind a question they have not seen.
-	log "Install the OpenSpec CLI next to spirits? [y/N]"
-	answer=$(head -n 1 "$INSTALL_TTY" 2>/dev/null) || answer=""
-	case "$answer" in
-		[yY]*) ;;
-		*)
-			log "OpenSpec was not installed. Run \`spirits openspec install\` later."
-			return 0
-			;;
 	esac
 	rc=0
 	output=$("$INSTALLED_BINARY" openspec install 2>&1) || rc=$?
@@ -419,7 +408,7 @@ if [ "$version_specified" = 0 ] && [ -n "$old_version" ] && [ "$old_version" = "
 		finish_tmpdir
 	fi
 	printf 'spirits %s is already up to date\n' "$new_version"
-	offer_openspec
+	auto_install_openspec
 	exit 0
 fi
 
@@ -478,5 +467,5 @@ else
 	printf 'Bun was not found on PATH. Bun is required separately for extension dependency resolution.\n'
 fi
 
-# The optional step runs last: nothing here can change what this run placed above it.
-offer_openspec
+# The best-effort step runs last: nothing here can change what this run placed above it.
+auto_install_openspec

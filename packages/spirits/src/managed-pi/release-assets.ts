@@ -11,8 +11,8 @@
  * it is installing. This module only fetches, verifies, and places.
  */
 
-import { MANAGED_PI_MANIFEST_ASSET_NAME } from "../constants.ts";
-import { releaseArtifactUrl, resolveReleaseBaseUrl } from "../update/release.ts";
+import { MANAGED_PI_MANIFEST_ASSET_NAME, SPIRITS_RELEASE_REPOSITORY } from "../constants.ts";
+import { releaseAssetUrl, resolveReleaseBaseUrl } from "../update/release.ts";
 import { resolveIdleTimeoutMs } from "../update/timeout.ts";
 import type { EnvLike, FetchLike } from "../update/types.ts";
 import { fetchManagedJson } from "./artifact.ts";
@@ -38,7 +38,12 @@ export async function fetchManagedManifestOfRelease(options: {
 	fetch: FetchLike;
 	timeoutMs: number;
 }): Promise<{ manifest: ManagedManifest; baseUrl: string; url: string }> {
-	const url = releaseArtifactUrl(options.tag, MANAGED_PI_MANIFEST_ASSET_NAME, resolveReleaseBaseUrl(options.env));
+	const url = releaseAssetUrl(
+		SPIRITS_RELEASE_REPOSITORY,
+		options.tag,
+		MANAGED_PI_MANIFEST_ASSET_NAME,
+		resolveReleaseBaseUrl(options.env),
+	);
 	const manifest = parseManagedManifest(await fetchManagedJson(options.fetch, url, options.timeoutMs));
 	return { manifest, baseUrl: new URL(".", url).toString(), url };
 }

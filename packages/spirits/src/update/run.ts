@@ -9,7 +9,7 @@
 
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { RELEASE_ARTIFACT_NAME, UPDATE_TEMP_DIR_PREFIX } from "../constants.ts";
+import { RELEASE_ARTIFACT_NAME, SPIRITS_RELEASE_REPOSITORY, UPDATE_TEMP_DIR_PREFIX } from "../constants.ts";
 import { applyVerifiedBinary } from "./apply.ts";
 import { cleanStaleTempDirs, guardTempDir } from "./cleanup.ts";
 import { downloadVerifiedArtifact } from "./download.ts";
@@ -22,7 +22,7 @@ import {
 	isOfflineEnv,
 } from "./guards.ts";
 import {
-	releaseArtifactUrl,
+	releaseAssetUrl,
 	releaseTagForVersion,
 	resolveLatestStableRelease,
 	resolveReleaseBaseUrl,
@@ -157,7 +157,12 @@ export async function runSelfUpdate(options: RunUpdateOptions): Promise<UpdateRe
 	if (tempDir === undefined) return { exitCode: 1, replaced: false };
 	const guard = guardTempDir(tempDir);
 	try {
-		const binaryUrl = releaseArtifactUrl(release.tag, RELEASE_ARTIFACT_NAME, resolveReleaseBaseUrl(options.env));
+		const binaryUrl = releaseAssetUrl(
+			SPIRITS_RELEASE_REPOSITORY,
+			release.tag,
+			RELEASE_ARTIFACT_NAME,
+			resolveReleaseBaseUrl(options.env),
+		);
 		await downloadVerifiedArtifact({
 			fetch: options.fetch,
 			artifactUrl: binaryUrl,

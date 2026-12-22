@@ -11,7 +11,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { SPIRITS_APP_NAME } from "../src/constants.ts";
+import { OPENSPEC_CLI_NAME, OPENSPEC_HELP_LINE, SPIRITS_APP_NAME } from "../src/constants.ts";
 import { classifyManagedPiArgs, type ManagedPiAction } from "../src/managed-pi/classify.ts";
 import type { ManagedIo } from "../src/managed-pi/install.ts";
 import { hostExecutablePath, OFFICIAL_PI_HOST, type HostDescriptor } from "../src/managed-pi/host.ts";
@@ -25,7 +25,12 @@ import {
 	formatUpdateRefusalMessage,
 } from "../src/update/guards.ts";
 import { runSelfUpdate, type RunUpdateOptions, type UpdateResult } from "../src/update/run.ts";
-import { installOpenspecArtifact, spiritsBinDir } from "../src/update/openspec-artifact.ts";
+import {
+	autoFetchMayReplace,
+	installOpenspecArtifact,
+	spiritsBinDir,
+} from "../src/update/openspec-artifact.ts";
+import { resolveIdleTimeoutMs } from "../src/update/timeout.ts";
 import type { FetchLike } from "../src/update/types.ts";
 import { checkBunVersion } from "./bun-gate.ts";
 import { computeEnvDefaults } from "./env-defaults.ts";
@@ -53,7 +58,7 @@ const SPIRITS_HELP = [
 	"  spirits update [self|pi|--self] [--force]  replace this binary, then the managed set",
 	"  spirits managed-pi <command>               manage the pinned host set:",
 	"                                               install | update | repair | help",
-	"  spirits openspec install                   place the standalone OpenSpec CLI here",
+	OPENSPEC_HELP_LINE,
 	"",
 	"`spirits --version` prints the spirits version. The host reads its own flags behind the",
 	"separator, for example `spirits -- --help` or `spirits -- openspec --help`. The host's commands (install, remove, list, config,",
@@ -155,11 +160,6 @@ export interface LauncherRuntime {
 	spawn?: ManagedSpawn;
 	/** Test-only seam for the self-update, so a test never replaces the running binary. */
 	runUpdate?: SelfUpdateRunner;
-	/**
-	 * The digest the OpenSpec placement verifies against. Defaults to the pinned one; a test that serves a
-	 * fixture archive hands in that fixture's digest, which is the input the check reads.
-	 */
-	openspecSha256?: string;
 }
 
 const DEFAULT_IO: ManagedIo = {
@@ -172,6 +172,33 @@ function applyEnvDefaults(env: Record<string, string | undefined>, home: string)
 	for (const [name, value] of Object.entries(computeEnvDefaults(env, home))) {
 		env[name] = value;
 	}
+}
+
+/**
+ * The automatic OpenSpec fetch of an update success, best-effort by contract.
+ *
+ * Nothing on the placement path is fetched when it is not an eligible replacement target (an
+ * executable regular file): the Releases API and the archive are never requested then, and the file or
+ * link keeps its content. A failed fetch prints its reason as a warning; the update's exit code
+ * belongs to the binary and the managed set, not to OpenSpec (spec `self-update` / 自己更新に伴う
+ * OpenSpec CLI の取得). The fetch runs under the update's own idle timeout, so the added requests
+ * honour `SPIRITS_UPDATE_IDLE_TIMEOUT_SECONDS` exactly as the binary and managed-set requests do.
+ */
+async function autoFetchOpenspec(options: {
+	home: string;
+	env: Record<string, string | undefined>;
+	fetch: FetchLike;
+	io: ManagedIo;
+}): Promise<void> {
+	if (!(await autoFetchMayReplace(join(spiritsBinDir(options.home), OPENSPEC_CLI_NAME)))) return;
+	const placed = await installOpenspecArtifact({
+		home: options.home,
+		fetch: options.fetch,
+		env: options.env,
+		timeoutMs: resolveIdleTimeoutMs(options.env),
+	});
+	if (placed.ok) options.io.out(placed.message);
+	else options.io.err(placed.message);
 }
 
 /**
@@ -243,12 +270,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				io.err(formatUncompiledMessage());
 				return 1;
 			}
-			const placed = await installOpenspecArtifact({
-				home,
-				fetch: fetchImpl,
-				env,
-				...(runtime.openspecSha256 === undefined ? {} : { expectedSha256: runtime.openspecSha256 }),
-			});
+			const placed = await installOpenspecArtifact({ home, fetch: fetchImpl, env });
 			if (!placed.ok) {
 				io.err(placed.message);
 				return 1;
@@ -279,7 +301,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 			// The managed set follows the binary it belongs to. A failed install reports the repair
 			// command and the rollback lines and turns the exit code non-zero, while the binary the
 			// update already placed stays in place.
-			return await installManagedSetAfterUpdate({
+			const managedExit = await installManagedSetAfterUpdate({
 				snapshot,
 				root,
 				fetch: fetchImpl,
@@ -287,6 +309,15 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				io,
 				...(result.releaseTag !== undefined ? { releaseTag: result.releaseTag } : {}),
 			});
+			if (managedExit !== 0) return managedExit;
+			// The OpenSpec fetch is the best-effort tail of every update success: a replacement, the
+			// up-to-date no-op, and the newer-than-stable no-op all end here (spec `self-update` /
+			// 自己更新に伴う OpenSpec CLI の取得). The gate the spec puts on the running launcher's help
+			// holds by construction: only a launcher whose help carries
+			// OPENSPEC_DYNAMIC_HELP_MARKER compiles this wiring, so the first update away from an
+			// unsupported old launcher places no OpenSpec and keeps the existing file.
+			await autoFetchOpenspec({ home, env, fetch: fetchImpl, io });
+			return managedExit;
 		}
 		case "host":
 			return await runDefaultManaged({

@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { planLauncherArgs, runLauncher, type LauncherRuntime } from "../bin/bootstrap.ts";
+import { OPENSPEC_DYNAMIC_HELP_MARKER } from "../src/constants.ts";
 import { computeEnvDefaults } from "../bin/env-defaults.ts";
 import { copyCallerEnv, installManagedSetAfterUpdate, runDefaultManaged, runManagedStartup } from "../bin/startup.ts";
 import { resolveLaunchAgentDir } from "../src/managed-pi/agent-dir-arg.ts";
@@ -10,6 +11,7 @@ import { installManagedSet } from "../src/managed-pi/install.ts";
 import { hostExecutablePath } from "../src/managed-pi/host.ts";
 import { managedBunPath } from "../src/managed-pi/layout.ts";
 import type { ManagedSpawnRequest } from "../src/managed-pi/launch.ts";
+import type { FetchLike } from "../src/update/types.ts";
 import { cleanupManagedFixture, directoryExists, makeManagedFixture, type ManagedFixture } from "./managed-pi-fixtures.ts";
 import { makeReleaseFixture, stopManagedReleaseFixtures } from "./managed-pi-release-fixtures.ts";
 
@@ -20,8 +22,19 @@ afterAll(async () => {
 	await stopManagedReleaseFixtures();
 });
 
-/** The archive the launcher's OpenSpec step downloads: the shape the release ships, plus its digest. */
-async function releaseArchive(body = "#!/bin/sh\necho openspec 2.4.1\n"): Promise<{ bytes: Uint8Array; digest: string }> {
+/** The tag the fixture publishes, old enough to clear the launcher's age gate. */
+const OPENSPEC_TAG = "v2.9.0";
+
+/** The API path the launcher resolves OpenSpec releases from, whatever base URL the run uses. */
+const OPENSPEC_API_PATH = "/repos/Fission-AI/OpenSpec/releases";
+/** The path prefix the OpenSpec release assets of the fixture live behind, whatever base URL the run uses. */
+const OPENSPEC_DOWNLOAD_PATH = "/Fission-AI/OpenSpec/releases/download/";
+
+/** The body every OpenSpec archive fixture holds; tests compare placed content against it. */
+const OPENSPEC_BODY = "#!/bin/sh\necho openspec 2.9.0\n";
+
+/** The archive the launcher's OpenSpec step downloads: the shape the release ships. */
+async function releaseArchive(body = OPENSPEC_BODY): Promise<Uint8Array> {
 	const source = await mkdtemp(join(tmpdir(), "spirits-launcher-openspec-"));
 	await writeFile(join(source, "openspec"), body, "utf8");
 	await chmod(join(source, "openspec"), 0o755);
@@ -31,7 +44,46 @@ async function releaseArchive(body = "#!/bin/sh\necho openspec 2.4.1\n"): Promis
 	expect(ran.exitCode).toBe(0);
 	const bytes = new Uint8Array(await readFile(archive));
 	await rm(source, { recursive: true, force: true });
-	return { bytes, digest: new Bun.CryptoHasher("sha256").update(bytes).digest("hex") };
+	return bytes;
+}
+
+/**
+ * A fetch routed by URL for the launcher's OpenSpec step: one eligible release, its `SHA256SUMS`, and its
+ * archive. The digest the check runs against is the entry the fixture publishes, so a test that wants a
+ * mismatch hands in the digest of other bytes.
+ */
+function openspecFixture(archive: Uint8Array, digest = new Bun.CryptoHasher("sha256").update(archive).digest("hex")): FetchLike {
+	const list = new TextEncoder().encode(`${digest}  openspec-linux-x64.tar.gz\n`);
+	const assets: Record<string, Uint8Array> = {
+		[`${OPENSPEC_TAG}/SHA256SUMS`]: list,
+		[`${OPENSPEC_TAG}/openspec-linux-x64.tar.gz`]: archive,
+	};
+	return async (input) => {
+		const path = new URL(input).pathname;
+		if (path.startsWith(OPENSPEC_API_PATH)) {
+			return Response.json([
+				{
+					tag_name: OPENSPEC_TAG,
+					draft: false,
+					prerelease: false,
+					published_at: new Date(Date.now() - 600000 * 1000).toISOString(),
+				},
+			]);
+		}
+		const body = assets[path.slice(OPENSPEC_DOWNLOAD_PATH.length)];
+		return body === undefined
+			? new Response("missing", { status: 404 })
+			: new Response(body, { status: 200, headers: { "content-type": "application/octet-stream" } });
+	};
+}
+
+/** The environment of a launcher OpenSpec run: fixture base URLs a routing fetch answers, and the caller's PATH. */
+function openspecEnv(path = ""): Record<string, string> {
+	return {
+		PATH: path,
+		SPIRITS_API_BASE_URL: "http://spirits.fixture",
+		SPIRITS_RELEASE_BASE_URL: "http://spirits.fixture",
+	};
 }
 
 /** A fixture managed set under a temporary home, with the existing agent dir left alone. */
@@ -266,11 +318,10 @@ test("an unknown openspec subcommand is refused with the usage line", async () =
 	expect(out).toEqual([]);
 });
 
-// spec scenario 検証成功で配置: the launcher fetches, checks, unpacks, and places, then reports where the
-// file landed. The digest the check runs against is this fixture's own.
+// spec scenario 検証成功で配置: the launcher resolves a release, checks its archive against that release's
+// checksum list, unpacks, and places, then reports where the file landed.
 test("openspec install places the archive it fetched and reports the path", async () => {
 	const home = await mkdtemp(join(tmpdir(), "spirits-launcher-home-"));
-	const archive = await releaseArchive();
 	const out: string[] = [];
 	const err: string[] = [];
 	const exitCode = await runLauncherOf({
@@ -278,9 +329,8 @@ test("openspec install places the archive it fetched and reports the path", asyn
 		out,
 		err,
 		home,
-		env: { PATH: "" },
-		openspecSha256: archive.digest,
-		fetch: async () => new Response(archive.bytes, { status: 200 }),
+		env: openspecEnv(),
+		fetch: openspecFixture(await releaseArchive()),
 	});
 	expect(exitCode).toBe(0);
 	const placed = join(home, ".spirits", "bin", "openspec");
@@ -295,7 +345,6 @@ test("openspec install places the archive it fetched and reports the path", asyn
 // read back afterwards: a run that overwrote it would fail here instead of passing on an absence.
 test("a mismatching archive is a non-zero exit that places nothing", async () => {
 	const home = await mkdtemp(join(tmpdir(), "spirits-launcher-home-"));
-	const archive = await releaseArchive();
 	const placed = join(home, ".spirits", "bin", "openspec");
 	await mkdir(join(placed, ".."), { recursive: true });
 	const existing = "#!/bin/sh\necho the file that was already here\n";
@@ -307,9 +356,11 @@ test("a mismatching archive is a non-zero exit that places nothing", async () =>
 		out,
 		err,
 		home,
-		env: { PATH: "" },
-		openspecSha256: new Bun.CryptoHasher("sha256").update("a different archive than the one fetched").digest("hex"),
-		fetch: async () => new Response(archive.bytes, { status: 200 }),
+		env: openspecEnv(),
+		fetch: openspecFixture(
+			await releaseArchive(),
+			new Bun.CryptoHasher("sha256").update("a different archive than the one fetched").digest("hex"),
+		),
 	});
 	expect(exitCode).toBe(1);
 	expect(err.join("\n")).toContain("was not installed");
@@ -325,7 +376,6 @@ test("a placement behind another openspec says which one answers first", async (
 	const earlier = await mkdtemp(join(tmpdir(), "spirits-launcher-other-"));
 	await writeFile(join(earlier, "openspec"), "#!/bin/sh\necho the other one\n", "utf8");
 	await chmod(join(earlier, "openspec"), 0o755);
-	const archive = await releaseArchive();
 	const out: string[] = [];
 	const err: string[] = [];
 	const exitCode = await runLauncherOf({
@@ -333,9 +383,8 @@ test("a placement behind another openspec says which one answers first", async (
 		out,
 		err,
 		home,
-		env: { PATH: earlier },
-		openspecSha256: archive.digest,
-		fetch: async () => new Response(archive.bytes, { status: 200 }),
+		env: openspecEnv(earlier),
+		fetch: openspecFixture(await releaseArchive()),
 	});
 	expect(exitCode).toBe(0);
 	expect(out.join("\n")).toContain(join(home, ".spirits", "bin", "openspec"));
@@ -346,12 +395,14 @@ test("a placement behind another openspec says which one answers first", async (
 });
 
 // spec `binary-distribution` / コンパイル済み spirits の起動: the help lists the new subcommand and the
-// separator spelling, and `--version` still answers alone.
+// separator spelling, and `--version` still answers alone. The help also carries the dynamic-fetch marker
+// (scenario 公開 help に動的取得対応の表示がある): it is the gate text `scripts/install.sh` greps for.
 test("help lists openspec install and keeps the version line alone", async () => {
 	const out: string[] = [];
 	const err: string[] = [];
 	expect(await runLauncherOf({ argv: ["--help"], out, err })).toBe(0);
 	expect(out.join("\n")).toContain("spirits openspec install");
+	expect(out.join("\n")).toContain(OPENSPEC_DYNAMIC_HELP_MARKER);
 	expect(out.join("\n")).toContain("spirits -- openspec --help");
 
 	const versionOut: string[] = [];
@@ -359,6 +410,293 @@ test("help lists openspec install and keeps the version line alone", async () =>
 	expect(versionOut).toHaveLength(1);
 	expect(versionOut[0]).toContain("0.1.0");
 	expect(versionOut[0]).not.toContain("openspec");
+});
+
+/**
+ * A fetch for the update path: the spirits self-update release list and binary come from the answer,
+ * the OpenSpec endpoints from the given fixture (every OpenSpec path is recorded so a test can count
+ * them), and everything else — the managed-set assets — passes to the real fetch of the release
+ * fixture server. This is what lets one launcher run exercise the whole update wiring: replacement,
+ * managed install, and the OpenSpec tail, over one temporary HOME.
+ */
+function updatePathFetch(options: {
+	/** Tag the spirits releases list reports; `undefined` answers the list with HTTP 500. */
+	spiritsTag: string | undefined;
+	/** OpenSpec fixture for the OpenSpec endpoints; without it they answer 503. */
+	openspec?: FetchLike;
+	/** Refuse the managed manifest so the managed install fails. */
+	manifestFails?: boolean;
+	/** Every OpenSpec path this fetch saw, in request order. */
+	record: string[];
+}): FetchLike {
+	const binary = new TextEncoder().encode("#!/bin/sh\necho the replaced launcher\n");
+	const digest = new Bun.CryptoHasher("sha256").update(binary).digest("hex");
+	const assetBase = options.spiritsTag === undefined ? "" : `/betiz0/spirits/releases/download/spirits-v${options.spiritsTag}/`;
+	return async (input, init) => {
+		const path = new URL(input).pathname;
+		if (path.startsWith("/repos/Fission-AI/OpenSpec") || path.startsWith(OPENSPEC_DOWNLOAD_PATH)) {
+			options.record.push(path);
+			return options.openspec
+				? await options.openspec(input, init)
+			: new Response("no openspec fixture", { status: 503 });
+		}
+		if (path === "/repos/betiz0/spirits/releases") {
+			return options.spiritsTag === undefined
+				? new Response("server error", { status: 500 })
+				: Response.json([{ tag_name: `spirits-v${options.spiritsTag}`, draft: false, prerelease: false }]);
+		}
+		if (path === `${assetBase}spirits-linux-x64`) {
+			return new Response(binary, { status: 200, headers: { "content-type": "application/octet-stream" } });
+		}
+		if (path === `${assetBase}spirits-linux-x64.sha256`) {
+			return new Response(`${digest}  spirits-linux-x64\n`);
+		}
+		if (options.manifestFails === true && path.endsWith("spirits-managed-pi-manifest.json")) {
+			return new Response("no manifest", { status: 404 });
+		}
+		return fetch(input, init);
+	};
+}
+
+/** What a recorded OpenSpec endpoint sees: nothing but the paths, counted by the test. */
+function recordingFetch(record: string[]): FetchLike {
+	return async (input, init) => {
+		const path = new URL(input).pathname;
+		if (path.startsWith("/repos/Fission-AI/OpenSpec") || path.startsWith(OPENSPEC_DOWNLOAD_PATH)) record.push(path);
+		return fetch(input, init);
+	};
+}
+
+interface UpdateCase {
+	exitCode: number;
+	out: string[];
+	err: string[];
+	home: string;
+	root: string;
+	openspecRequests: string[];
+}
+
+/** Run `spirits update` through `runLauncher` against a temporary HOME and a managed-release fixture. */
+async function runUpdateCase(options: {
+	spiritsTag: string | undefined;
+	openspec?: FetchLike;
+	manifestFails?: boolean;
+	version?: string;
+	home?: string;
+}): Promise<UpdateCase> {
+	const release = await makeReleaseFixture();
+	const home = options.home ?? (await mkdtemp(join(tmpdir(), "spirits-update-home-")));
+	await mkdir(join(home, ".spirits", "bin"), { recursive: true });
+	const openspecRequests: string[] = [];
+	const out: string[] = [];
+	const err: string[] = [];
+	const exitCode = await runLauncher({
+		argv: ["update"],
+		env: { PATH: "", SPIRITS_API_BASE_URL: release.baseUrl, SPIRITS_RELEASE_BASE_URL: release.baseUrl },
+		home,
+		root: release.root,
+		context: { kind: "installed", version: options.version ?? "0.1.0" },
+		bunVersion: "1.4.2",
+		fetch: updatePathFetch({
+			spiritsTag: options.spiritsTag,
+			...(options.openspec ? { openspec: options.openspec } : {}),
+			...(options.manifestFails ? { manifestFails: true } : {}),
+			record: openspecRequests,
+		}),
+		io: { out: (line) => out.push(line), err: (line) => err.push(line) },
+	});
+	return { exitCode, out, err, home, root: release.root, openspecRequests };
+}
+
+/** Launch the host through `runLauncher` against a home whose managed set is already installed. */
+async function launchHostCase(home: string, root: string, record: string[]): Promise<{ exitCode: number; launched: boolean }> {
+	let launched = false;
+	const exitCode = await runLauncher({
+		argv: [],
+		env: { PATH: "/bin" },
+		home,
+		root,
+		context: { kind: "installed", version: "0.1.0" },
+		bunVersion: "1.4.2",
+		fetch: recordingFetch(record),
+		io: { out: () => {}, err: () => {} },
+		spawn: async () => {
+			launched = true;
+			return 0;
+		},
+	});
+	return { exitCode, launched };
+}
+
+/** An executable file standing in for an OpenSpec CLI placed by an earlier version. */
+async function placeExistingOpenspec(home: string, body: string): Promise<string> {
+	const placed = join(home, ".spirits", "bin", "openspec");
+	await writeFile(placed, body, "utf8");
+	await chmod(placed, 0o755);
+	return placed;
+}
+
+// spec `self-update` / 自己更新に伴う OpenSpec CLI の取得. The three update success paths — replacement,
+// the up-to-date no-op, and the newer-than-stable no-op — all fetch; the request counts come from the
+// recording fetch, so a path that asks nothing is proven empty rather than unobserved.
+test("a replacing update fetches OpenSpec after the managed set", async () => {
+	const c = await runUpdateCase({ spiritsTag: "0.2.0", openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(0);
+	expect(c.out.join("\n")).toContain("OpenSpec was placed at");
+	expect(c.openspecRequests).toContain(OPENSPEC_API_PATH);
+	expect(c.openspecRequests.some((path) => path.endsWith("/SHA256SUMS"))).toBe(true);
+	expect(c.openspecRequests.some((path) => path.endsWith("/openspec-linux-x64.tar.gz"))).toBe(true);
+	const placed = join(c.home, ".spirits", "bin", "openspec");
+	expect(await readFile(placed, "utf8")).toBe(OPENSPEC_BODY);
+	expect(((await stat(placed)).mode & 0o111) !== 0).toBe(true);
+	// The launcher binary was replaced before the OpenSpec fetch ran.
+	expect(await readFile(join(c.home, ".spirits", "bin", "spirits"), "utf8")).toContain("the replaced launcher");
+	await rm(c.home, { recursive: true, force: true });
+});
+
+test("the up-to-date no-op still fetches OpenSpec", async () => {
+	const c = await runUpdateCase({ spiritsTag: "0.1.0", openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(0);
+	expect(c.out.join("\n")).toContain("OpenSpec was placed at");
+	expect(c.openspecRequests).toContain(OPENSPEC_API_PATH);
+	// The no-op placed no binary, yet OpenSpec came.
+	expect(await Bun.file(join(c.home, ".spirits", "bin", "spirits")).exists()).toBe(false);
+	expect(await readFile(join(c.home, ".spirits", "bin", "openspec"), "utf8")).toBe(OPENSPEC_BODY);
+	await rm(c.home, { recursive: true, force: true });
+});
+
+test("the newer-than-stable no-op still fetches OpenSpec", async () => {
+	const c = await runUpdateCase({ spiritsTag: "0.1.0", version: "9.9.9", openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(0);
+	expect(c.out.join("\n")).toContain("OpenSpec was placed at");
+	expect(c.openspecRequests).toContain(OPENSPEC_API_PATH);
+	expect(await Bun.file(join(c.home, ".spirits", "bin", "spirits")).exists()).toBe(false);
+	expect(await readFile(join(c.home, ".spirits", "bin", "openspec"), "utf8")).toBe(OPENSPEC_BODY);
+	await rm(c.home, { recursive: true, force: true });
+});
+
+// spec scenario 本体の更新失敗時は OpenSpec を取得しない: a self-update that fails at release resolution
+// never reaches the OpenSpec endpoints.
+test("a failed self-update fetches no OpenSpec", async () => {
+	const c = await runUpdateCase({ spiritsTag: undefined, openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(1);
+	expect(c.openspecRequests).toEqual([]);
+	expect(await Bun.file(join(c.home, ".spirits", "bin", "openspec")).exists()).toBe(false);
+	await rm(c.home, { recursive: true, force: true });
+});
+
+// The other half of the same scenario: the binary updated, the managed set failed, OpenSpec stays away.
+test("a failed managed install fetches no OpenSpec", async () => {
+	const c = await runUpdateCase({
+		spiritsTag: "0.2.0",
+		manifestFails: true,
+		openspec: openspecFixture(await releaseArchive()),
+	});
+	expect(c.exitCode).toBe(1);
+	expect(c.err.join("\n")).toContain("spirits managed-pi repair");
+	expect(c.openspecRequests).toEqual([]);
+	await rm(c.home, { recursive: true, force: true });
+});
+
+// spec `binary-distribution` / 自動取得が置換する既存ファイルの範囲 on the update path: a non-executable
+// regular file is kept and nothing is requested for it.
+test("a non-executable file at the placement path is kept with zero OpenSpec requests", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-update-home-"));
+	await mkdir(join(home, ".spirits", "bin"), { recursive: true });
+	const placed = join(home, ".spirits", "bin", "openspec");
+	await writeFile(placed, "a file that is not runnable\n", "utf8");
+	await chmod(placed, 0o600);
+	const c = await runUpdateCase({ spiritsTag: "0.1.0", home, openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(0);
+	expect(c.openspecRequests).toEqual([]);
+	expect(await readFile(placed, "utf8")).toBe("a file that is not runnable\n");
+	await rm(home, { recursive: true, force: true });
+});
+
+// The same gate for a link whose target is gone: the link and what it points at stay untouched.
+test("a dangling symlink at the placement path is kept with zero OpenSpec requests", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-update-home-"));
+	await mkdir(join(home, ".spirits", "bin"), { recursive: true });
+	const placed = join(home, ".spirits", "bin", "openspec");
+	const target = join(home, "nowhere", "openspec");
+	await symlink(target, placed);
+	const c = await runUpdateCase({ spiritsTag: "0.1.0", home, openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(0);
+	expect(c.openspecRequests).toEqual([]);
+	expect(await readlink(placed)).toBe(target);
+	await rm(home, { recursive: true, force: true });
+});
+
+// spec scenario 既存 CLI は成功時だけ置換する (read on the update path): the selected version's content
+// lands only on a success.
+test("a successful fetch replaces an existing executable CLI with the selected version", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-update-home-"));
+	await mkdir(join(home, ".spirits", "bin"), { recursive: true });
+	const placed = await placeExistingOpenspec(home, "#!/bin/sh\necho an older openspec\n");
+	const c = await runUpdateCase({ spiritsTag: "0.1.0", home, openspec: openspecFixture(await releaseArchive()) });
+	expect(c.exitCode).toBe(0);
+	expect(await readFile(placed, "utf8")).toBe(OPENSPEC_BODY);
+	await rm(home, { recursive: true, force: true });
+});
+
+// spec scenario OpenSpec の取得失敗は自己更新を失敗させない / OpenSpec が無い場合の失敗後も起動できる:
+// the warning names the reason, the exit code stays 0, nothing is placed, and the next launch is a
+// normal host start.
+test("a failed fetch warns, places nothing, and leaves the update and the next launch alone", async () => {
+	const c = await runUpdateCase({
+		spiritsTag: "0.1.0",
+		openspec: openspecFixture(
+			await releaseArchive(),
+			new Bun.CryptoHasher("sha256").update("a different archive than the one fetched").digest("hex"),
+		),
+	});
+	expect(c.exitCode).toBe(0);
+	expect(c.err.join("\n")).toContain("OpenSpec was not installed");
+	expect(c.out.join("\n")).not.toContain("OpenSpec was placed");
+	expect(await Bun.file(join(c.home, ".spirits", "bin", "openspec")).exists()).toBe(false);
+	const after = await launchHostCase(c.home, c.root, c.openspecRequests);
+	expect(after).toEqual({ exitCode: 0, launched: true });
+	// Release, checksum list, then the archive, which is refused while its bytes are hashed.
+	expect(c.openspecRequests).toEqual([
+		OPENSPEC_API_PATH,
+		`${OPENSPEC_DOWNLOAD_PATH}${OPENSPEC_TAG}/SHA256SUMS`,
+		`${OPENSPEC_DOWNLOAD_PATH}${OPENSPEC_TAG}/openspec-linux-x64.tar.gz`,
+	]);
+	await rm(c.home, { recursive: true, force: true });
+});
+
+// spec scenario 既存 CLI は失敗時も残す (read on the update path): the file that answers to `openspec`
+// keeps its content, and the launch after the failure still uses it.
+test("a failed fetch keeps the existing executable CLI", async () => {
+	const home = await mkdtemp(join(tmpdir(), "spirits-update-home-"));
+	await mkdir(join(home, ".spirits", "bin"), { recursive: true });
+	const existing = "#!/bin/sh\necho an older openspec\n";
+	const placed = await placeExistingOpenspec(home, existing);
+	const c = await runUpdateCase({
+		spiritsTag: "0.1.0",
+		home,
+		openspec: openspecFixture(
+			await releaseArchive(),
+			new Bun.CryptoHasher("sha256").update("a different archive than the one fetched").digest("hex"),
+		),
+	});
+	expect(c.exitCode).toBe(0);
+	expect(c.err.join("\n")).toContain("OpenSpec was not installed");
+	expect(await readFile(placed, "utf8")).toBe(existing);
+	const after = await launchHostCase(home, c.root, c.openspecRequests);
+	expect(after).toEqual({ exitCode: 0, launched: true });
+	expect(await readFile(placed, "utf8")).toBe(existing);
+	await rm(home, { recursive: true, force: true });
+});
+
+// spec scenario 通常起動では更新確認しない: a host launch consults no OpenSpec endpoint.
+test("a plain host launch makes no OpenSpec request", async () => {
+	const release = await makeReleaseFixture();
+	await installManagedSet({ root: release.root, manifest: release.manifest, fetch, timeoutMs: 3000 });
+	const record: string[] = [];
+	const after = await launchHostCase(release.home, release.root, record);
+	expect(after).toEqual({ exitCode: 0, launched: true });
+	expect(record).toEqual([]);
 });
 
 /** A launcher runtime over a fixed home, with the outputs collected. */
