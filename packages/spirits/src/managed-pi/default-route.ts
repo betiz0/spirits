@@ -41,15 +41,8 @@ import { resolveLaunchAgentDir } from "./agent-dir-arg.ts";
 import type { ManagedEnv } from "./environment.ts";
 import { readCurrentSet } from "./layout.ts";
 import { spawnManagedSet, type ManagedSpawn } from "./launch.ts";
-import { installManagedSetFromRelease } from "./release-assets.ts";
-import { releaseTagForVersion } from "../update/release.ts";
-import {
-	assertSupportedManagedPlatform,
-	managedRepairHint,
-	managedSetIsCurrent,
-	verifyManagedSet,
-	type VerifiedManagedSet,
-} from "./verify.ts";
+import { prepareManagedSet } from "./prepare.ts";
+import { managedRepairHint, type VerifiedManagedSet } from "./verify.ts";
 import type { FetchLike } from "../update/types.ts";
 
 /**
@@ -151,50 +144,6 @@ export function agentBackupStatePath(root: string): string {
 }
 
 /**
- * Verify the current set, or fetch the one this build installs from the launcher's own release.
- *
- * "Not installed" is the set this build does not install (design D5/D6): no set at all, a set under
- * another id — the compiled-binary set a launcher built before the npm tree installed, or another
- * release's — or the pre-Bun shape whose state records no bundled Bun. A compiled launcher
- * re-resolves the manifest of its own release and installs it; only it knows a release to fetch from,
- * so a source run keeps the refusal the verification reports.
- *
- * The verified set comes back so the launch names the runtime the verification just checked: a set
- * that recorded the Bun digest gets its `<set>/bun` as the cell runtime. A set installed here is
- * verified through the same read, so the first launch of a freshly installed set names its bundled
- * Bun too.
- */
-async function requireCurrentSet(
-	options: DefaultManagedStartupOptions,
-	setId: string | undefined,
-): Promise<VerifiedManagedSet> {
-	const io = options.io ?? DEFAULT_IO;
-	const install = async (reason: string): Promise<VerifiedManagedSet> => {
-		const tag = releaseTagForVersion(options.version);
-		io.out(`${reason} Installing it from ${tag}...`);
-		const installed = await installManagedSetFromRelease({
-			root: options.root,
-			tag,
-			env: options.env,
-			fetch: options.fetch,
-			io,
-		});
-		const fresh = await verifyManagedSet(options.root, installed.setId);
-		assertSupportedManagedPlatform(fresh.manifest.platform);
-		return fresh;
-	};
-	if (setId === undefined) return await install("The managed Pi set is not installed.");
-	if (options.compiled && !(await managedSetIsCurrent(options.root, setId))) {
-		return await install(`The managed Pi set ${setId} is not the set this launcher installs.`);
-	}
-	// A set that exists but does not verify is left alone. Refetching on every launch would retry a
-	// download over a disk or permission problem and would hide which file is broken.
-	const verified = await verifyManagedSet(options.root, setId);
-	assertSupportedManagedPlatform(verified.manifest.platform);
-	return verified;
-}
-
-/**
  * Run the default managed launch.
  *
  * Two agent directories are held apart on purpose. `childAgentDir` is the environment and home rule the
@@ -233,7 +182,13 @@ export async function runDefaultManagedStartup(
 			io.err(sourceInstallGuidance());
 			return { exitCode: 1, launched: false, agentDir };
 		}
-		verified = await requireCurrentSet(options, setId);
+		verified = await prepareManagedSet({
+			...options,
+			setId,
+			canInstall: options.compiled,
+			installMissing: true,
+			verifyNonCurrent: !options.compiled,
+		});
 		// A launch that names no directory stores nowhere: `--agent-dir` with no value ends in the host's
 		// own error, so neither a copy nor a record is made for a directory this launch never uses.
 		if (selection.agentDir !== undefined) {

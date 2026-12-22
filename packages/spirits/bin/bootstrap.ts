@@ -3,13 +3,15 @@
  *
  * The launcher owns the arguments that are spirits' own (`--version`, `--help`, `update`,
  * `managed-pi`) and starts the verified managed host with everything else. It imports no host code:
- * the host comes from the managed set on disk, so a compiled launcher carries no Pi sources.
+ * the host comes from the managed set on disk, so the launcher carries no Pi sources.
  *
  * `runLauncher` returns an exit code instead of calling `process.exit`, so a test drives the same
  * dispatch the entry point does.
  */
 
 import { homedir } from "node:os";
+import { join } from "node:path";
+import { SPIRITS_APP_NAME } from "../src/constants.ts";
 import { classifyManagedPiArgs, type ManagedPiAction } from "../src/managed-pi/classify.ts";
 import type { ManagedIo } from "../src/managed-pi/install.ts";
 import { hostExecutablePath, OFFICIAL_PI_HOST, type HostDescriptor } from "../src/managed-pi/host.ts";
@@ -23,7 +25,7 @@ import {
 	formatUpdateRefusalMessage,
 } from "../src/update/guards.ts";
 import { runSelfUpdate, type RunUpdateOptions, type UpdateResult } from "../src/update/run.ts";
-import { installOpenspecArtifact } from "../src/update/openspec-artifact.ts";
+import { installOpenspecArtifact, spiritsBinDir } from "../src/update/openspec-artifact.ts";
 import type { FetchLike } from "../src/update/types.ts";
 import { checkBunVersion } from "./bun-gate.ts";
 import { computeEnvDefaults } from "./env-defaults.ts";
@@ -33,7 +35,7 @@ import {
 	runDefaultManaged,
 	runManagedStartup,
 } from "./startup.ts";
-import { VERSION_FLAGS, formatVersionLine, isCompiledRun, resolveSpiritsVersion } from "./version.ts";
+import { VERSION_FLAGS, formatVersionLine, resolveSpiritsVersion } from "./version.ts";
 
 /** Flags the launcher answers itself, so the host never sees a bare `--help`. */
 export const HELP_FLAGS = new Set(["--help", "-h"]);
@@ -59,6 +61,11 @@ const SPIRITS_HELP = [
 	"first, and the host dispatches a command only from its own first argument. Run them on the host",
 	"executable under `~/.spirits/managed-pi/current/`.",
 ].join("\n");
+
+/** Explicit source or installed-release context supplied by the launcher entry point. */
+export type LauncherContext =
+	| { readonly kind: "source" }
+	| { readonly kind: "installed"; readonly version: string };
 
 /** Runs the self-update; the launcher calls {@link runSelfUpdate} unless a test replaced it. */
 export type SelfUpdateRunner = (options: RunUpdateOptions) => Promise<UpdateResult>;
@@ -137,10 +144,10 @@ export interface LauncherRuntime {
 	env: Record<string, string | undefined>;
 	home: string;
 	root: string;
-	/** Version embedded in the running binary. */
-	version: string;
-	/** True for the compiled launcher; only it knows a release to fetch a set from. */
-	compiled: boolean;
+	/** Explicit source or installed-release context supplied by the entry point. */
+	context?: LauncherContext;
+	/** Test override for the embedded spirits version. */
+	version?: string;
 	bunVersion: string;
 	fetch: FetchLike;
 	io: ManagedIo;
@@ -171,20 +178,22 @@ function applyEnvDefaults(env: Record<string, string | undefined>, home: string)
  * Run one launcher invocation and return the exit code.
  *
  * The caller's environment is copied before the defaults land, so the injected
- * `SPIRITS_CODING_AGENT_DIR` is never read as a selection the user made. Only `update` of the
- * program itself needs a compiled binary; a source run starts the managed host like any other.
+ * `SPIRITS_CODING_AGENT_DIR` is never read as a selection the user made. Only an installed release
+ * can perform release-scoped operations; a source run starts the managed host like any other but
+ * cannot fetch a set, update itself, or place OpenSpec.
  */
 export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promise<number> {
 	const io = runtime.io ?? DEFAULT_IO;
 	const env = runtime.env ?? process.env;
 	const home = runtime.home ?? homedir();
 	const root = runtime.root ?? managedRoot(home);
-	const compiled = runtime.compiled ?? isCompiledRun();
-	const version = runtime.version ?? resolveSpiritsVersion();
+	const context: LauncherContext = runtime.context ?? { kind: "source" };
+	const releaseScoped = context.kind === "installed";
+	const version = runtime.version ?? (releaseScoped ? context.version : resolveSpiritsVersion());
 	const fetchImpl = runtime.fetch ?? fetch;
 	const argv = runtime.argv ?? process.argv.slice(2);
 
-	const gate = checkBunVersion(runtime.bunVersion ?? Bun.version, compiled);
+	const gate = checkBunVersion(runtime.bunVersion ?? Bun.version, releaseScoped);
 	if (gate.decision === "reject") {
 		io.err(gate.message);
 		return gate.exitCode;
@@ -212,7 +221,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				fetch: fetchImpl,
 				home,
 				version,
-				compiled,
+				compiled: releaseScoped,
 				io,
 			});
 		case "update-refusal":
@@ -230,7 +239,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 		case "openspec-install": {
 			// The placement writes next to the launcher, so a source run is refused the same way an
 			// uncompiled self-update is: there would be no install directory of its own.
-			if (!compiled) {
+			if (!releaseScoped) {
 				io.err(formatUncompiledMessage());
 				return 1;
 			}
@@ -251,7 +260,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 			io.err(formatOpenspecUsage(plan.args));
 			return 1;
 		case "update": {
-			if (!compiled) {
+			if (!releaseScoped) {
 				io.err(formatUncompiledMessage());
 				return 1;
 			}
@@ -261,8 +270,8 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				env,
 				fetch: fetchImpl,
 				installedVersion: version,
-				execPath: process.execPath,
-				compiled,
+				execPath: join(spiritsBinDir(home), SPIRITS_APP_NAME),
+				compiled: releaseScoped,
 				platform: process.platform,
 				arch: process.arch,
 			});
@@ -286,7 +295,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 				root,
 				home,
 				version,
-				compiled,
+				compiled: releaseScoped,
 				fetch: fetchImpl,
 				io,
 				...(runtime.spawn ? { spawn: runtime.spawn } : {}),

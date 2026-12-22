@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmod, lstat, mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { runBootstrapHelper } from "../bin/bootstrap-helper.ts";
 import { ENV_AGENT_DIR, MANAGED_PI_MANIFEST_ASSET_NAME, managedSetId } from "../src/constants.ts";
 import { runManagedCommand } from "../src/managed-pi/command.ts";
 import { runDefaultManagedStartup, type DefaultManagedStartupOptions } from "../src/managed-pi/default-route.ts";
@@ -8,6 +9,7 @@ import { installManagedSet } from "../src/managed-pi/install.ts";
 import type { ManagedSpawnRequest } from "../src/managed-pi/launch.ts";
 import {
 	managedBunPath,
+	managedBunfigPath,
 	managedInstalledStatePath,
 	managedSetDir,
 	readCurrentSet,
@@ -564,4 +566,114 @@ test("a fetch failure and a corrupt set both refuse to launch", async () => {
 	expect(message).toContain("spirits managed-pi repair");
 	expect(message).toContain("Rollback:");
 	expect(await entries(corrupt.backupsDir)).toEqual([]);
+}, 60_000);
+
+test("Bootstrap prepare installs a missing set without creating agent directories", async () => {
+	const fixture = await makeReleaseFixture();
+	const exitCode = await runBootstrapHelper({
+		argv: ["prepare"],
+		root: fixture.root,
+		home: fixture.home,
+		version: "0.1.0",
+		env: { SPIRITS_RELEASE_BASE_URL: fixture.baseUrl },
+		fetch,
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(exitCode).toBe(0);
+	expect(await readCurrentSet(fixture.root)).toBe(fixture.manifest.setId);
+	expect(await directoryExists(join(fixture.home, ".spirits", "agent"))).toBe(false);
+	expect(await directoryExists(join(fixture.root, "agent"))).toBe(false);
+}, 60_000);
+
+test("Bootstrap prepare migrates old ids and old forms from the running release", async () => {
+	const fixture = await makeReleaseFixture();
+	const oldSetId = `pi-${fixture.manifest.pi.version}`;
+	await installManagedSet({
+		root: fixture.root,
+		manifest: { ...fixture.manifest, setId: oldSetId },
+		fetch,
+		timeoutMs: 5000,
+		io: { out: () => {}, err: () => {} },
+	});
+	const runtime = {
+		argv: ["prepare"],
+		root: fixture.root,
+		home: fixture.home,
+		version: "0.1.0",
+		env: { SPIRITS_RELEASE_BASE_URL: fixture.baseUrl },
+		fetch,
+		io: { out: () => {}, err: () => {} },
+	} as const;
+	expect(await runBootstrapHelper(runtime)).toBe(0);
+	expect(await readCurrentSet(fixture.root)).toBe(fixture.manifest.setId);
+	expect(await directoryExists(managedSetDir(fixture.root, oldSetId))).toBe(true);
+
+	await stripBunFromInstalledSet(fixture.root, fixture.manifest.setId);
+	expect(await runBootstrapHelper(runtime)).toBe(0);
+	expect(await readFile(managedBunPath(fixture.root, fixture.manifest.setId), "utf8")).toContain("bundled-bun");
+}, 60_000);
+
+test("Bootstrap explicit install replaces a same-id set from another release", async () => {
+	const target = await makeReleaseFixture();
+	const other = await makeReleaseFixture();
+	const otherManifest = {
+		...other.manifest,
+		extension: { ...other.manifest.extension, version: "other-extension" },
+	};
+	await installManagedSet({
+		root: target.root,
+		manifest: otherManifest,
+		fetch,
+		timeoutMs: 5000,
+		io: { out: () => {}, err: () => {} },
+	});
+	const storedBefore = JSON.parse(await readFile(join(target.root, "current", "manifest.json"), "utf8"));
+	expect(storedBefore.extension.version).toBe("other-extension");
+
+	const exitCode = await runBootstrapHelper({
+		argv: ["prepare", "--install-current"],
+		root: target.root,
+		home: target.home,
+		version: "0.1.0",
+		env: { SPIRITS_RELEASE_BASE_URL: target.baseUrl },
+		fetch,
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(exitCode).toBe(0);
+	const storedAfter = JSON.parse(await readFile(join(target.root, "current", "manifest.json"), "utf8"));
+	expect(storedAfter.extension.version).toBe(target.manifest.extension.version);
+	expect(await readCurrentSet(target.root)).toBe(target.manifest.setId);
+}, 60_000);
+
+test("Bootstrap prepare refuses current Bun and config alterations without fetching", async () => {
+	for (const target of ["bun", "bunfig"] as const) {
+		const fixture = await makeReleaseFixture();
+		await installManagedSet({
+			root: fixture.root,
+			manifest: fixture.manifest,
+			fetch,
+			timeoutMs: 5000,
+			io: { out: () => {}, err: () => {} },
+		});
+		const path = target === "bun"
+			? managedBunPath(fixture.root, fixture.manifest.setId)
+			: managedBunfigPath(fixture.root, fixture.manifest.setId);
+		await writeFile(path, "tampered\n");
+		const requestsBefore = fixture.requests.length;
+		const errors: string[] = [];
+		const exitCode = await runBootstrapHelper({
+			argv: ["prepare"],
+			root: fixture.root,
+			home: fixture.home,
+			version: "0.1.0",
+			env: { SPIRITS_RELEASE_BASE_URL: fixture.baseUrl },
+			fetch,
+			io: { out: () => {}, err: (line) => errors.push(line) },
+		});
+		expect(exitCode).toBe(1);
+		expect(fixture.requests.length).toBe(requestsBefore);
+		expect(await readFile(path, "utf8")).toBe("tampered\n");
+		expect(errors.join("\n")).toContain(target === "bun" ? "managed Bun executable" : "Bun config file");
+		expect(await directoryExists(join(fixture.root, "agent"))).toBe(false);
+	}
 }, 60_000);

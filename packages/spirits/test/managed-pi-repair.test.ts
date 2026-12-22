@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { runBootstrapHelper } from "../bin/bootstrap-helper.ts";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MANAGED_PI_EXTENSION_ASSET_NAME } from "../src/constants.ts";
@@ -193,4 +194,33 @@ test("repair restores a set whose release manifest named assets relatively", asy
 		"export default",
 	);
 	expect(await readCurrentSet(release.root)).toBe(release.manifest.setId);
+});
+
+test("Bootstrap repair handles exact repair and refuses extra arguments", async () => {
+	const value = await makeManagedFixture();
+	fixtures.push(value);
+	await installManagedSet({ root: value.root, manifest: value.manifest, fetch, timeoutMs: 2000 });
+	await rm(managedBunPath(value.root, value.manifest.setId));
+	const repaired = await runBootstrapHelper({
+		argv: ["managed-pi", "repair"],
+		root: value.root,
+		env: {},
+		fetch,
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(repaired).toBe(0);
+	expect(await readFile(managedBunPath(value.root, value.manifest.setId), "utf8")).toBe(value.bunScript);
+	expect(await directoryExists(join(value.root, "agent"))).toBe(false);
+	expect(await directoryExists(join(value.work, ".spirits", "agent"))).toBe(false);
+
+	const requestsBefore = value.requests.length;
+	const refused = await runBootstrapHelper({
+		argv: ["managed-pi", "repair", "extra"],
+		root: value.root,
+		env: {},
+		fetch,
+		io: { out: () => {}, err: () => {} },
+	});
+	expect(refused).toBe(1);
+	expect(value.requests.length).toBe(requestsBefore);
 });

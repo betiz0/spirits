@@ -59,6 +59,8 @@ interface UpdateRun {
 	exitCode: number;
 	/** Managed root the launcher was pointed at, for messages that name a path inside it. */
 	root: string;
+	/** Isolated home from which the installed launcher path is derived. */
+	home: string;
 	options: RunUpdateOptions[];
 	out: string[];
 	err: string[];
@@ -89,8 +91,7 @@ async function runUpdateLaunch(argv: string[], updateResult: UpdateResult): Prom
 		env: {},
 		home,
 		root,
-		version: "0.2.0",
-		compiled: true,
+		context: { kind: "installed", version: "0.2.0" },
 		bunVersion: "1.4.2",
 		fetch: recorder.fetch,
 		io: captured.io,
@@ -106,6 +107,7 @@ async function runUpdateLaunch(argv: string[], updateResult: UpdateResult): Prom
 	return {
 		exitCode,
 		root,
+		home,
 		options,
 		out: captured.out,
 		err: captured.err,
@@ -135,7 +137,7 @@ test("a self-update runs with the launcher's version, force flag, and environmen
 	expect(run.options[0]).toMatchObject({
 		force: true,
 		installedVersion: "0.2.0",
-		execPath: process.execPath,
+		execPath: join(run.home, ".spirits", "bin", "spirits"),
 		compiled: true,
 	});
 	// The managed set of the release the update reported is fetched right after the executable step.
@@ -222,8 +224,7 @@ test("a source run refuses to update itself", async () => {
 		env: {},
 		home,
 		root,
-		version: "0.2.0",
-		compiled: false,
+		context: { kind: "source" },
 		bunVersion: "1.4.2",
 		fetch: recorder.fetch,
 		io: captured.io,

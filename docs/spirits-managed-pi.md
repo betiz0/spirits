@@ -16,11 +16,15 @@ spirits managed-pi help
 
 - `install`: **起動役バイナリの版と同じリリース**（`spirits-v<version>`）の manifest を取得し、記録された Pi artifact、拡張 bundle、同梱 Bun、アセットを取得・検証して `~/.spirits/managed-pi/releases/<set-id>/` に配置する。最新リリースは既定にしない。`SPIRITS_MANAGED_PI_MANIFEST_URL` を設定したときはその URL の manifest を使う（fixture・ミラー用の差し替え）。成功時だけ `current` を切り替える。
 - `update`: 同じ規則で manifest を取得し直し、同じ検証付き導入を行う。完了するまで `current` は旧 set を指す。
-- `repair`: 導入済み set の `manifest.json`（導入時に取得元 URL を絶対 URL へ解決して保存してある）を使って同じ組を再導入する。bundle や同梱 Bun (`<set>/bun`) の欠落や破損から復旧する。リリースの解決はしない。旧形式 set の `manifest.json` には Bun が無いので、repair は Bun を取得しない。
+- `repair`: 導入済み set の `manifest.json`（導入時に取得元 URL を絶対 URL へ解決して保存してある）を使って同じ組を再導入する。bundle や同梱 Bun (`<set>/bun`) の欠落や破損から復旧する。リリースの解決はしない。旧形式 set の `manifest.json` には Bun が無いので、repair は Bun を取得しない。Bootstrap ヘルパからも同じ repair を呼び、余分な引数を付けない明示的な `spirits managed-pi repair` だけが対象になる。通常起動が破損を自動 repair することはない。
 - 引数なしまたは `--` 以降: 管理された Pi を絶対パスで起動する。PATH 上の `pi` や既定の compiled spirits へ fallback しない。起動前に隔離 agent dir を確定し、既存 agent dir には触れない。
 - `help`: この経路の wrapper help を表示する。Pi の help は `spirits managed-pi --help` または `spirits managed-pi -- --help` で起動する。
 
 未導入、破損、checksum 不一致、非対応プラットフォームでは理由と `spirits managed-pi install` を表示して非ゼロで終了する。隔離 agent dir のパス検査または起動引数の拒否でも非ゼロで終了し、通常経路へは fallback しない。
+
+Bootstrap ヘルパの内部操作は、起動役 JS や Pi を起動せず、欠落・旧 id・旧形式だけを動作中のリリースから導入して検証する。同じ id の現行形式が検証を通らない場合は自動置換せず refusal を返す。現行形式の `<set>/bun` / 空設定の改変はネットワークや helper 取得を使わずローカルで拒否し、その他の破損は起動役 JS の既存検証で Pi を拒否する。preparation と repair は agent dir の backup や isolated agent dir の作成を行わない。
+
+シェル入口と `install.sh` は、同じリリースの Bootstrap ヘルパを一時ディレクトリへ取得し、`.sha256` を照合してから実行する。取得対象は欠落・旧形式の preparation と、余分な引数を付けない明示的な `spirits managed-pi repair` に限定する。update の拒否形と `--` 透過形式では自己更新・repair 用の helper を取得せず（欠落 set の preparation 自体は既定の規則に従う）、`PI_OFFLINE` の self-update 拒否は helper 取得・Release 解決・ダウンロードより前に行い、無 set でも要求 0 件にする。現行形式の runtime 改変は、ネットワークや helper 取得を使わず拒否する。
 
 ## 対応表 (manifest)
 
@@ -64,9 +68,9 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 
 導入は `<set>/bun` の展開済み実行ファイルの digest を `installed.json` の `bunSha256` に、`<set>/bunfig.toml` の digest を `bunfigSha256` に記録し、起動時の検証はネットワークを使わずそれらの値と照合する。digest が欠落・改変された set は Pi を起動せず、`spirits managed-pi repair` を示して非ゼロで終了する。
 
-`bunSha256` または `bunfigSha256` を記録しない旧形式の set (npm 版 Pi より前の起動役が導入した set) は Bun の検証対象外なので起動せず、`spirits managed-pi update` を含む明示更新の案内を示して非ゼロで終了する。コンパイル済み起動役の既定経路と隔離経路は、そのような set を未導入として現行バイナリのリリースから manifest を取り直して再導入してから起動する (set id が一致する場合も、記録が無いことで区別する)。未コンパイル実行は取得せず、導入方法を示して非ゼロで終了する。
+`bunSha256` または `bunfigSha256` を記録しない旧形式の set (npm 版 Pi より前の起動役が導入した set) は Bun の検証対象外なので起動せず、`spirits managed-pi update` を含む明示更新の案内を示して非ゼロで終了する。コンパイル済み起動役の既定経路と隔離経路は、そのような set を未導入として現行バイナリのリリースから manifest を取り直して再導入してから起動する (set id が一致する場合も、記録が無いことで区別する)。スクリプト形では、検証済みの Bootstrap ヘルパが同じ preparation を実行してから起動役 JS と Pi を起動する。未コンパイル実行は取得せず、導入方法を示して非ゼロで終了する。
 
-隔離 agent dir を作成するのは Pi 起動経路だけである。`install`、`update`、`repair`、wrapper の `help` は既存 agent dir と隔離 agent dir のどちらを作成・変更しない。これら release 操作は `releases/` と `current` だけを扱う。
+隔離 agent dir を作成するのは Pi 起動経路だけである。`install`、`update`、`repair`、Bootstrap の preparation / repair、wrapper の `help` は既存 agent dir と隔離 agent dir のどちらを作成・変更しない。これら release 操作は `releases/` と `current` だけを扱う。
 
 安全な実験開始は `SPIRITS_CODING_AGENT_DIR` を未設定のまま `spirits managed-pi install` を実行し、続けて `spirits managed-pi` を起動する。リセットは実験経路を終了してから `~/.spirits/managed-pi/agent` を削除する(managed root 全体を削除してもよい)。どちらでも `~/.spirits/agent` は削除されない。ロールバックは実験経路を終了して `~/.spirits/managed-pi` を削除すること。既定の `spirits` とそのデータはそのまま残る。`install` と `update` は `~/.spirits/bin` と `~/.spirits/agent` を置換しない。
 

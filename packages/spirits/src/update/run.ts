@@ -45,7 +45,7 @@ export interface RunUpdateOptions {
 	fetch: FetchLike;
 	/** Version currently installed. */
 	installedVersion: string;
-	/** Absolute path of the running executable; the replacement target. */
+	/** Absolute path of the installed launcher; the replacement target, never the running set Bun. */
 	execPath: string;
 	compiled: boolean;
 	platform: string;

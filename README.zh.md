@@ -2,11 +2,11 @@
 
 [English](README.md) | [日本語](README.ja.md) | **简体中文** | [Deutsch (Schweiz)](README.de-CH.md)
 
-spirits 是运行在官方 [Pi](https://github.com/earendil-works/pi) 固定 artifact 之上的扩展包与轻量启动器，用 TypeScript / Bun 重新实现 Prime Intellect 的 [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) 的执行模型。它不包含 Pi 的源码：`~/.spirits/managed-pi` 存放固定的一套，其 Pi 是官方 npm 包的依赖树（`pi-node-modules.tar.gz`），由套件自带的 Bun（`bun.tgz`）以 `--no-env-file` 和空的 `--config` 启动，编译后的 `spirits` 先校验这一套，再加载 spirits 扩展启动它。
+spirits 是运行在官方 [Pi](https://github.com/earendil-works/pi) 固定 artifact 之上的扩展包与轻量启动器，用 TypeScript / Bun 重新实现 Prime Intellect 的 [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) 的执行模型。它不包含 Pi 的源码：`~/.spirits/managed-pi` 存放固定的一套，其 Pi 是官方 npm 包的依赖树（`pi-node-modules.tar.gz`），由套件自带的 Bun（`bun.tgz`）以 `--no-env-file` 和空的 `--config` 启动。安装后的 POSIX sh 启动器包含自包含的 JS payload，先校验这一套，再在同一 Bun 上加载 spirits 扩展运行 payload。
 
 spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化的 TypeScript REPL（`tsrepl`）作为模型的主要接口：模型编写 TypeScript 单元格（cell），在单元格之间保持状态，调用宿主函数，并可以递归地启动子代理。代理还可以跨会话维护自己的记忆、技能和 code-mode 提示词（Continual Harness）。
 
-> **状态：** M1–M4 已实现：持久化 REPL、单文件二进制分发、同步 `rlm`、Continual Harness。M5（Phase 2 增强）已完成基于 dogfooding 的 Go/No-Go 判定：两项均为 No-Go（标准见 docs/decisions/m5-gate.md）。发布标签为 `spirits-v*`；目前仅支持 Linux x86_64。
+> **状态：** M1–M4 已实现：持久化 REPL、Shell 启动器分发、同步 `rlm`、Continual Harness。M5（Phase 2 增强）已完成基于 dogfooding 的 Go/No-Go 判定：两项均为 No-Go（标准见 docs/decisions/m5-gate.md）。发布标签为 `spirits-v*`；目前仅支持 Linux x86_64。
 
 ## 功能
 
@@ -17,7 +17,7 @@ spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化
 - **变更名补全** — 在输入框中，`%` 打开 pi 对未归档 OpenSpec change 名的补全列表（每个补全请求重新读取会话目录的 `openspec list --json`，按键之间不保留任何状态），随输入收窄，选中时只替换那个 `%` 词 — Tab 和 Enter 是插入而不是提交整行。离开自然打开的 `%` 词会关闭列表；确认只在列表出现的处所写入。Tab 打开的列表是例外：pi 会强制再次请求它，越过该词后可能转交给文件列表、下一次 Enter 直接提交。`%` 只在词边界计数，`100%` 和 `变更%` 仍是普通文本；未闭合的 `@"…"` 附件内的 `%` 保持为文件路径；`@` / `/` 补全不受影响；以 `%` 开头的文件名通过 `@` 访问。`openspec` 缺失或目录没有 OpenSpec 根时不提供任何内容。
 - **分块 apply** — `/spirits-apply [change] [附加指令]` 把 OpenSpec change 按每次一个 `## N.` 任务组推进，块与块之间用和 `/spirits-clear` 相同的会话边界切断对话；change 名来自上面的 `%` 补全，不认识的名字什么都不开始，每个块都按 `opsx-apply` 步骤的角色运行。它需要同内置技能，因此 `SPIRITS_BUNDLED_SKILLS=0` 下不可用。
 - **双模型分流** — `/model spirits/auto` 只需选择一个模型，每个请求会被分流到 normal 或 strong。只有 OpenSpec 的评审与深度验证两个技能使用 strong(设置中的 `models.strong`)，其余仍用默认模型。
-- **单文件二进制** — 启动器使用 `bun build --compile` 编译，不含 Pi 源码。首次启动会下载固定的主机套件并校验校验和，然后启动；目标机器无需安装 Bun 或 Node。
+- **Shell 启动器** — 安装后的 `spirits` 是 POSIX sh 入口，内含自包含 JS payload，不含 Pi 源码。它校验固定的主机套件，用经过校验和验证的迁移 Bootstrap 准备缺失或旧格式的套件，然后由套件的 Bun 运行 payload；用户无需提供 Bun、Node 或 npm。
 
 ## 安装
 
@@ -27,15 +27,17 @@ spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化
 curl -fsSL https://raw.githubusercontent.com/betiz0/spirits/main/scripts/install.sh | sh
 ```
 
-二进制安装到 `~/.spirits/bin/spirits`。如有需要，将其加入 PATH：
+启动器安装到 `~/.spirits/bin/spirits`。如有需要，将其加入 PATH：
 
 ```sh
 export PATH="$HOME/.spirits/bin:$PATH"
 ```
 
-可用 `VERSION=0.1.0 sh ...` 指定版本；用 `spirits --version` 查看版本（显示 spirits 版本及内置 Bun 版本）；卸载使用 `... | sh -s -- --uninstall`（安装器只打印 `rm` 命令，不会自动删除文件）。
+可用 `VERSION=0.1.0 sh ...` 指定版本；用 `spirits --version` 查看版本（显示 spirits 版本及已验证 managed 套件报告的 Bun 版本）；卸载使用 `... | sh -s -- --uninstall`（安装器只打印 `rm` 命令，不会自动删除文件）。
 
-已安装的二进制用 `spirits update` 更新：
+新形式的 shell 启动器发布时，安装器会在原子放置启动器之前，将 `spirits-bootstrap-linux-x64` 及其 `.sha256` 下载并校验到临时目录，再通过 `prepare` 从同一 tag 安装 managed 套件。helper 不会保留，也不需要 PATH 中的 Bun、npm 或 registry。显式用 `VERSION` 指定已支持 managed 安装的真实旧编译版本（例如 0.8.14）时，保留该版本经过校验的可执行文件的 `managed-pi install` 路径，不要求 helper；新形式的 helper 获取或校验失败不会回退到旧形式。
+
+已安装的启动器用 `spirits update` 更新：
 
 ```sh
 spirits update           # 换成最新 stable，并安装该版本的 managed 套件
@@ -177,7 +179,7 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 - 单次 `rlm` 的子运行时长默认为 10 分钟；在 agent 目录的 `settings.json` 中写 `rlm.timeoutMinutes`（正整数，单位为分钟）可更改上限，未设置或无效值保持默认。
 - 配置、会话与认证位于 `~/.spirits/agent/`（若设置了 `SPIRITS_CODING_AGENT_DIR` 则以该变量为准）。外部扩展放在 `~/.spirits/agent/extensions/`。
 - **BREAKING**：不再读取旧的 `PI_CODING_AGENT_DIR`。默认路径 `~/.spirits/agent/` 不变，现有数据可继续使用。
-- **BREAKING**：编译后的二进制文件不再读取启动目录中的 `.env`、`.env.local` 或 `.env.<NODE_ENV>` 文件。请在 shell 中用 `export` 设置 API 密钥等环境变量，或在启动命令前指定。
+- **BREAKING**：安装后的启动器和主机不再读取启动目录中的 `.env`、`.env.local`、`.env.<NODE_ENV>` 或项目的 `bunfig.toml` preload。请在 shell 中用 `export` 设置 API 密钥等环境变量，或在启动命令前指定。
 - install 遥测与 Pi 名义的 provider 请求头默认关闭。无法通过 `settings.json` 开启；请使用 `PI_TELEMETRY=1` 显式启用。
 
 ## 安全
@@ -186,7 +188,7 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 
 ## 开发
 
-要求：Bun >= 1.4.0（建议 1.5.0 或更高）。Node.js 只用于 lockfile 门禁和少量脚本。
+源码运行需要 Bun >= 1.4.0（建议 1.5.0 或更高）；安装后的启动器使用已验证套件的 Bun。Node.js 只用于 lockfile 门禁和少量脚本。
 
 ```sh
 git clone https://github.com/betiz0/spirits.git
@@ -212,7 +214,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-主机类型取自被钉住的 `@earendil-works/pi-coding-agent` 与 `@earendil-works/pi-tui` devDependencies，所以 `tsc` 是针对主机自带的声明检查扩展。构建启动器不需要 Pi 源码：`bun scripts/build-binaries.ts --version <version>` 只编译 `packages/spirits/bin/spirits.ts`。
+主机类型取自被钉住的 `@earendil-works/pi-coding-agent` 与 `@earendil-works/pi-tui` devDependencies，所以 `tsc` 是针对主机自带的声明检查扩展。构建启动器不需要 Pi 源码：先运行 `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`，再运行 `bun scripts/build-binaries.ts --version <version> --inputs dist`。普通启动器是 shell 加 JS，只有迁移 Bootstrap 会被编译。
 
 设置 `SPIRITS_DEV=1` 可将每个单元格的 description、耗时和结果类型输出到 stderr。
 

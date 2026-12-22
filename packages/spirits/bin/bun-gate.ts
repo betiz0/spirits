@@ -1,9 +1,9 @@
 /**
  * Pure Bun version gate for uncompiled (development) runs.
  *
- * The compiled binary skips the gate: the build pins the Bun version, so the runtime version
- * does not affect the shipped artifact. Keeping the decision pure lets tests cover all three
- * branches without switching the actual runtime.
+ * The installed script skips the gate: its runtime is the verified set Bun. Source runs keep
+ * the development gate. Keeping the decision pure lets tests cover all three branches without
+ * switching the actual runtime.
  */
 
 /** Minimum Bun version for uncompiled runs (design Decision 4). */
@@ -37,9 +37,9 @@ function isOlderThan(version: string, minimum: string): boolean {
 	return patch < minPatch;
 }
 
-/** Decide whether an uncompiled run on `version` may proceed. */
-export function checkBunVersion(version: string, compiled: boolean): BunGateResult {
-	if (compiled) {
+/** Decide whether a source run on `version` may proceed; installed releases skip the gate. */
+export function checkBunVersion(version: string, installedRelease: boolean): BunGateResult {
+	if (installedRelease) {
 		return { decision: "pass" };
 	}
 	if (isOlderThan(version, MINIMUM_BUN_VERSION)) {

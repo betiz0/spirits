@@ -2,11 +2,11 @@
 
 [English](README.md) | **日本語** | [简体中文](README.zh.md) | [Deutsch (Schweiz)](README.de-CH.md)
 
-spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifact の上に動く拡張 bundle と薄い起動役で、Prime Intellect の [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) が実現している実行モデルを TypeScript / Bun で再実装するプロジェクトです。Pi のソースは含みません。`~/.spirits/managed-pi` に固定した一式を置きます。その Pi は公式 npm package の依存ツリー (`pi-node-modules.tar.gz`) で、一式が同梱する Bun (`bun.tgz`) が `--no-env-file` と空の `--config` を付けて起動します。コンパイルした `spirits` 実行ファイルがその一式を検証してから、spirits 拡張をロードして起動します。
+spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifact の上に動く拡張 bundle と薄い起動役で、Prime Intellect の [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) が実現している実行モデルを TypeScript / Bun で再実装するプロジェクトです。Pi のソースは含みません。`~/.spirits/managed-pi` に固定した一式を置きます。その Pi は公式 npm package の依存ツリー (`pi-node-modules.tar.gz`) で、一式が同梱する Bun (`bun.tgz`) が `--no-env-file` と空の `--config` を付けて起動します。インストール済みの POSIX sh 起動役は自己完結の JS payload を持ち、一式を検証して同じ Bun で payload を spirits 拡張付きで実行します。
 
 個々のツール呼び出しのループではなく、永続 TypeScript REPL(`tsrepl`)をモデルの主インターフェースにします。モデルは TypeScript のセルを書き、セルをまたいで状態を保持し、ホスト関数を呼び出し、子エージェントを再帰的に起動できます。さらに、セッションを跨いで自分のメモリ・スキル・code-mode プロンプトを更新できます(Continual Harness)。
 
-> **ステータス:** M1–M4(永続 REPL、単一バイナリ配布、同期 `rlm`、Continual Harness)は実装済み。M5(Phase 2 拡張)はドッグフーディングに基づく Go/No-Go 判断が確定し、2 件とも No-Go(基準: docs/decisions/m5-gate.md)。リリースタグは `spirits-v*`。対応は Linux x86_64 のみ。
+> **ステータス:** M1–M4(永続 REPL、シェル起動役配布、同期 `rlm`、Continual Harness)は実装済み。M5(Phase 2 拡張)はドッグフーディングに基づく Go/No-Go 判断が確定し、2 件とも No-Go(基準: docs/decisions/m5-gate.md)。リリースタグは `spirits-v*`。対応は Linux x86_64 のみ。
 
 ## 機能
 
@@ -17,7 +17,7 @@ spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifa
 - **change 名補完** — 入力欄で `%` がアーカイブされていない OpenSpec の change 名の pi 補完一覧を開く (そのセッションのディレクトリの `openspec list --json` を補完要求ごとに読み直し、キー入力の間は何も保持しない)。入力に応じて絞り、選ぶとその `%` の付いた語だけ置き換える — Tab と Enter はそこで挿入し、行を送信しない。自然に開いた `%` の語を出ると一覧は閉じ、確定は一覧が出た場所だけに書く。Tab で開いた一覧は例外で、pi は強制的に再要求し、語の先を越えるとファイル一覧に渡って次の Enter で送信することがある。`%` は単語境界でだけ効くので `100%` や `変更%` は散文のまま。未終了の `@"…"` 添付の中の `%` は pi のパスのまま、`@` / `/` 補完はそのまま。`%` で始まるファイル名は `@` 経由で達する。`openspec` が無い、またはディレクトリに OpenSpec root が無いときは何も出さない。
 - **塊に分けた apply** — `/spirits-apply [change] [追加の指示]` は OpenSpec の change を `## 番号.` のタスクグループ 1 塊ずつ進めます。塊の間では `/spirits-clear` と同じ境界を会話に入れて、前の塊の会話を次の塊から見えないようにします。change 名は `%` 補完の一覧から入り、一覧に無い名前は理由を通知して断ります。同梱スキルが無いときも断るので、`SPIRITS_BUNDLED_SKILLS=0` では動きません。
 - **2 系統のモデル振り分け** — `/model spirits/auto` は 1 つの選択を保ったまま、リクエストごとに normal / strong へ振り分けます。OpenSpec のレビューと深い検証の 2 スキルだけ strong(`settings.json` の `models.strong`)、ほかは既定モデルで動きます。
-- **単一バイナリ** — 起動役は `bun build --compile` でコンパイルし、Pi のソースを含みません。初回起動で固定したホスト一式を取得してチェックサムを検証し、そのあとに起動します。実行環境に Bun / Node は不要です。
+- **シェル起動役** — インストール済みの `spirits` は、Pi のソースを含まない自己完結 JS payload を埋め込んだ POSIX sh 入口です。固定したホスト一式を検証し、欠落・旧形式の set はチェックサム検証済みの移行用 Bootstrap で準備して、一式の Bun で payload を実行します。利用者が用意する Bun / Node / npm は不要です。
 
 ## インストール
 
@@ -27,15 +27,17 @@ Linux x86_64(glibc)のみ。インストーラは配置前に SHA256 を検証�
 curl -fsSL https://raw.githubusercontent.com/betiz0/spirits/main/scripts/install.sh | sh
 ```
 
-`~/.spirits/bin/spirits` に配置されます。必要なら PATH を通します:
+起動役は `~/.spirits/bin/spirits` に配置されます。必要なら PATH を通します:
 
 ```sh
 export PATH="$HOME/.spirits/bin:$PATH"
 ```
 
-バージョン指定は `VERSION=0.1.0 sh ...`、確認は `spirits --version`(spirits のバージョンと同梱 Bun のバージョンを表示)、アンインストールは `... | sh -s -- --uninstall`(削除用の `rm` コマンドを表示するだけで、自動削除はしません)。
+バージョン指定は `VERSION=0.1.0 sh ...`、確認は `spirits --version`(spirits のバージョンと検証済みの一式が報告する Bun のバージョンを表示)、アンインストールは `... | sh -s -- --uninstall`(削除用の `rm` コマンドを表示するだけで、自動削除はしません)。
 
-インストール済みの実行ファイルは `spirits update` で更新します:
+新形式のシェル入口では、インストーラは配置前に `spirits-bootstrap-linux-x64` と `.sha256` を一時ディレクトリへ取得・検証し、起動役を原子的に配置したあと `prepare` で同じタグの managed 一式を導入する。helper は残さず、PATH の Bun・npm・registry も不要。`VERSION` で managed 導入を備えた実在の旧コンパイル済みリリース（例: 0.8.14）を明示した場合は、そのリリースの検証済み実行ファイルによる `managed-pi install` を維持し、helper は要求しない。新形式の helper 取得・検証失敗を旧形式への切り替えにはしない。
+
+インストール済みの起動役は `spirits update` で更新します:
 
 ```sh
 spirits update           # 最新の stable に交換し、その版の managed 一式を導入
@@ -177,7 +179,7 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 - 1 回の `rlm` の子実行時間は既定で 10 分までです。agent ディレクトリの `settings.json` に `rlm.timeoutMinutes`(正の整数、単位は分)を書くと変わり、未設定・不正な値は既定のままです。
 - 設定・セッション・認証は `~/.spirits/agent/`(`SPIRITS_CODING_AGENT_DIR` 指定時はそちら)。外部拡張は `~/.spirits/agent/extensions/` に置きます。
 - **BREAKING**: 旧 `PI_CODING_AGENT_DIR` は読まれません。既定パス `~/.spirits/agent/` は変わらないため、既存データはそのまま使えます。
-- **BREAKING**: コンパイル済みバイナリは起動ディレクトリの `.env` / `.env.local` / `.env.<NODE_ENV>` を読みません。API キーなどの環境変数はシェルで `export` するか、起動コマンドの前に指定してください。
+- **BREAKING**: インストール済みの起動役と host は、起動ディレクトリの `.env` / `.env.local` / `.env.<NODE_ENV>` とプロジェクトの `bunfig.toml` の preload を読みません。API キーなどの環境変数はシェルで `export` するか、起動コマンドの前に指定してください。
 - install テレメトリと Pi 名義の provider ヘッダは既定で無効です。`settings.json` では有効化できず、`PI_TELEMETRY=1` で opt-in します。
 
 ## セキュリティ
@@ -186,7 +188,7 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 
 ## 開発
 
-必要なもの: Bun >= 1.4.0(1.5.0 以降を推奨)。Node.js はロックファイルの gate と数本のスクリプトだけに使います。
+ソース実行には Bun >= 1.4.0(1.5.0 以降を推奨)が要ります。インストール済みの起動役は検証済みの一式の Bun を使います。Node.js はロックファイルの gate と数本のスクリプトだけに使います。
 
 ```sh
 git clone https://github.com/betiz0/spirits.git
@@ -212,7 +214,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-ホストの型は pin した `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の devDependencies から取るため、`tsc` は拡張をホストと同じ宣言に対して検査します。起動役のビルドは Pi のソースを必要としません (`bun scripts/build-binaries.ts --version <version>` は `packages/spirits/bin/spirits.ts` だけをコンパイルします)。
+ホストの型は pin した `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の devDependencies から取るため、`tsc` は拡張をホストと同じ宣言に対して検査します。起動役のビルドは Pi のソースを必要としません (`bun scripts/build-managed-pi-inputs.ts --version <version> --out dist` のあと `bun scripts/build-binaries.ts --version <version> --inputs dist` を実行します)。通常の起動役はシェル入口＋JS で、移行用 Bootstrap だけをコンパイルします。
 
 `SPIRITS_DEV=1` で、各セルの description・実行時間・結果種別を stderr に出力します。
 

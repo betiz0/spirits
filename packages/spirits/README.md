@@ -2,17 +2,17 @@
 
 Pi の拡張として動作する spirits のパッケージ。M1 では永続 TypeScript REPL ツール `tsrepl` を提供する。
 
-`packages/spirits` はルートの npm workspace から除外した自己完結の Bun パッケージ。ルートの npm / vitest / CI の対象外で、`bun test` と `bun run check` で検証する。配布は Linux x86_64 向けの実行ファイル + 組み込みテーマ資産 + `scripts/install.sh`。
+`packages/spirits` はルートの npm workspace から除外した自己完結の Bun パッケージ。ルートの npm / vitest / CI の対象外で、`bun test` と `bun run check` で検証する。配布は Linux x86_64 向けの POSIX sh 起動役 + 埋め込み JS payload + 移行用 Bootstrap + 組み込みテーマ資産 + `scripts/install.sh`。
 
 ## インストール
 
-Linux x86_64(glibc)向けの単一バイナリを GitHub Releases で配布する。タグは `spirits-v*`(例: `spirits-v0.1.0`)で、pi 本体の `v*` タグとは分離している。リポジトリが公開されている前提。
+Linux x86_64(glibc)向けのシェル入口と JS payload、移行用 Bootstrap を GitHub Releases で配布する。タグは `spirits-v*`(例: `spirits-v0.1.0`)で、pi 本体の `v*` タグとは分離している。リポジトリが公開されている前提。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/betiz0/spirits/main/scripts/install.sh | sh
 ```
 
-`install.sh` は `main` の版が配られる。スクリプトはリリース成果物の名前と checksum だけに依存し、SHA256 検証に失敗した場合は何も配置しない。
+`install.sh` は `main` の版が配られる。新形式のシェル入口では、配置前に `spirits-bootstrap-linux-x64` と `.sha256` を一時ディレクトリへ取得・検証し、起動役を原子的に配置したあと `prepare --install-current` で同じタグの managed 一式を導入する。helper は残さず、PATH の Bun・npm・registry も不要。スクリプトはリリース成果物の名前・形式マーカーと checksum に依存し、取得・検証に失敗した場合は配置しない。`VERSION` で managed 導入を備えた実在の旧コンパイル済みリリース（例: 0.8.14）を明示した場合は、そのリリースの検証済み実行ファイルによる `managed-pi install` を維持し、helper は要求しない。新形式の helper 取得・検証失敗を旧形式への切り替えにはしない。
 
 バージョンを指定する場合(タグ `spirits-v0.1.0` を使う):
 
@@ -45,7 +45,7 @@ mv /tmp/spirits-linux-x64 ~/.spirits/bin/spirits
 chmod 755 ~/.spirits/bin/spirits
 ```
 
-初回起動ときに固定したホストの一式が必要で、そのときはネットワークを使う。手動配置でも `spirits managed-pi install` を実行すれば同じ規則で取得・検証される。
+初回起動ときに固定したホストの一式が必要で、そのときはネットワークを使う。欠落・旧形式の set は同じリリースのチェックサム検証済み Bootstrap が準備する。手動配置でも `spirits managed-pi install` を実行すれば同じ規則で取得・検証される。
 
 すべての checksum を検証してから配置する。失敗した場合は何も配置しない。
 
@@ -56,9 +56,11 @@ spirits --version   # spirits 0.1.0 (Bun 1.5.0)
 spirits -v          # 同じ出力
 ```
 
+spirits の版は起動役に埋め込まれた版で、Bun の版はコンパイラに内包された版ではなく、起動役 JS を実際に実行した検証済みの一式の Bun が報告する版である。
+
 ## 更新
 
-インストール済みのバイナリは `spirits update` で最新の stable リリース(`spirits-v*`、draft / prerelease を除く)へ置き換えられる:
+インストール済みの起動役は `spirits update` で最新の stable リリース(`spirits-v*`、draft / prerelease を除く)へ置き換えられる:
 
 ```sh
 spirits update           # 最新 stable へ置き換える
@@ -339,19 +341,19 @@ LLM は `manage_todos` ツールで、現在のセッションの現在のブラ
 
 ブロックされたときの外し方は 2 つある。第 1 は書き直しで、ブロック理由に載る分類ごとの行き先(read、edit / write、tsrepl のセル)に従ってモデルが同じ実行を書き換える方法であり、設定も対話も不要である。シェルで本当に必要な場合は第 2 の外し方で、その実行だけ `SPIRITS_ACTION_GUARD=off spirits` のように起動環境で立てる(設定は利用者の環境変数で、モデル自身は変更できない)。Python のプロジェクトでは P3 がプロジェクト自身のテストまで止めるため、この第 2 の外し方以外に回避手段は無い。判定の記録はセッションファイルの `spirits_guard` エントリ(分類・モード・ブロックしたか・入れ子呼び出しかの 4 項目)に残り、コマンド本文は残らない。
 
-## 単一バイナリの制約
+## 起動役形式の制約
 
-- 起動役の実行ファイルは spirits 拡張と起動処理を含み、ホストのソースは含まない。テーマを含むホストの資産は `~/.spirits/managed-pi` の公式 artifact が提供し、実行ファイルと同じディレクトリには何も置かない。実行ファイルを単体でコピーしても一式が無いときは起動しない。
-- 実行ファイルはパッケージマネージャを内包しない。外部拡張が独自の node_modules 依存を必要とする場合、依存解決には別途 Bun が必要。依存不足の外部拡張があると、起動時に拡張パス付きのエラーを stderr に出して非ゼロで終了する。
+- 起動役は POSIX sh の入口に自己完結の JS payload を埋め込み、ホストのソースは含まない。テーマを含むホストの資産は `~/.spirits/managed-pi` の公式 artifact が提供し、実行ファイルと同じディレクトリには何も置かない。インストール済みの新形式起動役は、欠落・旧形式の set を同じリリースのチェックサム検証済み Bootstrap で準備してから起動する。取得・検証が不能な場合やソース実行では一式を取得せず、理由と repair / update / rollback の案内を出して非ゼロで終了する。
+- 起動役 JS と host は一式の検証済み Bun で動き、パッケージマネージャを内包しない。外部拡張が独自の node_modules 依存を必要とする場合、依存解決には別途 Bun が必要。依存不足の外部拡張があると、起動時に拡張パス付きのエラーを stderr に出して非ゼロで終了する。
 - 対象は Linux x86_64(glibc)のみ。macOS / Windows / musl(Alpine)は対象外。
 - 更新は `spirits update` による自己置換と `install.sh` の再実行の 2 経路。起動時チェックと自動アップデートは持たない。
-- **BREAKING**: 起動ディレクトリの `.env` / `.env.local` / `.env.<NODE_ENV>` を読まない。v0.2.0 までのバイナリは読んでいた。API キーなどの環境変数はシェルで `export` するか、起動コマンドの前に指定する。
+- **BREAKING**: 起動役 JS と host は、起動ディレクトリの `.env` / `.env.local` / `.env.<NODE_ENV>` とプロジェクトの `bunfig.toml` の preload を読まない。v0.2.0 までのバイナリは `.env` を読んでいた。API キーなどの環境変数はシェルで `export` するか、起動コマンドの前に指定する。
 
 ## 開発
 
 ### 必要なもの
 
-- Bun >= 1.4.0(推奨 1.5.0。未コンパイル起動時のみバージョンゲートが働く)
+- ソース実行には Bun >= 1.4.0(推奨 1.5.0。未コンパイル起動時のみバージョンゲートが働く)。インストール済みの起動役は検証済みの一式の Bun を使い、開発用ゲートを適用しない
 - Node.js はロックファイルの gate と数本のスクリプト用到的
 - ホストの型は `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の pin した devDependencies から解決する。Pi のソースツリーはリポジトリに無い
 
@@ -389,7 +391,8 @@ bun run check     # tsc --noEmit(pi の型は devDependencies の公式パッケ
 ```sh
 sh -n scripts/install.sh
 sh scripts/install.test.sh
-bun scripts/build-binaries.ts --version 0.0.0
+bun scripts/build-managed-pi-inputs.ts --version 0.0.0 --out /tmp/managed
+bun scripts/build-binaries.ts --version 0.0.0 --inputs /tmp/managed
 ```
 
 ### 開発時ログ

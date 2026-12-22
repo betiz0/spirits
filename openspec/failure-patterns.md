@@ -5,5 +5,10 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 ファイルの実体の確認 | propose, review, apply | 利用者のファイルを読み書きする処理は、リンクと通常ファイル以外を区別し、既存の内容を壊さない。shared/regular-file.ts を使う | add-project-role-settings, add-intent-edit-html, serve-intent-html, add-review-html, add-openspec-bootstrap, add-spirits-apply | 2026-12-15
 静的観点の適用範囲の欠落 | review, apply | 審査手順の適用範囲を規定するときは外部指示を取得できる場合とできない場合の両方で観点一覧の末尾まで対象に含むことを照合する。 | add-output-language | 2026-12-18
 外部 API の例外範囲 | review, apply | 正規化後の表示名取得も例外を投げるため、代替値を返す処理は変換の全段階を覆うことを確認する。 | reinforce-output-language | 2026-12-20
-旧形式の判別と移行処理の接続漏れ | review, apply | 旧形式を読めることだけで完了とせず、移行を担う入口から起動して取得回数と保存状態の変化を確かめる。 | bundle-bun-in-managed-set | 2026-12-20
+旧形式の判別と移行処理の接続漏れ | review, apply | 旧形式を読めることだけで完了とせず、移行を担う入口から起動して取得回数と保存状態の変化を確かめる。 | bundle-bun-in-managed-set, run-launcher-on-bundled-bun | 2026-12-22
 旧形式の移行と取得可能な起動条件 | review, apply | 旧形式の再導入を加える際は取得元を持たない起動方式でも導入済み一式を取得なしで起動できることを確かめる。 | bundle-bun-in-managed-set | 2026-12-20
+明示導入と既存状態の再利用 | propose, review, apply | 同じ識別子で内容が異なる版を配置し、対象版の実データに切り替わることを確認する。 | run-launcher-on-bundled-bun | 2026-12-21
+取得前の拒否条件の接続漏れ | review, apply | 前段で取得を追加したときは後段の拒否条件を無状態でも取得前に適用する。 | run-launcher-on-bundled-bun | 2026-12-21
+復旧案内の分岐漏れ | review, apply | 処理を前段に移したときは失敗理由と状態に応じて実行できる復旧手順を全出口で保つ。 | run-launcher-on-bundled-bun | 2026-12-21
+公開ゲートと単体 smoke の実行条件の差 | review, apply | 公開ジョブで実際に取得した直後の権限と配置から必須 smoke に到達することを確認する。 | run-launcher-on-bundled-bun | 2026-12-22
+配布物変更と実測記録の同期漏れ | propose, review, apply | 成果物の変更時は生成手順だけでなく現行表と照合手順も同じビルドに合わせる。 | run-launcher-on-bundled-bun | 2026-12-21

@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import { formatVersionLine, isCompiledRun, resolveSpiritsVersion, VERSION_FLAGS } from "../bin/version.ts";
-
-test("isCompiledRun is false for an uncompiled run", () => {
-	expect(isCompiledRun()).toBe(false);
-});
+import { formatVersionLine, resolveSpiritsVersion, VERSION_FLAGS } from "../bin/version.ts";
 
 test("resolveSpiritsVersion falls back to the dev version when uncompiled", () => {
 	expect(resolveSpiritsVersion()).toBe("0.0.0-dev");

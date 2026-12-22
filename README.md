@@ -2,11 +2,11 @@
 
 **English** | [日本語](README.ja.md) | [简体中文](README.zh.md) | [Deutsch (Schweiz)](README.de-CH.md)
 
-spirits is an extension bundle plus a thin launcher for the official [Pi](https://github.com/earendil-works/pi) artifact. It reimplements the execution model of Prime Intellect's [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun, and it carries no Pi sources: `~/.spirits/managed-pi` holds a pinned set whose Pi is the official npm package's dependency tree (`pi-node-modules.tar.gz`), started by the set's own bundled Bun (`bun.tgz`) with `--no-env-file` and an empty `--config`, and the compiled `spirits` binary verifies that set and starts it with the spirits extension loaded.
+spirits is an extension bundle plus a thin launcher for the official [Pi](https://github.com/earendil-works/pi) artifact. It reimplements the execution model of Prime Intellect's [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun, and it carries no Pi sources: `~/.spirits/managed-pi` holds a pinned set whose Pi is the official npm package's dependency tree (`pi-node-modules.tar.gz`), started by the set's own bundled Bun (`bun.tgz`) with `--no-env-file` and an empty `--config`. The installed POSIX sh launcher carries a self-contained JS payload, verifies that set, and runs the payload on the same Bun with the spirits extension loaded.
 
 Instead of driving the model through a loop of individual tool calls, spirits gives it a persistent TypeScript REPL (`tsrepl`) as its main interface: the model writes TypeScript cells, keeps state across cells, calls host functions, and can start child agents recursively. Agents can also maintain their own memory, skills, and code-mode prompt across sessions (a "continual harness").
 
-> **Status:** milestones M1–M4 are implemented: the persistent REPL, single-binary distribution, synchronous `rlm`, and the continual harness. M5 (Phase 2 enhancements) is closed: the dogfooding-based Go/No-Go gate rejected both candidates (see docs/decisions/m5-gate.md). Releases are tagged `spirits-v*`; only Linux x86_64 is supported.
+> **Status:** milestones M1–M4 are implemented: the persistent REPL, shell-launcher distribution, synchronous `rlm`, and the continual harness. M5 (Phase 2 enhancements) is closed: the dogfooding-based Go/No-Go gate rejected both candidates (see docs/decisions/m5-gate.md). Releases are tagged `spirits-v*`; only Linux x86_64 is supported.
 
 ## Features
 
@@ -17,7 +17,7 @@ Instead of driving the model through a loop of individual tool calls, spirits gi
 - **Change-name completion** — in the input field, `%` opens pi's completion list of the un-archived OpenSpec change names (`openspec list --json` in the session's directory, read afresh for every completion request — nothing is held between keystrokes), narrows as you type, and replaces only that `%` word when you choose — Tab and Enter insert there, they do not submit the line. Leaving a naturally opened `%` word closes the list, and a confirmation writes only at the place the list was offered for; a list opened with Tab is the exception — pi re-asks it as forced, so past the word it can hand over to pi's file list and the next Enter inserts. A `%` counts only at a word boundary, so `100%` and `変更%` stay prose, a `%` inside an unterminated `@"…"` attachment stays pi's file path, and `@` / `/` completion is untouched; file names that begin with `%` are reached with `@`. When `openspec` is missing or the directory has no OpenSpec root, nothing is offered.
 - **Chunked apply** — `/spirits-apply [change] [instructions]` works an OpenSpec change through one `## N.` task group at a time, cutting the conversation between chunks with the same boundary `/spirits-clear` writes; the change name comes from the `%` completion above, an unknown name starts nothing, and every chunk runs on the `opsx-apply` step's role. It needs the bundled skill, so `SPIRITS_BUNDLED_SKILLS=0` disables it.
 - **Dual model routing** — `/model spirits/auto` keeps one selection while every request is routed to a normal or a strong model. The two OpenSpec review and verify skills get the strong one (`models.strong` in settings), everything else the default model.
-- **Single binary** — the launcher is compiled with `bun build --compile` and carries no Pi sources. It downloads the pinned host set on first launch, verifies every checksum, and then starts it; the machine needs neither Bun nor Node to run it.
+- **Shell launcher** — the installed `spirits` is a POSIX sh entry with an embedded JS payload and no Pi sources. It verifies the pinned host set, prepares a missing or old-form set with the checksum-verified migration Bootstrap, and runs the payload on the set's Bun; no user-supplied Bun, Node, or npm is needed.
 
 ## Install
 
@@ -27,15 +27,17 @@ Linux x86_64 (glibc) only. The installer verifies the SHA256 checksum before pla
 curl -fsSL https://raw.githubusercontent.com/betiz0/spirits/main/scripts/install.sh | sh
 ```
 
-The binary is installed to `~/.spirits/bin/spirits`. Add it to `PATH` if needed:
+The launcher is installed to `~/.spirits/bin/spirits`. Add it to `PATH` if needed:
 
 ```sh
 export PATH="$HOME/.spirits/bin:$PATH"
 ```
 
-Pin a version with `VERSION=0.1.0 sh ...`, check it with `spirits --version` (prints the spirits version and the embedded Bun version), and uninstall with `... | sh -s -- --uninstall` (the installer prints the `rm` commands; nothing is deleted automatically).
+Pin a version with `VERSION=0.1.0 sh ...`, check it with `spirits --version` (prints the spirits version and the verified managed set's Bun version), and uninstall with `... | sh -s -- --uninstall` (the installer prints the `rm` commands; nothing is deleted automatically).
 
-Update an installed binary with `spirits update`:
+For a new shell-form release, the installer downloads and verifies `spirits-bootstrap-linux-x64` and its sidecar into a temporary directory before atomically placing the launcher, then uses its `prepare --install-current` operation to install the managed set from the same tag. The helper is not retained, and no PATH Bun, npm, or registry is required. An explicit `VERSION` for an older compiled, managed-capable release (for example 0.8.14) keeps that release's verified `managed-pi install` path and does not require the helper; a new-form helper failure never falls back to an older release.
+
+Update an installed launcher with `spirits update`:
 
 ```sh
 spirits update           # replace with the latest stable release, then install its managed set
@@ -105,7 +107,7 @@ spirits ships with skills that are available right after install. They are writt
 - Start a bundled skill explicitly, for example with `/skill:sprt-architecture-guards`. Most bundled skills carry `disable-model-invocation: true`, so the model never selects them automatically; `sprt-opsx-review-change` is an exception and may be selected by the model.
 - A user skill with the same name in `<agentDir>/skills/<name>/` always wins. pi keeps the user version and prints a collision warning; the bundled copy is skipped.
 - Disable all bundled skills with `SPIRITS_BUNDLED_SKILLS=0` (unset or any other value keeps them enabled). Nothing is written and no skill path is supplied.
-- After a spirits update, start spirits again to get the new contents: the bundled contents are embedded in the running binary, so `/reload` only rewrites the tree of the version that is already running. A previous version directory is removed on write only after it has not been used for 7 days.
+- After a spirits update, start spirits again to get the new contents: the bundled contents are embedded in the managed extension bundle (`spirits-managed-pi-extension.js`), not in the thin launcher payload, so `/reload` only rewrites the tree of the version that is already running. A previous version directory is removed on write only after it has not been used for 7 days.
 - `bundled-skills/` is managed by spirits. Do not edit files there; keep your own skills in `<agentDir>/skills/`.
 
 ## OpenSpec
@@ -176,12 +178,12 @@ Only two OpenSpec workflow steps ask for a stronger model: the change review ski
 - Starting a step that expects a role, on a session that holds a physical model, asks first: the dialog says the role will not be used and how to put the routing back in force, and waits 10 seconds. Letting it run out, or choosing to continue, sends the input; choosing to stop it, or pressing Escape, sends nothing and puts the step back where the input found it. The ask is on an interactive terminal only, and never for input another extension sent, so a scripted session is not held up.
 - The host's model list carries the routing model as `spirits  auto` (`--list-models` shows it with a zero context window, because it resolves per request).
 - The host's own commands are not reachable through `spirits`: `spirits update <other args>`, `spirits install`, `spirits list`, and the rest are refused with the direct-execution command on the set's bundled Bun and the npm entry point (no extension argument), because the launcher loads the spirits bundle first and the host dispatches a command only from its own first argument.
-- Updates replace the binary in place (`spirits update`) or via the installer; there is no background or startup update check.
+- Updates replace the launcher in place (`spirits update`) or via the installer; there is no background or startup update check.
 - `rlm` is synchronous and serialized. Async fan-out was ruled No-Go at the M5 gate (docs/decisions/m5-gate.md) and stays out of scope.
 - Each `rlm` call caps one child run at 10 minutes by default; `rlm.timeoutMinutes` (a positive integer, in minutes) in the agent directory's `settings.json` changes the cap, and an unset or invalid value keeps the default.
 - Configuration, sessions, and auth live in `~/.spirits/agent/` (or `SPIRITS_CODING_AGENT_DIR`, which must name that directory). External extensions go to `~/.spirits/agent/extensions/`.
 - **BREAKING**: the old `PI_CODING_AGENT_DIR` variable is no longer read. The default `~/.spirits/agent/` is unchanged, so existing data keeps working.
-- **BREAKING**: the compiled binary no longer reads `.env`, `.env.local`, or `.env.<NODE_ENV>` files from the start directory. Set API keys and other variables in the shell (`export ANTHROPIC_API_KEY=...` or `export SPIRITS_...`) or inline before the command instead.
+- **BREAKING**: the installed launcher and host do not read `.env`, `.env.local`, `.env.<NODE_ENV>`, or the project's `bunfig.toml` preload from the start directory. Set API keys and other variables in the shell (`export ANTHROPIC_API_KEY=...` or `export SPIRITS_...`) or inline before the command instead.
 - Install telemetry and Pi-attributed provider headers are off by default. `settings.json` cannot enable them; use `PI_TELEMETRY=1` to opt in.
 - The first launch needs network access once: it downloads the pinned Pi npm tree (`pi-node-modules.tar.gz`), the bundled Bun (`bun.tgz`), and the spirits bundle into `~/.spirits/managed-pi`. The set keeps both tarballs beside the extracted tree, so it is larger than the extracted tree alone; the release records the sizes in `docs/spirits-host-upgrade.md`. Later launches verify the set locally, and `spirits managed-pi repair` rebuilds it. `PI_OFFLINE=1` applies to `spirits update`, not to the managed set.
 
@@ -191,7 +193,7 @@ Model-generated code runs with the same OS user privileges as the spirits proces
 
 ## Development
 
-Requirements: Bun >= 1.4.0 (1.5.0 or newer recommended). Node.js is used only by the lockfile gate and a few scripts.
+Source runs require Bun >= 1.4.0 (1.5.0 or newer recommended); the installed launcher uses the verified set's Bun. Node.js is used only by the lockfile gate and a few scripts.
 
 ```sh
 git clone https://github.com/betiz0/spirits.git
@@ -217,7 +219,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-The host types come from the pinned `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` devDependencies, so `tsc` checks the extension against the same declarations the host ships. Building the launcher needs no Pi sources: `bun scripts/build-binaries.ts --version <version>` compiles only `packages/spirits/bin/spirits.ts`.
+The host types come from the pinned `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` devDependencies, so `tsc` checks the extension against the same declarations the host ships. Building the launcher needs no Pi sources: first run `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`, then `bun scripts/build-binaries.ts --version <version> --inputs dist`. The normal entry is shell plus JS; only the migration Bootstrap is compiled.
 
 Set `SPIRITS_DEV=1` to log each cell's description, duration, and result kind to stderr.
 

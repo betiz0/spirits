@@ -99,7 +99,7 @@ host の値と同じ綴りを持っても、spirits が自分で定義した uni
 
 ## 一致を保つ検査 (契約テスト)
 
-定義を import できない複製のうち、照合しているのは **3 ファイルの配布物名とタグ前置語**だけである。
+定義を import できない複製のうち、現行の `fixed-value-contract.test.ts` が照合しているのは **3 ファイルの `RELEASE_ARTIFACT_NAME` と `RELEASE_TAG_PREFIX` の複製**だけである。Bootstrap 資産名も `constants.ts` に一元定義するが、現行の固定値契約テストはその複製を検査しない。
 `packages/spirits/test/fixed-value-contract.test.ts` が `scripts/install.sh`、
 `scripts/self-update-smoke.sh`、`.github/workflows/spirits-release.yml` から `ARTIFACT` /
 `TAG_PREFIX` 相当の値を抽出し、`constants.ts` の `RELEASE_ARTIFACT_NAME` / `RELEASE_TAG_PREFIX` と
@@ -117,8 +117,23 @@ host の値と同じ綴りを持っても、spirits が自分で定義した uni
 SHA256 とリリースが添付する `.sha256` を照合する。extension bundle の SHA256 が同じく manifest の
 値であるのと同じ扱いである。
 
+## 起動役と Bootstrap の配布物名・生成元
+
+`RELEASE_ARTIFACT_NAME` (`spirits-linux-x64`) は、通常の起動役である POSIX sh のシェル入口の資産名である。
+`RELEASE_BOOTSTRAP_ARTIFACT_NAME` (`spirits-bootstrap-linux-x64`) は、欠落・旧形式の set の準備、
+インストーラの配置後明示導入、および明示的な `managed-pi repair` に使う移行専用のコンパイル済み
+Bootstrap 資産名である。どちらも
+`scripts/build-binaries.ts` が生成し、それぞれ `.sha256` を付ける。通常の起動役はコンパイルせず、
+自己完結の JS payload をシェル入口に埋め込む。
+
+生成は `scripts/build-managed-pi-inputs.ts` が先に `bun.tgz` と managed manifest を作った後に行う。
+シェル入口へ埋め込む set id は `managedSetId()`、展開済み Bun の digest は同じ `bun.tgz` の
+`package/bin/bun` から、空設定の digest は `MANAGED_PI_SET_BUNFIG_CONTENT` から計算する。これらは
+リリース生成値であり、`PINNED_PI` に書き写す独立したホスト固定値ではない。Pi 1.10.0・Bun 1.5.0・
+`pi-npm-<pi-version>` と既存 manifest の Pi/Bun/extension/overlay メンバーはこの生成では変えない。
+
 ## 注意事項
 
-- 除外は検査の代わりではない。このリポジトリには「定義値と一致するリテラルを報告する」汎用のリテラル検査は無い。上の「一致を保つ検査」も例外ではなく、照合対象は配布物名とタグ前置語の 2 語に限定される。
+- 除外は検査の代わりではない。このリポジトリには「定義値と一致するリテラルを報告する」汎用のリテラル検査は無い。上の「一致を保つ検査」も例外ではなく、現行の固定値契約テストの照合対象は `RELEASE_ARTIFACT_NAME` と `RELEASE_TAG_PREFIX` の 2 語に限定され、Bootstrap 資産名の複製は対象外である。
 - この文書はアーキテクチャ規約の正本ではない。正本 `docs/architecture/convention-registry.md` はこの文書によって変更しない。
 - この文書は検査が報告する規約 ID を持たない。

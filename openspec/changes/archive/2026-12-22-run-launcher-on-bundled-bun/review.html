@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — run-launcher-on-bundled-bun</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — run-launcher-on-bundled-bun</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent: run-launcher-on-bundled-bun
+
+## Anchor
+
+- A1: 段1・段2で、managed 一式の Bun 1.5.0 が Pi・拡張・rlm・tsrepl の子をすべて動かすようになった。
+- A2: 段3では、コンパイル済みの単一バイナリの起動役をやめ、起動役も一式の Bun で動かす。
+- A3: `~/.spirits/bin/spirits` は、managed 一式の Bun で起動役の JS を実行するシェルの入口にする。
+- A4: 起動役の JS には `--no-env-file` と、一式の空の設定ファイルを指す `--config` を付け、利用者のプロジェクトの `.env` と `bunfig.toml` を効かせない。
+- A5: 起動役の役目と挙動、インストール直後に使えること、前リリースからの更新後も既定経路・隔離経路・自己更新 smoke が通ることを保つ。
+- A6: `spirits --version` の Bun 版は一式の Bun の版にする。リリース工程の通常の起動役コンパイルは、移行に必要なものを除いて外す。
+
+## In and Out of Scope
+
+In scope:
+
+- シェル入口と起動役 JS の配布形式、初回起動時の Bun / managed 一式の用意、旧版からの移行を設計すること。
+- managed 一式の導入・検証・repair、自己更新、`openspec install`、host コマンドの拒否、環境変数の既定値、identity、agent dir の保護を維持すること。
+- リリース資産・インストーラ・自己更新 smoke・関係文書を新しい起動役形式に合わせること。
+
+Out of scope:
+
+- OpenSpec の同梱（段4）。
+- Pi の版（1.10.0）と Bun の版（1.5.0）の変更。
+- 対応環境の拡大（Linux x86_64 のみのまま）。
+- ブランチ管理・git 操作・archive・sync。
+- 既存の spec の約束で必要な確認より多い計測やテスト。
+
+## Completion Criteria
+
+- インストール直後と managed 一式がない初回起動で、release 固定の Bootstrap 手段によって Bun と一式が用意され、既定経路・隔離経路が起動する。
+- 起動役の JS が一式の Bun で `--no-env-file` と一式の空設定を指す `--config` 付きで実行され、利用者の `.env` / `bunfig.toml` が効かない。
+- 前リリース（段1・段2のコンパイル済み起動役を含む）から `spirits update` した後も既定経路・隔離経路が動き、`scripts/self-update-smoke.sh` が終了コード 0 になる。
+- `spirits --version` が spirits の版と一式の Bun 1.5.0 を示し、既存の起動役の役目と host コマンド拒否の挙動が保たれる。
+- 通常の起動役をコンパイルする処理がなくなり、移行に必要な Bootstrap 成果物だけが残る。
+
+## Open Questions
+
+- managed 一式がない初回起動で、Bun と一式をどの手順・場所で用意するかを design で決める。
+- 前リリースのコンパイル済み起動役からシェル入口へ移行する手順と、更新 smoke を通すための Bootstrap 成果物の扱いを design で決める。
+
+## Original Request
+
+`````
+Revise a change's existing planning artifacts and keep them coherent. Never edit code.
+
+**Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store &lt;id&gt;` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `lifecycle actions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store &lt;id&gt;` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "&lt;name&gt;" --json --store "&lt;id&gt;"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
+
+**Project check:** These steps expect a project that already uses OpenSpec. Before the first step that writes anything (`new change`, `archive`, `sync specs`, or authoring an artifact file), confirm the project has a root: run `openspec list --json` (with `--store &lt;id&gt;` when a store is selected). Read the JSON even if the command exits non-zero.
+
+If an OpenSpec JSON error has `recovery: agent`, follow its `fix`, tell the user what you did, and retry the failed command. If recovery fails or requires permissions you don't have, stop and report the error. If `recovery: user`, stop and show the user the error and its fix.
+
+If `root` is an object, continue. If `"root": null`, check the status before assuming the project is uninitialized. Commands such as `openspec new change` can create a root as a side effect.
+
+If `root` is `null` and a `status` error message starts with `Declared in` or `Invalid store declaration in` and names this project's `openspec/config.yaml` (or `config.yml`), the project uses OpenSpec but its declared store cannot be resolved. Stop before writing and show the user that error's `message` and `fix`. Do not follow the branches below.
+
+Otherwise, with no root, what happens next depends on how this workflow was reached:
+
+- **Auto-selected**: you chose this workflow yourself, without the user naming OpenSpec, naming this skill, or invoking this skill by name. Stop using OpenSpec and answer the request normally, as you would with no OpenSpec installed. Do not ask them to set anything up and do not mention OpenSpec setup.
+- **Explicit OpenSpec request**: the user named OpenSpec, named this skill, or invoked this skill by name. Stop before writing and ask how to proceed: set this project up (`openspec init`), target a store they already have (`--store &lt;id&gt;`), or continue without OpenSpec for this request. Wait for their answer.
+
+In both branches, never create the root as a side effect: do not run `openspec init` until the user asks for it, do not hand-create `openspec/` files, and do not let a command create it.
+
+**Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
+
+Revise existing artifacts. If an artifact is missing, identify it and show the next ready artifact from `openspec status --change "&lt;name&gt;" --json`.
+
+**Steps**
+
+1. **Select the change**
+
+   If a name is provided, use it. Otherwise:
+   - Infer from conversation context if the user mentioned a change
+   - Auto-select if only one active change exists
+   - If ambiguous, run `openspec list --json` to get available changes sorted by most recently modified, and ask the user to select one
+
+   When prompting, present the top 3-4 most recently modified changes as options, showing:
+   - Change name
+   - Status (e.g., "0/5 tasks", "complete", "no tasks")
+   - How recently it was modified (from `lastModified` field)
+
+   Mark the most recently modified change as "(Recommended)" since it's likely what the user wants to update.
+
+   Always announce: "Using change: &lt;name&gt;" and how to override (e.g., `openspec-update-change &lt;other&gt;`).
+
+2. **Get the change's artifacts**
+   ```bash
+   openspec status --change "&lt;name&gt;" --json
+   ```
+   Parse the JSON to understand current state. The response includes:
+   - `schemaName`: The workflow schema being used (e.g., "spec-driven")
+   - `artifacts`: Array of artifacts with their status ("done", "skipped", "ready", "blocked")
+   - `isPlanningComplete`: Boolean indicating if all planning artifacts are complete. Older CLI versions expose the same value as `isComplete`.
+   - `planningHome`, `changeRoot`, `artifactPaths`, and `actionContext`: path and scope context. Use these instead of assuming repo-local paths.
+
+   The artifact ids and paths come from the active schema - do NOT assume them, and do NOT branch on hardcoded artifact names. Custom schemas must work unchanged.
+
+   The files to edit are `artifactPaths.&lt;id&gt;.existingOutputPaths` - the concrete files that exist on disk, already glob-expanded for glob artifacts (e.g. `specs/**/*.md`), plus any confirmed concrete path allowed under a partly populated glob artifact (step 4). Do NOT write to `resolvedOutputPath`: for a glob artifact it is still the glob pattern, not a real file.
+
+3. **Understand the request**
+   - If the user asked for a specific revision ("the design now uses X"), that is the starting edit.
+   - If they only said "update" / "make this coherent", treat it as a coherence review: read the existing artifacts and check them against each other for contradictions, gaps, and duplication.
+
+4. **Read and reconcile**
+   - Read the artifact(s) the request touches and the change's other existing artifacts.
+   - Draft the requested edit in the conversation, not in files. Work out exactly what it changes; step 5 owns every write. Then check every other existing artifact against the drafted edit - in ANY direction: an edit to a later artifact may require revising an earlier one, not only the other way around. Build order is a useful reading order, not a constraint on which artifacts may be revised.
+   - Note everything that is now inconsistent, missing, or contradictory.
+   - Propose revisions to files that already exist (`existingOutputPaths`). If an artifact has no existing output files and status `ready` or `blocked`, note it and show how to create the next ready artifact with `openspec instructions "&lt;artifact-id&gt;" --change "&lt;name&gt;" --json`. Leave `skipped` artifacts untouched; do not treat them as missing or defer them to the continue workflow.
+   - A glob artifact (e.g. `specs/**/*.md`) is marked `done` after at least one file matches, and the continue workflow only handles `ready` artifacts. When reconciliation identifies a missing file for a glob artifact whose `existingOutputPaths` is non-empty:
+     1. Run `openspec instructions "&lt;artifact-id&gt;" --change "&lt;name&gt;" --json` and use its `instruction` and `template`. Treat `context` and `rules` as constraints; do not copy them into the file. If instructions report `skipped: true`, do not create the file. Read current dependency files from disk; if a required non-skipped dependency is missing, stop and ask the user to restore it first.
+     2. Choose a concrete path inside `changeRoot` that matches `artifactPaths.&lt;id&gt;.outputPath` and does not already exist. Verify it remains inside `changeRoot` after resolving any symlinked parent directories. The glob `resolvedOutputPath` is not a valid target.
+     3. Include the new file in step 5's proposed revisions and create it only after the user confirms.
+     4. After confirmation, immediately before creation, refresh status and instructions. Verify the artifact is still in scope, not skipped, and partially populated; repeat the concrete-path checks above.
+     5. Use a create operation that fails if the target already exists. If `instruction` delegates creation to another skill or command, invoke it only if it can honor the confirmed path and these guardrails; otherwise stop. If any check fails or the confirmed draft is no longer valid, stop and reconcile with the user rather than replacing existing content or choosing a different path.
+   - If the change is already coherent, say so and propose no revisions.
+
+5. **Confirm and apply, one artifact at a time**
+   - This step performs every artifact write in this workflow; no earlier step edits an artifact.
+   - Show each proposed revision and why - including the requested edit drafted in step 4. Write only after the user confirms.
+   - If the user rejects a revision, do not write it - leave that artifact unchanged.
+   - When a substantial rewrite is needed, get that artifact's rules and template first:
+     ```bash
+     openspec instructions "&lt;artifact-id&gt;" --change "&lt;name&gt;" --json
+     ```
+
+6. **Point to the next step (guidance only - NEVER act on it)**
+   - Artifacts with empty `existingOutputPaths` and status `ready` or `blocked` -&gt; give the CLI command for the next ready artifact.
+   - Change already implemented (tasks checked off / already applied) -&gt; the code may no longer match the revised plan; tell the user which implementation tasks need revisiting.
+   - Everything done and implemented -&gt; Review the completed work, then ask to archive this change.
+
+**Output**
+
+After each invocation, show:
+- Which artifacts were revised (and which proposed revisions were rejected)
+- Any file created under a glob artifact that was already partially populated
+- Missing artifacts deferred to a separate step (ready or blocked, excluding skipped artifacts)
+- Where the change stands and the recommended next skill
+
+**Guardrails**
+- Planning artifacts only - NEVER edit implementation code. If the revised plan implies code changes, stop after revising the plan and identify any code changes it calls for.
+- Use the artifact ids and paths reported by `openspec status`; never branch on hardcoded artifact names.
+- Edit only the concrete files in `existingOutputPaths`, plus any confirmed concrete path allowed under a partly populated glob artifact (step 4); never write to a glob `resolvedOutputPath`.
+- Do not advance the build frontier: if an artifact has empty `existingOutputPaths` and status `ready` or `blocked`, create missing artifacts in a separate step. Leave `skipped` artifacts untouched. The only new-file scope is a confirmed concrete path under a glob artifact whose `existingOutputPaths` is non-empty.
+- Confirm every edit with the user before writing.
+- If the request changes the change's *intent* rather than refining it, ask for a distinct unused name and recommend `openspec new change "&lt;new-change-name&gt;"`.
+
+**入力された引数**: 計画の段3として、次の内容で change を propose する（名前の案: run-launcher-on-bundled-bun）。 背景: 段1・段2で、managed 一式の Bun 1.5.0 が Pi・拡張・rlm・tsrepl の子をすべて動かすようになった。段3では、コンパイル済みの単一バイナリの起動役をやめ、起動役も一式の Bun で動かす。 決まっていること: 1. ~/.spirits/bin/spirits は、managed 一式の bun で起動役の JS を実行するシェルの入口にする。起動役の JS を実行するときも、Pi と同じく --no-env-file と、一式に置いた空の設定ファイルを指す --config を付け、利用者のプロジェクトの .env と bunfig.toml を効かせない。 2. 起動役の役目（managed 一式の導入・検証・repair、自己更新、openspec install、host のコマンドを通さないこと、環境変数の既定値、identity、agent dir の保護）と、その挙動は変えない。 3. インストールしてすぐ使えることを保つ。managed 一式がまだ無い状態の初回起動（インストール直後を含む）でどこが Bun と一式を用意するかを、design で決める。 4. 前リリース（コンパイル済みの起動役。段1・段2の版を含む）から spirits update した後に、スクリプトの形で既定経路・隔離経路が動き、scripts/self-update-smoke.sh が通ること。移行の仕方を design で決める。 5. spirits --version が示す Bun の版は、一式の Bun の版にする。 6. リリース工程で起動役をコンパイルする処理は、上の移行に要るものを除いて外す。 対象外（今回は変えない）: - OpenSpec の同梱（段4） - Pi の版（1.10.0）と Bun の版（1.5.0） - 対応環境（Linux x86_64 のみ） tasks にはブランチ管理・git 操作・archive・sync を入れない。既存の spec の約束で必要な確認より多い計測やテストも入れない。propose まで行って止まること。
+
+`````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`specs/managed-pi/spec.md`「npm 版 set の識別と移行」「npm 版 set の起動前の整合性検証」「managed 一式の Bun の起動時の検証」</div><div class="fix">再導入できるインストール済み起動役と、取得不能・検証限定の経路を WHEN に明記し、後者だけを拒否対象にする。同一 id の破損拒否も、旧形式ではない現行 set に限定する。（rule 2）</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`design.md` D2・D3・D4・Risks、`specs/managed-pi/spec.md`「managed 一式の Bun の起動時の検証」</div><div class="fix">シェルで現行形式と確定できる set の runtime 改変はローカルで拒否する。欠落・旧形式の準備と明示 repair だけをヘルパ取得対象とし、事前判定に最低限必要な情報と、既存の準備処理に委ねる判定を D2〜D4 で一致させる。（rule 1・2）</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`proposal.md` What Changes、`design.md` D2〜D4、`specs/binary-distribution/spec.md`「移行用 Bootstrap 成果物と初回起動」</div><div class="fix">JS 実行禁止は Bun・空設定の事前検査失敗に限定し、その他の破損は JS 内の既存検証で Pi 起動を拒否する。proposal にも明示 repair を Bootstrap の用途として記載する。（rule 2）</div></li>
+      <li><code>R-4</code> — Blocker<div class="where">`specs/managed-pi/spec.md`、`specs/binary-distribution/spec.md`「移行用 Bootstrap 成果物と初回起動」</div><div class="fix">現行「実験経路の明示選択」を全 Scenario ごと MODIFIED に含め、インストール済みスクリプトの初回準備を成功経路、取得不能な実行を未導入時拒否経路として区別する。（rule 1）</div></li>
+      <li><code>R-5</code> — Blocker<div class="where">`specs/binary-distribution/spec.md`「旧リリースの明示再配置」、`design.md` D4、`tasks.md` 5.1</div><div class="fix">managed 導入を備えた実在の旧コンパイル済みリリースを互換導入の例にする。新形式か旧形式かを取得・検証失敗とは独立して判定し、新形式のヘルパ取得失敗を旧形式への切り替え条件にしない。（rule 2・3）</div></li>
+      <li><code>R-6</code> — Blocker<div class="where">`specs/host-upgrade/spec.md`「自己更新経路の検証」</div><div class="fix">恒久要件は実際の直前リリースからの更新確認を維持し、コンパイル済みからスクリプト形への移行確認を今回の移行 Scenario として限定する。（rule 1・2）</div></li>
+      <li><code>R-7</code> — Major<div class="where">`specs/self-update/spec.md`「スクリプト形の更新対象」、`tasks.md` 4.3</div><div class="fix">Bun を変更しない保証を、起動役のダウンロード・置換処理の対象にしないという保証に限定し、後続の managed 導入は既存契約に従うと明記する。（rule 2）</div></li>
+      <li><code>R-8</code> — Major<div class="where">`design.md` D2・D3・D6、`tasks.md` 3.2・4.1・4.3</div><div class="fix">JS 起動前に不可避な分類だけを列挙し、既存分類との重複理由を記載する。既存 fixture で自己更新形・拒否形・`--` 透過・余分な引数付き repair を生成入口から確認する。（rule 2・4）</div></li>
+      <li><code>R-9</code> — Major<div class="where">`design.md` D6・Migration Plan、`tasks.md` 5.2</div><div class="fix">5.2 に実際の前リリースの版・由来・対応段階を確認する前提を記載し、対象成果物が取得できなければ該当移行確認を未完了として残す。疑似旧版や段2以前の結果で代替しない。（rule 1）</div></li>
+      <li><code>R-10</code> — Major<div class="where">`tasks.md` 3.2・4.1、`design.md` D2・D8</div><div class="fix">既存 Bash smoke にプロジェクト側 `bunfig.toml` の preload が起動役で実行されないことを判別できる条件を含め、検証済みローカル set を導入した隔離 HOME で生成入口を実行する。新規テストファイルは要求しない。（rule 1・4）</div></li>
+      <li><code>R-11</code> — Major<div class="where">`tasks.md` 2.3・3.2・3.3</div><div class="fix">2.3 を依存先の 3.3 より後に移し、移動先グループの番号に振り直す。（rule 4）</div></li>
+      <li><code>R-12</code> — Major<div class="where">`tasks.md` 4.1・5.1</div><div class="fix">4.1 を依存先の 5.1 より後に移し、同じグループで 4.1 に依存するタスクも一緒に移動して、移動先グループの番号に振り直す。（rule 4）</div></li>
+      <li><code>R-13</code> — Major<div class="where">`tasks.md` 5.3</div><div class="fix">5.3 の各文書更新を、その挙動を実装する既存グループへ振り分け、5.3 には配布経路全体の文書整合確認だけを残す。（rule 2・4）</div></li>
+      <li><code>R-14</code> — Major<div class="where">`specs/self-update/spec.md`「自己更新形以外の引数の拒否」</div><div class="fix">Pi 1.5.0 は既存案内の根拠となった過去の観測記録として維持し、新しい実測要求にしない。（rule 1）</div></li>
+      <li><code>R-15</code> — Minor<div class="where">`proposal.md` What Changes・Impact</div><div class="fix">proposal は自己更新対象がインストール済み入口であるという挙動だけを示し、内部実装指定は D6 に集約する。Impact に managed 入力生成スクリプトを加える。（rule 2・4）</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `run-launcher-on-bundled-bun`
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/run-launcher-on-bundled-bun/`
+- `skip_specs` / `retire_capabilities`: 未設定
+- `openspec/config.yaml`: rules あり
+- `openspec status`: proposal、specs、design、tasks はすべて `done`。実装は **0/16**。
+- `openspec instructions`: 全4 artifact の instruction・rules を取得。
+- `openspec list --json`: 対象以外の進行中 change なし。
+- `openspec validate --strict`: exit 0。
+
+### 読み取り対象
+
+| 対象 | ファイル |
+|---|---|
+| change | `.openspec.yaml`、`intent.md`、`proposal.md`、`design.md`、`tasks.md`、`review.html` |
+| delta specs | `specs/{binary-distribution,managed-pi,self-update,host-upgrade}/spec.md` |
+| 現行 specs | `openspec/specs/{binary-distribution,managed-pi,self-update,host-upgrade}/spec.md` |
+| 規約 | `openspec/config.yaml`、`AGENTS.md`、`docs/architecture/convention-registry.md` |
+| 起動役 | `packages/spirits/bin/`、`packages/spirits/src/version.ts` |
+| managed・更新 | `packages/spirits/src/{managed-pi,update}/` |
+| 配布 | `scripts/{build-binaries.ts,build-managed-pi-inputs.ts,install.sh,install.test.sh,self-update-smoke.sh,test-dotenv-smoke.sh}` |
+| CI | `.github/workflows/{spirits-ci.yml,spirits-release.yml}` |
+| 既存テスト | `packages/spirits/test/{update-routing,update-guard,managed-pi-launch,managed-pi-default-route,managed-pi-build-inputs}.test.ts` |
+| 手順書 | `docs/spirits-host-upgrade.md` の関連箇所 |
+
+対応する現行 spec の欠落はありません。
+
+### 規約
+
+正本: `docs/architecture/convention-registry.md`
+
+以下はすべて SHALL（must）です。
+
+| ID | 判定方法 |
+|---|---|
+| ARCH-LAYER | AST による層間依存の照合 |
+| ARCH-LAYER-UNKNOWN | ファイル・ディレクトリの所属表との照合 |
+| ARCH-REPL | REPL 起点の依存違反検出 |
+| ARCH-SPIRITS-LAYER | spirits の許可依存方向との照合 |
+| ARCH-PI-BOUNDARY | 公開 exports・型宣言・bin の import 検査 |
+| ARCH-SRC-DEV | src から dev への依存検査 |
+| ARCH-RESOLVE | 内部 import の解決検査 |
+| ARCH-CYCLE | 値の依存グラフの循環検査 |
+| ARCH-DUP | AST 正規化による重複基数の照合 |
+
+今回関係する `bin → managed-pi / update`、`managed-pi → update` は許可済みです。規約変更は不要です。
+
+### 既存実装の検索
+
+`packages/spirits/{bin,src,test}`、`scripts/`、`.github/workflows/` を対象に、以下を検索しました。
+
+- `managedSetIsCurrent`、`installManagedSetFromRelease`、`verifyManagedSet`、`repairManagedSet`
+- `process.execPath`、`Bun.version`、`SPIRITS_VERSION`
+- `classifyUpdateArgs`、`PI_OFFLINE`、`isOfflineEnv`
+- `no-env-file`、`bunfig.toml`、`autoloadDotenv`
+- `sha256sum`、`bootstrap`、`build-binaries`、`self-update-smoke`
+
+### 更新順
+
+対象 artifact の Git 履歴がないため、ファイルの更新日時を使用しました。
+
+```text
+intent
+→ review.html（前回レビュー）
+→ proposal
+→ binary-distribution
+→ managed-pi
+→ self-update
+→ host-upgrade
+→ design
+→ tasks
+```
+
+修正後の tasks は design より新しくなっています。
+
+## validate Result
+
+**PASS**
+
+```text
+Change 'run-launcher-on-bundled-bun' is valid
+```
+
+V-n: 報告なし。
+
+## Intent Comparison
+
+### Original Request → intent.md
+
+| 項目 | 判定 |
+|---|---|
+| A1：段1・段2の前提 | 追跡可能 |
+| A2：通常の起動役コンパイル廃止 | 追跡可能 |
+| A3：シェル入口と一式の Bun | 追跡可能 |
+| A4：環境設定の隔離 | 追跡可能 |
+| A5：既存機能・移行互換性 | 追跡可能 |
+| A6：版表示・移行用成果物 | 追跡可能 |
+| In scope 全3項目 | 追跡可能 |
+| Completion Criteria 全5項目 | 追跡可能 |
+
+### intent.md → proposal.md
+
+What Changes の全4項目は、Anchor・In scope・Completion Criteria から追跡できます。
+
+Bootstrap ヘルパは初回導入と移行を実現する設計上の選択であり、独立したスコープ追加ではありません。
+
+- needs decision: なし
+- out of scope: なし
+- Next candidates: なし
+- Lines: **23 / 60 行**。上限内。
+
+## Seams
+
+新しい継ぎ目は4件です。
+
+| # | Seam | Kind | Source | Matching Decision | Related convention ID | Finding |
+|---|---|---|---|---|---|---|
+| N-1 | POSIX シェル入口と埋め込み JS の境界 | boundary | proposal / What Changes、tasks 2.1・3.2 | D1. Keep one release asset for the old updater | ARCH-SPIRITS-LAYER、ARCH-PI-BOUNDARY | なし |
+| N-2 | JS 実行前の runtime 検証 | boundary | design D2、tasks 3.2 | D2. Verify the runtime before executing launcher JS | ARCH-DUP | R-1、R-2、R-8 |
+| N-3 | コンパイル済み Bootstrap ヘルパ | boundary | proposal / Impact、tasks 1.1・2.1 | D3. Use a migration-only compiled bootstrap helper | ARCH-SPIRITS-LAYER、ARCH-DUP | R-3、R-8 |
+| N-4 | シェル・インストーラからの Bootstrap 取得と検証 | external dependency | design D4、tasks 4.1・5.1 | D4. Installer and first-launch provisioning use the same verified path | ARCH-DUP | R-2、R-5 |
+
+全4件に Decision があり、継ぎ目を追加しない代替案、費用、撤回条件が記載されています。前回の seam 判断記録不足は解消しています。
+
+新しい公開抽象型、プラグイン機構、ホストソース変更はありません。
+
+## Findings
+
+以下の R 番号は今回の再レビューで採番しています。
+
+### [R-1] Blocker | B4・B5・B6・E3
+
+- Target: `specs/managed-pi/spec.md`「npm 版 set の識別と移行」「npm 版 set の起動前の整合性検証」「managed 一式の Bun の起動時の検証」
+- Problem: Bun の digest を記録していない旧形式の set に対し、同じ隔離起動で再導入と起動拒否の両方が要求されています。
+- Evidence:
+  - 「既存の準備処理で再導入してから起動役 JS と Pi が起動する」
+  - 「Bun の実行ファイル digest を記録しない set で managed 経路を起動する」
+  - 「旧形式の set で `spirits managed-pi -- --version` を起動する」
+  - 後者2件の結果は非ゼロ終了です。
+- Compared with: design D3、`packages/spirits/src/managed-pi/launch.ts:117–145`、`verify.ts:267–272`。N-2。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 再導入できるインストール済み起動役と、取得不能・検証限定の経路を WHEN に明記し、後者だけを拒否対象にする。同一 id の破損拒否も、旧形式ではない現行 set に限定する。（rule 2）
+
+### [R-2] Blocker | B5・C3・E3
+
+- Target: `design.md` D2・D3・D4・Risks、`specs/managed-pi/spec.md`「managed 一式の Bun の起動時の検証」
+- Problem: 現行 set の Bun が破損した通常起動で、ネットワークを使わない検証と、ネットワークからのヘルパ取得が同時に要求されています。
+- Evidence:
+  - D2: “If this preflight does not pass ... it hands the operation to the verified bootstrap helper”
+  - D3: “or fails the runtime preflight”
+  - D4: “Bootstrap network access is limited to this missing/mismatched-set or explicit-repair path”
+  - spec: 「起動時の検証でネットワークを取得せず」
+- Compared with: `packages/spirits/src/managed-pi/verify.ts:238–254`、N-2・N-4。
+
+例えば、導入済みの `&lt;set&gt;/bun` の内容だけが改変された状態です。D2・D3 ではヘルパ取得が始まり、D4 と spec では取得できません。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: シェルで現行形式と確定できる set の runtime 改変はローカルで拒否する。欠落・旧形式の準備と明示 repair だけをヘルパ取得対象とし、事前判定に最低限必要な情報と、既存の準備処理に委ねる判定を D2〜D4 で一致させる。（rule 1・2）
+
+### [R-3] Blocker | A6・B5・C2・E3
+
+- Target: `proposal.md` What Changes、`design.md` D2〜D4、`specs/binary-distribution/spec.md`「移行用 Bootstrap 成果物と初回起動」
+- Problem: Bootstrap の使用範囲と、起動役 JS 自体を拒否する破損範囲が一致していません。
+- Evidence:
+  - proposal: “only to establish or migrate a missing/mismatched managed set”
+  - D3: “or run the existing stored-manifest repair”
+  - binary-distribution: 「現在の set が同じ id で破損している」「Pi と起動役 JS は起動しない」
+  - D2: “The full managed-set verification still runs in the launcher JS”
+- Compared with: `packages/spirits/src/managed-pi/verify.ts:183–255`、N-3。
+
+拡張 bundle だけが破損した場合、Bun と空設定の事前検査には合格します。D2 は JS 内部で破損を検出しますが、spec はその JS の実行自体を禁止しています。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: JS 実行禁止は Bun・空設定の事前検査失敗に限定し、その他の破損は JS 内の既存検証で Pi 起動を拒否する。proposal にも明示 repair を Bootstrap の用途として記載する。（rule 2）
+
+### [R-4] Blocker | B5・B6・E3
+
+- Target: `specs/managed-pi/spec.md`、`specs/binary-distribution/spec.md`「移行用 Bootstrap 成果物と初回起動」
+- Problem: 一式が未導入の隔離起動を成功させる新仕様が、archive 後も残る現行の未導入時拒否要件と衝突します。
+- Evidence:
+  - delta: 「既定経路または隔離経路が起動する」
+  - 現行: 「専用 Pi を導入せずに `spirits managed-pi` を実行する」「終了コードは非ゼロ」
+  - absent (searched: managed-pi delta の `実験経路の明示選択`)
+- Compared with: `openspec/specs/managed-pi/spec.md:95–114`、`packages/spirits/src/managed-pi/launch.ts:95–101`。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 現行「実験経路の明示選択」を全 Scenario ごと MODIFIED に含め、インストール済みスクリプトの初回準備を成功経路、取得不能な実行を未導入時拒否経路として区別する。（rule 1）
+
+### [R-5] Blocker | B5・C3・C5
+
+- Target: `specs/binary-distribution/spec.md`「旧リリースの明示再配置」、`design.md` D4、`tasks.md` 5.1
+- Problem: managed 導入機能が存在しなかった旧リリースを、managed 一式まで導入できる実例として指定しています。
+- Evidence:
+  - 「`VERSION=0.1.0` で旧コンパイル済みリリースを再配置する」
+  - 「そのリリースの検証済み実行ファイルが managed 一式を導入」
+  - Git 履歴では managed Pi 経路の導入は `spirits-v0.1.0` より後の `dcfe940e8` です。
+- Compared with: `scripts/install.test.sh:141–151,331–338` の 0.1.0 はテスト用の疑似成果物です。実リリースの機能を証明しません。N-4。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: managed 導入を備えた実在の旧コンパイル済みリリースを互換導入の例にする。新形式か旧形式かを取得・検証失敗とは独立して判定し、新形式のヘルパ取得失敗を旧形式への切り替え条件にしない。（rule 2・3）
+
+### [R-6] Blocker | B6・E3
+
+- Target: `specs/host-upgrade/spec.md`「自己更新経路の検証」
+- Problem: 恒久的なホスト更新手順が、直前のリリースは必ずコンパイル済みという条件に変更されています。
+- Evidence:
+  - 現行: 「一つ前のリリースの `spirits` 実行ファイル」
+  - delta: 「一つ前のリリースのコンパイル済み `spirits` 実行ファイル」
+- Compared with: proposal の通常コンパイル廃止、design D1・D8。
+
+段3の次のリリースでは、直前版もシェル入口になります。その時点で新しい要件を満たせなくなります。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 恒久要件は実際の直前リリースからの更新確認を維持し、コンパイル済みからスクリプト形への移行確認を今回の移行 Scenario として限定する。（rule 1・2）
+
+### [R-7] Major | B4・B6・D3
+
+- Target: `specs/self-update/spec.md`「スクリプト形の更新対象」、`tasks.md` 4.3
+- Problem: 自己更新の置換対象から Bun を除く契約と、自己更新成功後に managed 一式を再導入する契約が区別されていません。
+- Evidence:
+  - 「実行中の Bun と managed set の Bun は変更されず」
+  - 「同じリリースの managed 一式を導入する」
+- Compared with: `openspec/specs/self-update/spec.md`「自己更新に伴う managed 一式の導入」、`packages/spirits/src/managed-pi/install.ts:233–234`、`layout.ts:147`。
+
+既存の managed 導入は set ディレクトリ単位で交換します。Bun の内容が同じでもファイル自体は再配置され得ます。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Bun を変更しない保証を、起動役のダウンロード・置換処理の対象にしないという保証に限定し、後続の managed 導入は既存契約に従うと明記する。（rule 2）
+
+### [R-8] Major | D3・F4
+
+- Target: `design.md` D2・D3・D6、`tasks.md` 3.2・4.1・4.3
+- Problem: JS 実行前に必要な引数分類と更新拒否処理が、既存 JS の処理と重複することへの説明と検証が不足しています。
+- Evidence:
+  - D3: “all existing refusal guards, including `PI_OFFLINE`, run before any helper download”
+  - D2: “The shell duplicates only the two runtime digest comparisons”
+  - absent (searched: シェル側の自己更新形・拒否形・`--` 透過・repair 引数の分類範囲と既存実装との対応)
+- Compared with:
+  - `packages/spirits/bin/bootstrap.ts:117–130`
+  - `packages/spirits/src/update/classify.ts:44`
+  - `packages/spirits/src/update/guards.ts:128`
+  - `packages/spirits/src/update/run.ts:101–126`
+  - `packages/spirits/src/managed-pi/classify.ts`
+  - N-2・N-3
+
+例えば `PI_OFFLINE=1 spirits update --extensions` は、本来は自己更新形ではありません。単に先頭の `update` を見るだけでは既存の案内が変わります。
+
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: JS 起動前に不可避な分類だけを列挙し、既存分類との重複理由を記載する。既存 fixture で自己更新形・拒否形・`--` 透過・余分な引数付き repair を生成入口から確認する。（rule 2・4）
+
+### [R-9] Major | D3・D4・E2
+
+- Target: `design.md` D6・Migration Plan、`tasks.md` 5.2
+- Problem: 段1・段2を含むコンパイル済み前リリースの取得可能性が未確認で、現時点のタグだけでは intent の移行完了条件を証明できません。
+- Evidence:
+  - intent: 「前リリース（段1・段2のコンパイル済み起動役を含む）」
+  - D6: “The old binary is the actual previous compiled release.”
+  - 最新ローカルタグ `spirits-v0.9.14` は、段1の `a0d45e496` と段2の `a7740d3e9` より前です。
+- Compared with: `docs/spirits-host-upgrade.md:436,767`。記録済みの 0.9.14 smoke は段2より前の起動役を使っています。
+- Confidence: confirmed（ローカル履歴）。公開済みリリースの有無は未確認。
+- Ruling: mechanical
+- Fix direction: 5.2 に実際の前リリースの版・由来・対応段階を確認する前提を記載し、対象成果物が取得できなければ該当移行確認を未完了として残す。疑似旧版や段2以前の結果で代替しない。（rule 1）
+
+### [R-10] Major | D2・D3・D4
+
+- Target: `tasks.md` 3.2・4.1、`design.md` D2・D8
+- Problem: 既存 dotenv smoke を実行するだけでは、利用者の `bunfig.toml` が起動役 JS に効かないことを確認できません。
+- Evidence:
+  - spec: 「`preload` などを記した `bunfig.toml`」
+  - tasks 3.2: `bash scripts/test-dotenv-smoke.sh dist/spirits-linux-x64`
+  - absent (searched: `scripts/test-dotenv-smoke.sh` の `bunfig.toml`・`preload`)
+- Compared with: 現行 smoke は `.env`、`.env.local`、`.env.production`、シェル環境の継承を確認する3ケースです。実行結果の記録元はホスト拡張です。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存 Bash smoke にプロジェクト側 `bunfig.toml` の preload が起動役で実行されないことを判別できる条件を含め、検証済みローカル set を導入した隔離 HOME で生成入口を実行する。新規テストファイルは要求しない。（rule 1・4）
+
+### [R-11] Major | D3・D6
+
+- Target: `tasks.md` 2.3・3.2・3.3
+- Problem: 生成したシェル入口の `--version` を CI と release で成功させるタスクが、その入口の実行処理と版表示の実装より先です。
+- Evidence:
+  - 2.3「ローカル成果物だけを使った `--version` 検証が成功」
+  - 3.2「一時 JS を実行」
+  - 3.3「spirits の埋め込み版と、検証済み一式の Bun が報告する版を表示」
+- Compared with: design D8。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 2.3 を依存先の 3.3 より後に移し、移動先グループの番号に振り直す。（rule 4）
+
+### [R-12] Major | D3・D6
+
+- Target: `tasks.md` 4.1・5.1
+- Problem: インストーラの Bootstrap 取得・検証・復旧確認を、新形式インストーラの導入経路を完成させる前に要求しています。
+- Evidence:
+  - 4.1「シェル入口とインストーラが」「取得失敗・照合・実行・掃除」
+  - 5.1「`scripts/install.sh` を、新形式リリースでは検証済みの一時 Bootstrap ヘルパで managed 一式を導入する形へ更新」
+- Compared with: design D4。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 4.1 を依存先の 5.1 より後に移し、同じグループで 4.1 に依存するタスクも一緒に移動して、移動先グループの番号に振り直す。（rule 4）
+
+### [R-13] Major | D3・D5・D7
+
+- Target: `tasks.md` 5.3
+- Problem: 起動役生成、実行、自己更新など各グループが必要とする文書更新が、後段の単一タスクに集中しています。
+- Evidence:
+  - 5.3 は設計書、既定経路、managed、host-upgrade、固定値、README 各言語版を一括更新します。
+  - CLI instructions: “Each task group MUST land the tests and documentation its own work calls for.”
+- Compared with: `openspec instructions tasks`、tasks 2.2 の固定値文書更新との重複。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 5.3 の各文書更新を、その挙動を実装する既存グループへ振り分け、5.3 には配布経路全体の文書整合確認だけを残す。（rule 2・4）
+
+### [R-14] Major | B4・C5・D5
+
+- Target: `specs/self-update/spec.md`「自己更新形以外の引数の拒否」
+- Problem: 過去の Pi 1.5.0 の観測記録が、新たに実測しなければならない要求に変わっています。
+- Evidence:
+  - delta: 「Pi 1.5.0 の実測で確認する。(MUST)」
+  - 現行: 「固定 host での実測 (Pi 1.5.0 で …) に基づいて書く。(MUST)」
+- Compared with: intent の Pi 1.10.0 固定と追加計測禁止、`packages/spirits/test/update-routing.test.ts:162–168` の既存観測記録。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Pi 1.5.0 は既存案内の根拠となった過去の観測記録として維持し、新しい実測要求にしない。（rule 1）
+
+### [R-15] Minor | A5・A6・E1
+
+- Target: `proposal.md` What Changes・Impact
+- Problem: proposal に自己更新の内部実装指定が残り、managed 入力生成スクリプトへの影響が明示されていません。
+- Evidence:
+  - “rather than `process.execPath`”
+  - absent (searched: Impact の `scripts/build-managed-pi-inputs.ts`)
+- Compared with: design D6・D8、tasks 2.1。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: proposal は自己更新対象がインストール済み入口であるという挙動だけを示し、内部実装指定は D6 に集約する。Impact に managed 入力生成スクリプトを加える。（rule 2・4）
+
+## Findings Not Counted
+
+なし。
+
+追加の公式互換性測定、tmux マトリクス、新しい独立テストスイートは要求していません。
+
+## User Decisions
+
+なし。
+
+今回の指摘はすべて、intent、既存仕様、既存実装、CLI instructions から修正方向を決定できます。
+
+配布形式の **BREAKING** は Original Request で既に指定されているため、改めて承認を求める必要はありません。
+
+## Viewpoint Check
+
+指摘のない観点は以下です。
+
+| 分類 | no problem |
+|---|---|
+| A. proposal | A1、A2、A3、A4 |
+| B. specs | B1、B2、B3、B7、B8、B9、B10、B11、B12、B13 |
+| C. design | C1、C4 |
+| D. tasks | D1 |
+| E. Generation Path | 全観点に指摘あり |
+| F. Abstraction and Duplication | F1、F2、F3、F5、F6 |
+
+補足:
+
+- MODIFIED 18件の現行 Requirement 見出しと既存 Scenario の保持を確認。
+- ADDED 3件に現行 Requirement との名前衝突なし。
+- REMOVED・RENAMED・capability 廃止なし。
+- 全16タスクのチェックボックス形式は適合。
+- design の Open Questions に未解決の設計判断なし。
+- 全4 seam に代替案・費用・撤回条件あり。
+- 新しい公開 API、許可外依存、規約変更なし。
+
+## Summary
+
+| 判定項目 | 結果 |
+|---|---|
+| validate | PASS |
+| Blocker | **6件**：R-1〜R-6 |
+| Major | 8件：R-7〜R-14 |
+| Minor | 1件：R-15 |
+| Findings Not Counted | 0件 |
+| mechanical | 15件 |
+| needs decision | なし |
+| Seams | 4件。判断待ちなし |
+| Implementation start | **NO** |
+
+前回の修正で、明示 repair の経路、オフライン拒否、`--` 透過、ビルド順、隔離 HOME、seam の判断記録などは改善しています。
+
+一方で、**旧形式と破損の区別、JS 実行前に拒否する範囲、ネットワーク取得条件がまだ一貫していません。** また、現行の隔離経路の未導入時拒否要件が archive 後に残ります。
+
+strict validate の成功だけでは、これらの矛盾は検出できません。
+
+### Unconfirmed items
+
+- 段1・段2を含む実際のコンパイル済み前リリースが公開済みかどうか。ローカル Git 履歴では確認できていません。
+- 実装・ビルド・テスト・smoke はレビューの対象外のため未実行。
+
+このレビューではファイルを変更していません。
+
+## Fix Instructions
+
+以下をそのまま入力できます。
+
+```text
+/opsx-update run-launcher-on-bundled-bun
+今回の再レビュー指摘のうち、以下だけを既存 planning artifacts に反映する。記載のない変更は行わない。intent.md は変更しない。各 artifact の修正案を提示し、確認を得てから編集する。
+
+## Fix artifacts
+- [R-1] specs/managed-pi/spec.md: 旧形式 set の再導入と拒否が同じ条件で要求されている。再導入可能なインストール済み起動役と取得不能・検証限定経路を WHEN で区別し、後者だけを拒否対象にする。同一 id の破損拒否は旧形式ではない現行 set に限定する。（rule 2）
+- [R-2] design.md D2〜D4・Risks、specs/managed-pi/spec.md、tasks.md: 破損した現行 set の通常起動でネットワークを使わない検証と helper 取得が衝突する。現行形式と確定できる set の runtime 改変はローカルで拒否する。欠落・旧形式の準備と明示 repair に helper 取得を限定し、シェルの最低限の事前判定と既存の準備処理の境界を一致させる。（rule 1・2）
+- [R-3] proposal.md、design.md D2〜D4、specs/binary-distribution/spec.md: Bootstrap の使用範囲と JS 起動禁止範囲を統一する。Bun・空設定の事前検査失敗では JS を起動せず、その他の破損は JS 内の既存検証で Pi を拒否する。proposal にも明示 repair を Bootstrap の用途として含める。（rule 2）
+- [R-4] specs/managed-pi/spec.md: 現行「実験経路の明示選択」を全 Scenario ごと MODIFIED に含める。インストール済みスクリプトの隔離経路の初回準備と、取得不能な実行の未導入時拒否を区別する。（rule 1）
+- [R-5] specs/binary-distribution/spec.md、design.md D4、tasks.md 5.1: VERSION=0.1.0 の実リリースには managed 導入機能がない。managed 導入を備えた実在の旧コンパイル済みリリースを互換導入の例にする。新形式と旧形式の判定を helper 取得・検証失敗とは独立させ、新形式での失敗を旧形式への切り替え条件にしない。（rule 2・3）
+- [R-6] specs/host-upgrade/spec.md「自己更新経路の検証」: 恒久要件は実際の直前リリースからの更新確認を維持し、コンパイル済みからスクリプト形への更新は今回の移行 Scenario に限定する。（rule 1・2）
+- [R-7] specs/self-update/spec.md、tasks.md 4.3: Bun を変更しない保証を起動役のダウンロード・置換処理の対象にしないという保証に限定する。後続の managed 一式の導入では既存契約を維持する。（rule 2）
+- [R-8] design.md D2・D3・D6、tasks.md 3.2・4.1・4.3: JS 起動前に不可避な引数分類と更新拒否判定を列挙し、既存分類との重複理由を記載する。既存 fixture で自己更新形・拒否形・-- 透過・余分な引数付き repair を生成入口から確認する。独立した分類層は追加しない。（rule 2・4）
+- [R-9] design.md D6・Migration Plan、tasks.md 5.2: 実際の前リリースの版・由来・対応段階を確認する前提を記載する。段1・段2を含む対象成果物が取得できなければ該当移行確認を未完了とし、疑似旧版や段2以前の結果で代替しない。（rule 1）
+- [R-10] tasks.md 3.2・4.1、design.md D8: 既存 Bash dotenv smoke にプロジェクト側 bunfig.toml の preload が起動役で実行されないことを判別できる条件を含め、検証済みローカル set を導入した隔離 HOME で生成入口を実行する。新規テストファイルは要求しない。（rule 1・4）
+- [R-11] tasks.md: 2.3 を依存先の 3.3 より後に移し、移動先グループの番号に振り直す。（rule 4）
+- [R-12] tasks.md: 4.1 を依存先の 5.1 より後に移し、同じグループで 4.1 に依存するタスクも一緒に移動して移動先グループの番号に振り直す。（rule 4）
+- [R-13] tasks.md 5.3: 各文書更新を該当する実装グループへ振り分け、5.3 には配布経路全体の文書整合確認だけを残す。既存の固定値文書更新との重複を除く。（rule 2・4）
+- [R-14] specs/self-update/spec.md: Pi 1.5.0 の観測は既存案内の根拠となった過去の記録として維持し、新しい実測要求にしない。（rule 1）
+- [R-15] proposal.md: 自己更新対象がインストール済み入口である挙動だけを示し、process.execPath の実装指定は design D6 に集約する。Impact に scripts/build-managed-pi-inputs.ts を追加する。（rule 2・4）
+
+## When done
+- スコープ基準は intent.md とする。基準から到達できない変更を追加せず、次候補として報告する。
+- 既存の検証契約を維持し、新規テストファイルや独立した追加計測を必須化しない。
+- openspec validate run-launcher-on-bundled-bun --strict を実行し、指摘ごとの変更ファイルと結果を報告する。
+- 実装コードの変更、git 操作、openspec archive、openspec sync は行わない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"run-launcher-on-bundled-bun","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`specs/managed-pi/spec.md`「npm 版 set の識別と移行」「npm 版 set の起動前の整合性検証」「managed 一式の Bun の起動時の検証」","direction":"再導入できるインストール済み起動役と、取得不能・検証限定の経路を WHEN に明記し、後者だけを拒否対象にする。同一 id の破損拒否も、旧形式ではない現行 set に限定する。（rule 2）"},{"id":"R-2","severity":"Blocker","target":"`design.md` D2・D3・D4・Risks、`specs/managed-pi/spec.md`「managed 一式の Bun の起動時の検証」","direction":"シェルで現行形式と確定できる set の runtime 改変はローカルで拒否する。欠落・旧形式の準備と明示 repair だけをヘルパ取得対象とし、事前判定に最低限必要な情報と、既存の準備処理に委ねる判定を D2〜D4 で一致させる。（rule 1・2）"},{"id":"R-3","severity":"Blocker","target":"`proposal.md` What Changes、`design.md` D2〜D4、`specs/binary-distribution/spec.md`「移行用 Bootstrap 成果物と初回起動」","direction":"JS 実行禁止は Bun・空設定の事前検査失敗に限定し、その他の破損は JS 内の既存検証で Pi 起動を拒否する。proposal にも明示 repair を Bootstrap の用途として記載する。（rule 2）"},{"id":"R-4","severity":"Blocker","target":"`specs/managed-pi/spec.md`、`specs/binary-distribution/spec.md`「移行用 Bootstrap 成果物と初回起動」","direction":"現行「実験経路の明示選択」を全 Scenario ごと MODIFIED に含め、インストール済みスクリプトの初回準備を成功経路、取得不能な実行を未導入時拒否経路として区別する。（rule 1）"},{"id":"R-5","severity":"Blocker","target":"`specs/binary-distribution/spec.md`「旧リリースの明示再配置」、`design.md` D4、`tasks.md` 5.1","direction":"managed 導入を備えた実在の旧コンパイル済みリリースを互換導入の例にする。新形式か旧形式かを取得・検証失敗とは独立して判定し、新形式のヘルパ取得失敗を旧形式への切り替え条件にしない。（rule 2・3）"},{"id":"R-6","severity":"Blocker","target":"`specs/host-upgrade/spec.md`「自己更新経路の検証」","direction":"恒久要件は実際の直前リリースからの更新確認を維持し、コンパイル済みからスクリプト形への移行確認を今回の移行 Scenario として限定する。（rule 1・2）"},{"id":"R-7","severity":"Major","target":"`specs/self-update/spec.md`「スクリプト形の更新対象」、`tasks.md` 4.3","direction":"Bun を変更しない保証を、起動役のダウンロード・置換処理の対象にしないという保証に限定し、後続の managed 導入は既存契約に従うと明記する。（rule 2）"},{"id":"R-8","severity":"Major","target":"`design.md` D2・D3・D6、`tasks.md` 3.2・4.1・4.3","direction":"JS 起動前に不可避な分類だけを列挙し、既存分類との重複理由を記載する。既存 fixture で自己更新形・拒否形・`--` 透過・余分な引数付き repair を生成入口から確認する。（rule 2・4）"},{"id":"R-9","severity":"Major","target":"`design.md` D6・Migration Plan、`tasks.md` 5.2","direction":"5.2 に実際の前リリースの版・由来・対応段階を確認する前提を記載し、対象成果物が取得できなければ該当移行確認を未完了として残す。疑似旧版や段2以前の結果で代替しない。（rule 1）"},{"id":"R-10","severity":"Major","target":"`tasks.md` 3.2・4.1、`design.md` D2・D8","direction":"既存 Bash smoke にプロジェクト側 `bunfig.toml` の preload が起動役で実行されないことを判別できる条件を含め、検証済みローカル set を導入した隔離 HOME で生成入口を実行する。新規テストファイルは要求しない。（rule 1・4）"},{"id":"R-11","severity":"Major","target":"`tasks.md` 2.3・3.2・3.3","direction":"2.3 を依存先の 3.3 より後に移し、移動先グループの番号に振り直す。（rule 4）"},{"id":"R-12","severity":"Major","target":"`tasks.md` 4.1・5.1","direction":"4.1 を依存先の 5.1 より後に移し、同じグループで 4.1 に依存するタスクも一緒に移動して、移動先グループの番号に振り直す。（rule 4）"},{"id":"R-13","severity":"Major","target":"`tasks.md` 5.3","direction":"5.3 の各文書更新を、その挙動を実装する既存グループへ振り分け、5.3 には配布経路全体の文書整合確認だけを残す。（rule 2・4）"},{"id":"R-14","severity":"Major","target":"`specs/self-update/spec.md`「自己更新形以外の引数の拒否」","direction":"Pi 1.5.0 は既存案内の根拠となった過去の観測記録として維持し、新しい実測要求にしない。（rule 1）"},{"id":"R-15","severity":"Minor","target":"`proposal.md` What Changes・Impact","direction":"proposal は自己更新対象がインストール済み入口であるという挙動だけを示し、内部実装指定は D6 に集約する。Impact に managed 入力生成スクリプトを加える。（rule 2・4）"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

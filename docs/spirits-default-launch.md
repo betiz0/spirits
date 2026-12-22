@@ -14,6 +14,10 @@
 | 起動ヘッダー | 拡張がホストの header API で描く。アート・`spirits v<版>`・キーヒント |
 | role 表示 | 拡張の status line（[spirits-managed-pi.md](spirits-managed-pi.md) の「已知の制約」） |
 
+起動役自体も、一式の検証済み Bun で実行する。シェル入口は JS を開始する前に、`current` が期待する set id を指し、`<set>/bun` と空の `<set>/bunfig.toml` の digest がリリースの記録と一致することを確認する。一式がない、または旧形式の set は、同じリリースのチェックサム検証済み Bootstrap で準備する。現行形式の Bun / 空設定の改変は、ネットワークや helper 取得を使わず JS と Pi の双方を起動せず refusal する。runtime 外の破損は起動役 JS の既存検証で Pi を拒否する。完全一致の `spirits managed-pi repair` だけは、壊れた Bun でも検証済み Bootstrap の既存 repair 経路を使う。
+
+JS は一時ファイルとして実体化し、`<current>/bun --no-env-file --config=<current>/bunfig.toml run <一時 JS> -- <利用者の引数...>` で起動する。Bun がスクリプト後の先頭 `--` を消費するため、呼び出し側の `--` を保つ挟み込みの `--` を一つ付ける。利用者の引数・標準入力・終了コードは保ち、一時ファイルは通常終了とシグナル終了で削除する。起動役 JS と host の双方で、利用者のプロジェクトの `.env` / `.env.local` / `.env.<NODE_ENV>` と `bunfig.toml` の preload を読み込ませない。
+
 `spirits list` / `install` / `config` などの host コマンド語は起動役が拒否し、拡張引数を付けずに同梱 Bun と npm エントリーポイントで直接実行する命令を案内する（host は自分の先頭引数でのみコマンドを振り分けるため、`-e` を付けた起動では model への入力になる）。`--` の後は model への入力になる（[`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「旧版の利用者への注意」）。
 
 `SPIRITS_CODING_AGENT_SESSION_DIR` は既定経路では固定しない。Pi はこの変数を「session ディレクトリそのもの」として扱い、既定値の `<agent dir>/sessions/<エンコードした cwd>/` を使わなくなるため、既定経路で固定すると既存のセッション配置が変わってしまう。継承値があればそのまま子に渡る（fork と同じ）。
@@ -36,7 +40,7 @@
 managed の一式（公式 Pi と拡張 bundle）は、**起動役のバイナリと同じリリース**から入る。最新リリースではない。
 
 - `spirits update` … 実行ファイルを更新した後、同じリリースの manifest から一式を取得して `~/.spirits/managed-pi` に入れる
-- `scripts/install.sh` … 実行ファイルを配置した後、同じタグの manifest URL を指定して導入する
+- `scripts/install.sh` … 新形式のシェル入口では、配置前に `spirits-bootstrap-linux-x64` と `.sha256` を一時ディレクトリへ取得・検証し、起動役を原子的に配置したあと `prepare` で同じタグの manifest から導入する。helper は残さない。`VERSION` で managed 導入を備えた実在の旧コンパイル済みリリース（例: 0.8.14）を明示した場合は、そのリリースの検証済み実行ファイルによる `managed-pi install` を維持し、helper は要求しない。新形式の helper 取得・検証失敗を旧形式への切り替え条件にはしない。同版の再実行で一式が無い場合も同じ経路を使う
 - 初回の `spirits` 起動 … 一式が無ければ、そのバイナリのリリースから取得して導入する
 
 初回起動が落とするもの: Pi の npm 依存ツリー (`pi-node-modules.tar.gz`)、同梱 Bun (`bun.tgz`)、spirits の拡張 bundle。導入後の一式は、展開した `pi/` と `bun`、取得した 2 つの tarball を置きっぱなしにしたものになる。tarball のバイト数と導入後の一式のサイズはリリースごとに [`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「実測の記録」で測る。後の起動は一式をローカルで検証するだけである。

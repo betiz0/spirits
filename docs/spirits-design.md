@@ -11,7 +11,7 @@
 
 ## 1. 目的と位置づけ
 
-spirits は、エージェント型コーディングツール **Pi**(`earendil-works/pi`)の**公式配布物の上で動く拡張 bundle と薄い起動役**であり、Prime Intellect の **Prime Agent** が Python(IPython カーネル + RLM + Continual Harness)で実現している実行モデルを、**TypeScript / Bun ネイティブで再実装**する。Pi のソースはリポジトリに含めない。実行時に使うのは `~/.spirits/managed-pi` に導入した公式 Pi の固定リリースで、コンパイルした `spirits` はその一式を検証してから spirits 拡張をロードして起動する。
+spirits は、エージェント型コーディングツール **Pi**(`earendil-works/pi`)の**公式配布物の上で動く拡張 bundle と薄い起動役**であり、Prime Intellect の **Prime Agent** が Python(IPython カーネル + RLM + Continual Harness)で実現している実行モデルを、**TypeScript / Bun ネイティブで再実装**する。Pi のソースはリポジトリに含めない。実行時に使うのは `~/.spirits/managed-pi` に導入した公式 Pi の固定リリースで、シェル入口の起動役 JS はその一式を検証してから spirits 拡張をロードして起動する。
 
 設計目標:
 
@@ -26,7 +26,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 - セキュリティサンドボックスの提供(分離はサンドボックスではない)
 - Pi 本体へのソース差分(ホストのソース差分は常に 0。挙動は拡張 API と `piConfig.name` の overlay で寄せる)
 - Node.js ランタイムのサポート(Bun 専用。Node はロックファイル gate と数本のスクリプトだけ)
-- npm パッケージとしての配布(§4.5 のコンパイルバイナリ配布に一本化)
+- npm パッケージとしての配布(§4.5 のシェル入口・埋め込み JS payload・一式の Bun による起動役配布に一本化)
 - **macOS / Windows 向けバイナリ(Linux x86_64 のみ)**
 
 ## 2. 前提と確定事項
@@ -38,7 +38,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 | 型検査 | devDependencies に公式パッケージを完全 pin し、`tsc --noEmit` でホストと同じ宣言に対して検査する。手写しの型宣言は置かない | **確定(v0.5)** |
 | 実装方式 | 拡張(Extension)+ 起動役のみ。ホストのソース差分は 0 | 確定 |
 | 参照実装 | Prime Agent(MIT)のアーキテクチャを TS に移植。コードコピーはしない | 確定 |
-| 配布形態 | `bun build --compile` による起動役 + `curl install.sh`。初回起動で固定したホスト一式を取得する。ターゲットは Linux x86_64 のみ | **確定(v0.2/v0.3/v0.5)** |
+| 配布形態 | POSIX sh の起動役入口に自己完結の JS payload を埋め込み、一式の検証済み Bun で実行 + `curl install.sh`。通常の起動役はコンパイルせず、移行専用 Bootstrap だけをコンパイルする。初回起動で固定したホスト一式を検証済み Bootstrap で取得する。ターゲットは Linux x86_64 のみ | **確定(v0.2/v0.3/v0.5)** |
 | rlm() の実行形態 | Phase 1 は同期呼び出しで開始。非同期 fan-out は M5 のゲートで No-Go 確定、同期直列のまま(docs/decisions/m5-gate.md) | **確定(v0.2)**・判断確定 2026-12-16 |
 | lockfile | root の `bun.lock` 1 本。workspace は `packages/spirits` のみ | **確定(v0.5)** |
 | 依存の年齢 gate | `bunfig.toml` の `[install] minimumReleaseAge` (既定 172800 秒)。npm の `min-release-age` を Bun は読まない (実測) | **確定(v0.5)** |
@@ -50,7 +50,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 - Bun 1.4.0(2026-08-19 リリース)で Node.js 26.3.0 互換を目標とする大幅な互換性向上が入り、`node:vm` は `vm.Script` / `vm.createContext` / `vm.runInContext` 等が公式互換性ページ上「完全実装」とされる。
 - ただし Bun の API リファレンス個別ページには「experimental VM modules は未実装」との古い記述が残っており、**`vm.SourceTextModule` / `importModuleDynamically` は実機検証を必須**とする。
 - Bun 1.4.2(2026-09)で「長時間稼働プロセスでの JIT クラッシュ」「`AsyncLocalStorage` のリーク」等が修正。永続 REPL を抱える長時間プロセスという spirits の性質上、**開発 CI のベースラインは 1.5.0** とする(1.4.2 の Bun は tsrepl の子プロセス起動で panic し 1.5.0 で解消、managed 一式の同梱 Bun も 1.5.0)。
-- Bun 1.4 系の `bun build --compile` は安定しており、Pi 上流自体がコンパイル Bun バイナリを配布している実績がある。spirits はこの経路をそのまま利用する。
+- Bun 1.4 系の `bun build --compile` は安定しており、Pi 上流自体がコンパイル Bun バイナリを配布している実績がある。spirits の通常起動役はこの経路を使わず、POSIX sh の入口 + 埋め込み JS payload を一式の Bun で実行する。移行専用の Bootstrap だけをコンパイルする。
 
 ## 3. 全体アーキテクチャ
 
@@ -79,7 +79,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 └─────────────────────────────────────────────────────────┘
 ```
 
-配布物は 2 層に分かれる。起動役は `bun build --compile` の単一実行ファイルで、ホストのソースを運ばない。ホストは `~/.spirits/managed-pi/releases/<set-id>/pi/node_modules/` の npm 依存ツリー (`@earendil-works/pi-coding-agent`) が提供し、同じ set の同梱 Bun (`<set>/bun`) で動く。実行ファイルと同じディレクトリには何も置かない。
+配布物は 2 層に分かれる。通常の起動役は POSIX sh の入口に自己完結の JS payload を埋め込み、一式の検証済み Bun で実行する。ホストのソースを運ばない。ホストは `~/.spirits/managed-pi/releases/<set-id>/pi/node_modules/` の npm 依存ツリー (`@earendil-works/pi-coding-agent`) が提供し、同じ set の同梱 Bun (`<set>/bun`) で動く。実行ファイルと同じディレクトリには何も置かない。
 
 責務の分離(Prime Agent の設計を踏襲):
 
@@ -153,11 +153,18 @@ import 許可範囲:
 
 ### 4.5 コマンド・配布構成(確定)
 
-**配布形態: `bun build --compile` スタンドアロンバイナリ + curl install.sh、ターゲットは Linux x86_64 のみ**
+**配布形態: POSIX sh の起動役 + 埋め込み JS payload + 移行専用 Bootstrap + curl install.sh、ターゲットは Linux x86_64 のみ**
+
+#### 起動役 JS の実行と環境隔離
+
+- 通常の起動役は `packages/spirits/bin/installed-spirits.ts` から生成する。entry point が明示的な `LauncherContext` (`source` / `installed`) を与えるので、ビルド時の `SPIRITS_VERSION` だけで compiled と判定しない。ソース実行の `packages/spirits/bin/spirits.ts` は自動取得・自己更新・OpenSpec 配置を拒否したままにする
+- シェル入口は JS より前に、期待する set id と `<set>/bun` / 空の `<set>/bunfig.toml` の digest、旧形式/現行形式を区別する最小限の `installed.json` を検査する。欠落・旧形式だけが取得・導入できる installed release の Bootstrap に委譲し、現行形式の runtime 改変はネットワークや helper 取得を使わず拒否する。その他の破損は JS 内の `verifyManagedSet()` に委ねる
+- JS は一時ファイルに書き、`<current>/bun --no-env-file --config=<current>/bunfig.toml run <一時 JS> -- <引数...>` で実行する。Bun がスクリプト後の先頭 `--` を消費するため、呼び出し側の `--` を保つ挟み込みの `--` を付ける。引数・stdin・終了コードを保ち、一時ファイルを通常終了とシグナル終了で掃除する
+- 起動役 JS と host の双方で、利用者のプロジェクトの `.env` / `.env.local` / `.env.<NODE_ENV>` と `bunfig.toml` の preload を読み込ませない。完全一致の `spirits managed-pi repair` だけは、壊れた Bun でも検証済み Bootstrap の既存 repair 経路を使う
 
 #### ビルド
 
-- `bun build --compile` で単一バイナリを生成。spirits 拡張はバイナリにバンドルする
+- `scripts/build-managed-pi-inputs.ts` で `bun.tgz` などの managed 入力を先に生成し、`scripts/build-binaries.ts` で通常の起動役をコンパイルせずシェル入口と JS payload を生成する。移行専用の `spirits-bootstrap-linux-x64` だけをコンパイルする
 - ターゲット(v0.3 で確定): **Linux x86_64 のみ**。macOS / Windows は今回の実装範囲外
 
 | ターゲット | バイナリ名 |
@@ -166,16 +173,16 @@ import 許可範囲:
 
 - 非対応 OS からの install.sh 実行は、検出時点で「このバージョンは Linux x86_64 専用」と明示して終了する
 - macOS / Windows 対応が将来必要になった場合は `--target` の追加と CI ジョブ追加のみで拡張可能な構成を維持する
-- エンドユーザ環境に Bun / Node は一切不要(バイナリがランタイムを内包し、ホストは公式の自己完結実行ファイル)
-- ビルドは `scripts/build-binaries.ts` が `packages/spirits/bin/spirits.ts` だけを `Bun.build` する。Pi の `dist` も、ワークスペースのソースを解決する `paths` も使わない。実測として、ビルドした `dist/spirits-linux-x64` に `createAgentSession` と `InteractiveMode` の文字列は現れない
+- 利用者が用意する Bun / Node / npm は不要。通常起動と host は一式の検証済み Bun を使い、初回 preparation はチェックサム検証済みの Bootstrap を使う
+- ビルドは `scripts/build-binaries.ts` が `packages/spirits/bin/installed-spirits.ts` を JS payload として `Bun.build` し、`packages/spirits/bin/bootstrap-helper.ts` だけをコンパイルする。Pi の `dist` も、ワークスペースのソースを解決する `paths` も使わない。実測として、ビルドした `dist/spirits-linux-x64` に `createAgentSession` と `InteractiveMode` の文字列は現れない
 - 拡張 bundle は `scripts/build-managed-pi-inputs.ts` が `packages/spirits/tsconfig.json` でビルドし、`HostDescriptor.extensionExternals` (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox`) を外部のまま残す。ホストが解決する instance を二重に持たせないため
 - テーマはホストの artifact が提供する。リリースは旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` を添付し続けるが、現行の起動役・インストーラ・自己更新は使わない(実測: インストーラは dark.json を要求しない)
 
 #### バージョンゲート
 
 - **開発時(Bun 直実行)**: 起動時に `Bun.version` を検査。`< 1.4.0` は起動拒否、`< 1.5.0` は警告
-- **コンパイルバイナリ**: ランタイムはビルド時に焼き込まれるため assert は不要。代わりに **CI のビルドジョブで Bun >= 1.5.0 を固定**し、リリースノートに内包 Bun バージョンを記載する
-- コンパイルバイナリは `PI_SKIP_VERSION_CHECK=1` を設定し、pi の最新版確認と更新通知を抑止する。`spirits --version` / `-v` は埋め込んだ spirits バージョンと内包 Bun バージョンを表示する。`spirits update` は最新 stable `spirits-v*` の解決、SHA256 検証、インストール先と同一ディレクトリの一時領域からの rename による自身の置換を行う
+- **インストール済みスクリプト**: runtime は一式の検証済み Bun なので開発用ゲートを適用しない。**CI のビルドジョブで Bun >= 1.5.0 を固定**し、リリースノートに一式の Bun バージョンを記載する
+- 起動役は `PI_SKIP_VERSION_CHECK=1` を設定し、pi の最新版確認と更新通知を抑止する。`spirits --version` / `-v` は埋め込んだ spirits バージョンと、実際に起動役 JS を実行した一式の Bun が報告するバージョンを表示する。`spirits update` は最新 stable `spirits-v*` の解決、SHA256 検証、インストール先と同一ディレクトリの一時領域からの rename による自身の置換を行う。置換対象は実行中の `process.execPath`（一式の Bun）ではなく、既存の home/install dir 定数から解決した `$HOME/.spirits/bin/spirits` である。シェル入口は自己更新形・拒否形・先頭 `--` の透過を事前に分類し、`PI_OFFLINE` の self-update 拒否を helper 取得・Release 解決・ダウンロードより前に行う。更新後の managed 一式導入は既存契約のまま行う
 
 #### install.sh
 
@@ -192,7 +199,7 @@ import 許可範囲:
 
 #### ユーザ拡張のロード
 
-コンパイルバイナリ利用者も `~/.spirits/agent/extensions/` 配下の拡張を利用可能とする(`SPIRITS_CODING_AGENT_DIR=~/.spirits/agent` により、pi の拡張探索先をインストール先 `~/.spirits/bin/` と分離する)。実行基盤が Bun のままなので TS 拡張はネイティブ import でロードできる。配布バイナリではパッケージマネージャを内包しないため、拡張の依存解決が必要な場合は Bun インストールを案内する。依存不足の外部拡張があると、起動時に拡張パス付きのエラーを stderr に出して非ゼロで終了する(上流の Bun 環境における拡張インストール問題と同種の制約として README に明記)。
+インストール済み起動役利用者も `~/.spirits/agent/extensions/` 配下の拡張を利用可能とする(`SPIRITS_CODING_AGENT_DIR=~/.spirits/agent` により、pi の拡張探索先をインストール先 `~/.spirits/bin/` と分離する)。実行基盤が Bun のままなので TS 拡張はネイティブ import でロードできる。配布バイナリではパッケージマネージャを内包しないため、拡張の依存解決が必要な場合は Bun インストールを案内する。依存不足の外部拡張があると、起動時に拡張パス付きのエラーを stderr に出して非ゼロで終了する(上流の Bun 環境における拡張インストール問題と同種の制約として README に明記)。
 
 ### 4.6 製品 identity
 
@@ -279,7 +286,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
   - テスト実行の環境は `packages/spirits/test/preload.ts` が固定する。ホストは自分の package.json の `piConfig.name` から識別名 (=`SPIRITS_CODING_AGENT_DIR` という変数名) を導くため、`PI_PACKAGE_DIR` を渡した実行 (つまり spirits のセッションから起動した実行) と、それを渡さない実行 (CI) ではホストの識別名その物が違う。preload は呼び出し元の `PI_*` / `SPIRITS_*` を全て落としてから、製品の overlay (`managed-pi/overlay.ts`) を適用した package.json を一時ディレクトリに stage し、`PI_PACKAGE_DIR` と agent dir をそこに張る。CI と同じ条件の再実行は `bash scripts/test-clean-env.sh`
 - **CI / リリース**: GitHub Actions(linux ランナーのみ)
   - 通常 CI: Bun 1.4.0 / 1.5.0 / latest マトリクス + `bun install --frozen-lockfile` + `bun test` + 型検査
-  - リリース: `spirits-v*` タグ push で linux-x64 をコンパイル → SHA256 同梱で GitHub Releases(バージョン部に `-` を含むタグは prerelease)→ install.sh は draft と prerelease を除く `spirits-v*` の先頭を latest とする
+  - リリース: `spirits-v*` タグ push で linux-x64 のシェル入口・JS payload と移行専用 Bootstrap を生成（通常の起動役はコンパイルしない）→ SHA256 同梱で GitHub Releases(バージョン部に `-` を含むタグは prerelease)→ install.sh は draft と prerelease を除く `spirits-v*` の先頭を latest とする
 - **コスト可視化**: `rlm` の呼び出しごとに `rlm_usage` カスタムエントリをルートセッションへ記録する。1 セッションの総量は「ルートセッション自身の usage + そのセッションの JSONL にある全 `rlm_usage`」で集計する
 
 ## 9. ディレクトリ構成案
@@ -357,13 +364,13 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 │     │  │  ├─ paths.ts        エージェントディレクトリ配下のパス
 │     │  │  └─ tools.ts        codemode ツール定義
 │     │  └─ tools.ts           REPL ツール登録
-│     ├─ bin/                  起動役 (spirits.ts / bootstrap.ts / startup.ts / version.ts)
+│     ├─ bin/                  起動役 (spirits.ts / installed-spirits.ts / bootstrap-helper.ts / bootstrap.ts / startup.ts / version.ts)
 │     ├─ src/managed-pi/       一式の取得・検証・overlay・起動・HostDescriptor
 │     ├─ src/update/           自己更新と案内
 │     ├─ test/                 bun test (host の fake は test/host/fake-pi.ts に集約)
 │     └─ tsconfig.json         拡張と test の型検査 (noEmit)
 ├─ scripts/
-│  ├─ build-binaries.ts        起動役のコンパイル・チェックサム・互換用テーマ資産のコピー
+│  ├─ build-binaries.ts        起動役のシェル入口/JS payload・移行専用 Bootstrap の生成・チェックサム・互換用テーマ資産のコピー
 │  ├─ build-managed-pi-inputs.ts  Pi の npm tarball・同梱 Bun tarball・拡張 bundle・manifest の生成
 │  ├─ check-managed-pi-bundle-version.ts  manifest と版の突き合わせ
 │  ├─ check-lockfile-commit.mjs  lockfile の gate (pre-commit から呼ばれる)
@@ -385,7 +392,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 | フェーズ | 内容 | 完了条件 |
 |---|---|---|
 | M1 | REPL ツール(Phase 1 評価ルール)単体で動作 | pi に拡張ロードし、永続変数・print 捕捉・エラー整形が動く |
-| M2 | `bun build --compile` で `spirits` バイナリ生成 + install.sh + リリース workflow | install.sh から linux-x64 環境へ導入可能 |
+| M2 | シェル入口 + 埋め込み JS payload と一式の Bun による `spirits` 起動役配布 + install.sh + リリース workflow | install.sh から linux-x64 環境へ導入可能 |
 | M3 | rlm() 同期版 + 深度制限 + コスト伝播 | REPL 内から子エージェント呼び出しが安定動作 |
 | M4 | Continual Harness(memory / skill CRUD) | セッション横断メモリが機能 |
 | M5 | Phase 2 群(パーサによる最終式返却、非同期 fan-out)は使用実感に基づく判断ゲートで 2 件とも No-Go 確定。実装なし | 判断記録を docs/decisions/m5-gate.md に残して完了(2026-12-16) |
@@ -399,7 +406,7 @@ spirits は Pi をフォークしない。ホストは公式配布物であり�
 - **`node:vm` の ESM 系実装状況**(Bun 公式文書間で記述が矛盾)→ 対応: M1 早期に実機検証し、不可なら Phase 1 方式のまま運用
 - **ホストの Extension API の変動** → 対応: 版更新のたびに devDependencies の型で `tsc` を通し、互換性ランナー公式モードで実測する。失敗したら固定値をコミットしない(§5)
 - **Bun の JSC と V8 の差異**により、V8 固有 API 依存の npm パッケージが REPL 経由で import されると壊れる可能性 → 対応: `use()` のエラー整形で原因候補を提示
-- **コンパイルバイナリでの拡張ロード**: 起動役はバンドルした拡張を `-e` で渡し、利用者の外部拡張は agent dir からホストが読む。両方が載った一式は 1.10.0 で実機確認済み (`[Extensions]` に `spirits-extension.js` が出る)
+- **インストール済み起動役での拡張ロード**: 起動役はバンドルした拡張を `-e` で渡し、利用者の外部拡張は agent dir からホストが読む。両方が載った一式は 1.10.0 で実機確認済み (`[Extensions]` に `spirits-extension.js` が出る)
 - **ホストの配布物が読めなくなる / 検証が通らない** → 対応: 起動時に検証し、`spirits managed-pi repair` と Rollback を表示して止まる。黙って別のホストへ切り替えない
 - **host のコマンド語の変化** → 対応: `HostDescriptor.commandWords` が正。起動役はこの語を拒否して host 実行ファイルを案内するため、host がコマンドを増やしたら記述子の更新が必要 (Pi 1.10.0 の `--help` の表 `install` / `remove` / `uninstall` / `update` / `list` / `config` / `auth` / `mcp` を実測根拠にし、`update` を除いた 7 語が語表と一致。1.8.0 の表と同じ 8 行で、コマンド語の差分は 0)
 - **REPL 状態の永続化範囲**: vm コンテキスト内の変数はプロセス内のみで、セッション復元時に消える。必要ならセルログのリプレイによる再構成を将来検討(現状は非目標)

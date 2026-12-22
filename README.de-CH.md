@@ -2,11 +2,11 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh.md) | **Deutsch (Schweiz)**
 
-spirits ist eine Erweiterungsbündelung plus ein schlanker Launcher für das offizielle [Pi](https://github.com/earendil-works/pi)-Artefakt, der das Ausführungsmodell von Prime Intellects [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun neu umsetzt. spirits enthält keinen Pi-Quellcode: `~/.spirits/managed-pi` hält ein angepinntes Set, dessen Pi der Abhängigkeitsbaum des offiziellen npm-Pakets (`pi-node-modules.tar.gz`) ist, gestartet von der mitgelieferten Bun des Sets (`bun.tgz`) mit `--no-env-file` und einer leeren `--config`. Die kompilierte `spirits`-Binärdatei prüft dieses Set und startet es mit geladener spirits-Erweiterung.
+spirits ist eine Erweiterungsbündelung plus ein schlanker Launcher für das offizielle [Pi](https://github.com/earendil-works/pi)-Artefakt, der das Ausführungsmodell von Prime Intellects [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) in TypeScript/Bun neu umsetzt. spirits enthält keinen Pi-Quellcode: `~/.spirits/managed-pi` hält ein angepinntes Set, dessen Pi der Abhängigkeitsbaum des offiziellen npm-Pakets (`pi-node-modules.tar.gz`) ist, gestartet von der mitgelieferten Bun des Sets (`bun.tgz`) mit `--no-env-file` und einer leeren `--config`. Der installierte POSIX-sh-Launcher enthält eine selbständige JS-Payload, prüft dieses Set und führt die Payload mit geladener spirits-Erweiterung auf derselben Bun aus.
 
 Statt das Modell über eine Schleife einzelner Tool-Aufrufe zu steuern, erhält es bei spirits eine persistente TypeScript-REPL (`tsrepl`) als Hauptschnittstelle: Das Modell schreibt TypeScript-Zellen, behält den Zustand über Zellen hinweg, ruft Host-Funktionen auf und kann Kind-Agenten rekursiv starten. Agenten können zudem ihr eigenes Gedächtnis, ihre Skills und ihren Code-Mode-Prompt über Sitzungen hinweg pflegen (ein "Continual Harness").
 
-> **Status:** Die Meilensteine M1–M4 sind umgesetzt: persistente REPL, Single-Binary-Verteilung, synchrones `rlm` und Continual Harness. M5 (Phase-2-Erweiterungen) ist abgeschlossen: Das dogfooding-basierte Go/No-Go-Gate hat beide Kandidaten abgelehnt (siehe docs/decisions/m5-gate.md). Releases werden mit `spirits-v*` getaggt; unterstützt wird nur Linux x86_64.
+> **Status:** Die Meilensteine M1–M4 sind umgesetzt: persistente REPL, Shell-Launcher-Verteilung, synchrones `rlm` und Continual Harness. M5 (Phase-2-Erweiterungen) ist abgeschlossen: Das dogfooding-basierte Go/No-Go-Gate hat beide Kandidaten abgelehnt (siehe docs/decisions/m5-gate.md). Releases werden mit `spirits-v*` getaggt; unterstützt wird nur Linux x86_64.
 
 ## Funktionen
 
@@ -17,7 +17,7 @@ Statt das Modell über eine Schleife einzelner Tool-Aufrufe zu steuern, erhält 
 - **Change-Namen-Vervollständigung** — im Eingabefeld öffnet `%` die pi-Vervollständigungsliste der nicht archivierten OpenSpec-Change-Namen (`openspec list --json` im Sitzungsverzeichnis, bei jeder Anfrage neu gelesen – zwischen Tastenanschlägen wird nichts gehalten), verengt beim Tippen und ersetzt bei Auswahl nur das `%`-Wort — Tab und Enter fügen ein, sie senden die Zeile nicht. Ein natürlich geöffnetes `%`-Wort zu verlassen schließt die Liste; eine Bestätigung schreibt nur dort wo die Liste angeboten wurde. Mit Tab geöffnete Listen sind ausgenommen: pi fordert sie erzwungen wieder an, über das Wort hinaus kann die Liste an die Dateiliste übergehen und das nächste Enter sendet. Ein `%` zählt nur an einer Wortgrenze, also bleiben `100%` und `変更%` Text; ein `%` in einer nicht abgeschlossenen `@"…"`-Attachment bleibt Pfad; `@` / `/`-Vervollständigung bleibt unberührt; Dateinamen die mit `%` beginnen erreicht man über `@`. Wenn `openspec` fehlt oder das Verzeichnis keinen OpenSpec-Root hat wird nichts angeboten.
 - **Brochen-Apply** — `/spirits-apply [change] [anweisungen]` arbeitet eine OpenSpec-Änderung Gruppe für Gruppe (`## N.`) und trennt die Konversation zwischen den Blöcken mit derselben Grenze wie `/spirits-clear`; der Change-Name kommt aus der obigen `%`-Vervollständigung, ein unbekannter Name beginnt nichts, und jeder Block läuft in der Rolle des `opsx-apply`-Schritts. Es braucht den mitgelieferten Skill, darum schaltet `SPIRITS_BUNDLED_SKILLS=0` es ab.
 - **Zwei Modell-Routen** — `/model spirits/auto` bleibt eine einzige Auswahl und jede Anfrage wird als normal oder strong geroutet. Die beiden OpenSpec-Prüf-Skills erhalten das starke Modell (`models.strong` in den Einstellungen), alles andere das Standardmodell.
-- **Single Binary** — der Launcher ist mit `bun build --compile` gebaut und enthält keinen Pi-Quellcode. Beim ersten Start lädt er das angepinnte Host-Set, prüft jede Prüfsumme und startet es erst dann; auf der Zielmaschine werden weder Bun noch Node benötigt.
+- **Shell-Launcher** — das installierte `spirits` ist ein POSIX-sh-Einstieg mit eingebetteter, selbständiger JS-Payload und ohne Pi-Quellcode. Er prüft das angepinnte Host-Set, bereitet ein fehlendes oder altes Set mit dem prüfsummenverifizierten Migrations-Bootstrap vor und führt die Payload mit der Bun des Sets aus; weder Bun noch Node noch npm müssen vom Benutzer bereitgestellt werden.
 
 ## Installation
 
@@ -27,15 +27,17 @@ Nur Linux x86_64 (glibc). Der Installer prüft die SHA256-Summe, bevor er etwas 
 curl -fsSL https://raw.githubusercontent.com/betiz0/spirits/main/scripts/install.sh | sh
 ```
 
-Die Binärdatei landet unter `~/.spirits/bin/spirits`. Bei Bedarf in den PATH aufnehmen:
+Der Launcher landet unter `~/.spirits/bin/spirits`. Bei Bedarf in den PATH aufnehmen:
 
 ```sh
 export PATH="$HOME/.spirits/bin:$PATH"
 ```
 
-Mit `VERSION=0.1.0 sh ...` lässt sich eine Version festlegen; `spirits --version` zeigt die spirits-Version und die eingebettete Bun-Version; deinstalliert wird mit `... | sh -s -- --uninstall` (der Installer gibt nur die `rm`-Befehle aus, er löscht nichts automatisch).
+Mit `VERSION=0.1.0 sh ...` lässt sich eine Version festlegen; `spirits --version` zeigt die spirits-Version und die von dem verifizierten Managed-Set gemeldete Bun-Version; deinstalliert wird mit `... | sh -s -- --uninstall` (der Installer gibt nur die `rm`-Befehle aus, er löscht nichts automatisch).
 
-Eine installierte Binärdatei aktualisiert `spirits update`:
+Bei einem neuen Shell-Launcher laden und prüfen der Installer `spirits-bootstrap-linux-x64` und dessen `.sha256` vor dem atomaren Ablegen in ein temporäres Verzeichnis. Danach installiert `prepare` das Managed-Set desselben Tags. Der Helper bleibt nicht erhalten; PATH-Bun, npm und eine Registry werden nicht benötigt. Bei einem ausdrücklich mit `VERSION` gewählten echten alten kompilierten Release mit Managed-Installation (zum Beispiel 0.8.14) bleibt der verifizierte `managed-pi install`-Weg dieses Releases erhalten und der Helper ist nicht erforderlich. Ein Fehler beim Abruf oder Prüfen des Helpers bei der neuen Form führt nicht zum Wechsel zur alten Form.
+
+Ein installierter Launcher wird mit `spirits update` aktualisiert:
 
 ```sh
 spirits update           # ersetzt durch das neueste Stable-Release und installiert dessen Managed-Set
@@ -179,7 +181,7 @@ Im OpenSpec-Workflow verlangen nur zwei Schritte ein stärkeres Modell: die Vorp
 - Jeder `rlm`-Aufruf begrenzt einen Kindlauf standardmäßig auf 10 Minuten; `rlm.timeoutMinutes` (positive ganze Zahl, Minuten) in der `settings.json` des Agent-Verzeichnisses ändert die Grenze – ein fehlender oder ungültiger Wert lässt den Standard.
 - Konfiguration, Sitzungen und Authentifizierung liegen in `~/.spirits/agent/` (oder in `SPIRITS_CODING_AGENT_DIR`). Externe Erweiterungen gehören nach `~/.spirits/agent/extensions/`.
 - **BREAKING**: Die alte Variable `PI_CODING_AGENT_DIR` wird nicht mehr gelesen. Der Standardpfad `~/.spirits/agent/` bleibt gleich, bestehende Daten funktionieren weiter.
-- **BREAKING**: Die kompilierte Binärdatei liest die Dateien `.env`, `.env.local` und `.env.<NODE_ENV>` im Startverzeichnis nicht mehr. API-Schlüssel und andere Variablen im Shell mit `export` setzen oder vor dem Startbefehl angeben.
+- **BREAKING**: Der installierte Launcher und der Host lesen `.env`, `.env.local`, `.env.<NODE_ENV>` und den `bunfig.toml`-Preload des Projekts im Startverzeichnis nicht mehr. API-Schlüssel und andere Variablen im Shell mit `export` setzen oder vor dem Startbefehl angeben.
 - Install-Telemetrie und Pi-attribuierte Provider-Header sind standardmässig aus. Sie lassen sich nicht über `settings.json` aktivieren; dafür `PI_TELEMETRY=1` setzen.
 
 ## Sicherheit
@@ -188,7 +190,7 @@ Vom Modell erzeugter Code läuft mit denselben Betriebssystem-Rechten wie der sp
 
 ## Entwicklung
 
-Voraussetzungen: Bun >= 1.4.0 (1.5.0 oder neuer empfohlen). Node.js dient nur dem Lockfile-Gate und einigen Skripten.
+Quellcode-Läufe benötigen Bun >= 1.4.0 (1.5.0 oder neuer empfohlen); der installierte Launcher benutzt die verifizierte Bun des Sets. Node.js dient nur dem Lockfile-Gate und einigen Skripten.
 
 ```sh
 git clone https://github.com/betiz0/spirits.git
@@ -214,7 +216,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-Die Host-Typen kommen aus den angepinnten devDependencies `@earendil-works/pi-coding-agent` und `@earendil-works/pi-tui`; `tsc` prüft die Erweiterung gegen dieselben Deklarationen, die der Host mitliefert. Der Launcher-Bau braucht keinen Pi-Quellcode: `bun scripts/build-binaries.ts --version <version>` kompiliert nur `packages/spirits/bin/spirits.ts`.
+Die Host-Typen kommen aus den angepinnten devDependencies `@earendil-works/pi-coding-agent` und `@earendil-works/pi-tui`; `tsc` prüft die Erweiterung gegen dieselben Deklarationen, die der Host mitliefert. Der Launcher-Bau braucht keinen Pi-Quellcode: zuerst `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`, dann `bun scripts/build-binaries.ts --version <version> --inputs dist`. Der normale Einstieg ist Shell plus JS; nur der Migrations-Bootstrap wird kompiliert.
 
 Mit `SPIRITS_DEV=1` werden Beschreibung, Dauer und Ergebnisart jeder Zelle auf stderr protokolliert.
 

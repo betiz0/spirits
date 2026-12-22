@@ -18,11 +18,6 @@ export const VERSION_FLAGS = new Set(["--version", "-v"]);
  */
 declare const SPIRITS_VERSION: string | undefined;
 
-/** True when running as a build-time compiled binary. */
-export function isCompiledRun(): boolean {
-	return typeof SPIRITS_VERSION !== "undefined";
-}
-
 /** Version embedded at build time, or the development fallback when uncompiled. */
 export function resolveSpiritsVersion(): string {
 	if (typeof SPIRITS_VERSION === "undefined") {

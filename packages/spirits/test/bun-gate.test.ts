@@ -21,7 +21,7 @@ test("warns below 1.5.0", () => {
 	expect(result.message).toContain("continuing");
 });
 
-test("skips gate when compiled", () => {
+test("skips gate for an installed release", () => {
 	expect(checkBunVersion("1.3.0", true)).toEqual({ decision: "pass" });
 });
 

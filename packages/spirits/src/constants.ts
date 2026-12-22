@@ -58,6 +58,9 @@ export const RELEASE_TAG_PREFIX = "spirits-v";
 /** Release artifact name produced by scripts/build-binaries.ts. */
 export const RELEASE_ARTIFACT_NAME = "spirits-linux-x64";
 
+/** Migration-only compiled helper produced beside the shell launcher by scripts/build-binaries.ts. */
+export const RELEASE_BOOTSTRAP_ARTIFACT_NAME = "spirits-bootstrap-linux-x64";
+
 /** Directory next to the installed executable that pi reads built-in themes from. Shared with scripts/install.sh. */
 export const THEME_ASSETS_DIR_NAME = "theme";
 
@@ -920,11 +923,17 @@ export const MANAGED_PI_SET_INSTALLED_STATE_NAME = "installed.json";
 /** Bundled Bun executable file name inside a release set. */
 export const MANAGED_PI_SET_BUN_NAME = "bun";
 
+/** Path of the executable inside the pinned Bun npm tarball, relative to its extraction root. */
+export const MANAGED_PI_BUN_TARBALL_EXECUTABLE = ["package", "bin", "bun"] as const;
+
 /**
  * Empty config file placed in the set and passed to the bundled Bun with `--config`, so the user's
  * project `bunfig.toml` never reaches the Pi process (design D2 of `run-pi-from-npm-on-bundled-bun`).
  */
 export const MANAGED_PI_SET_BUNFIG_NAME = "bunfig.toml";
+
+/** The empty content of {@link MANAGED_PI_SET_BUNFIG_NAME}; shared by install and release generation. */
+export const MANAGED_PI_SET_BUNFIG_CONTENT = "";
 
 /** Manifest release asset name. */
 export const MANAGED_PI_MANIFEST_ASSET_NAME = "spirits-managed-pi-manifest.json";

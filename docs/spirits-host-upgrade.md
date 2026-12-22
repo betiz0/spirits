@@ -147,13 +147,18 @@ bun /tmp/measure-overlay.ts
 
  実測した `sha256` が 5. の manifest の `overlay.sha256` と一致することを確認する。overlay 版は npm package の版から `<版>-spirits.<n>` で生成する。実測せずに書き写した digest は導入時の検証 (`writeOverlayPackage` の期待値照合) で落ちる。
 
-### 5. 拡張 bundle と manifest を再生成する
+### 5. 拡張 bundle・manifest・起動役・Bootstrap を再生成する
+
+managed 入力 (`bun.tgz` を含む) を先に生成してから、起動役と移行専用 Bootstrap を生成する。
 
 ```sh
-bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist   # リポジトリルート
+# リポジトリルート。最初に managed 入力
+bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist
+# 同じ managed 入力を使ってシェル入口と Bootstrap を生成
+bun scripts/build-binaries.ts --version <spirits の版> --inputs dist
 ```
 
-`dist/spirits-managed-pi-extension.js`、`dist/pi-node-modules.tar.gz`、`dist/bun.tgz`、`dist/spirits-managed-pi-manifest.json` (+ 各 `.sha256`) ができる。manifest の `setId` が `pi-npm-<Pi の版>` であること、`pi.version` が `PINNED_PI.version` と一致すること、`pi.artifact.sha256` と `bun.artifact.sha256` が 4. の実測値と一致することを確認する。ビルドは `packages/spirits/tsconfig.json` を使い、host の externals は `HostDescriptor.extensionExternals` (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox`) を外部のまま残す。
+`dist/spirits-managed-pi-extension.js`、`dist/pi-node-modules.tar.gz`、`dist/bun.tgz`、`dist/spirits-managed-pi-manifest.json` (+ 各 `.sha256`) に加えて、`dist/spirits-linux-x64`、`dist/spirits-linux-x64.sha256`、`dist/spirits-bootstrap-linux-x64`、`dist/spirits-bootstrap-linux-x64.sha256` ができる。通常の起動役はシェル入口に自己完結の JS payload を埋め込んだものでコンパイルせず、Bootstrap だけをコンパイルする。入口には `managedSetId()` が返す set id、同じ `bun.tgz` の `package/bin/bun` から計算した展開済み Bun の digest、空の `bunfig.toml` の digest を埋め込む。`sh -n dist/spirits-linux-x64` と両方の `.sha256` の `sha256sum -c` でも確認する。manifest の `setId` が `pi-npm-<Pi の版>` であること、`pi.version` が `PINNED_PI.version` と一致すること、`pi.artifact.sha256` と `bun.artifact.sha256` が 4. の実測値と一致することを確認する。ビルドは `packages/spirits/tsconfig.json` を使い、host の externals は `HostDescriptor.extensionExternals` (`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox`) を外部のまま残す。
 
 ### 6. 公式 artifact の互換性を実測する
 
@@ -194,12 +199,12 @@ bun scripts/managed-pi-compat/run.ts \
 ### 7. ビルドした起動役を対話起動で確認する
 
 ```sh
-# リポジトリルートでビルドし、検証用版が出ることを確認する
-bun scripts/build-binaries.ts --version <検証用の spirits 版>
-dist/spirits-linux-x64 --version
-# 一式が対象版であることは別コマンドで確認する (隔離 HOME で実行)
-env -i PATH=/usr/bin:/bin HOME=<iso> dist/spirits-linux-x64 -- --version   # → <対象の Pi 版>
+# リポジトリルート。managed 入力を先に生成してから起動役・Bootstrap を生成する
+bun scripts/build-managed-pi-inputs.ts --version <検証用の spirits 版> --out dist
+bun scripts/build-binaries.ts --version <検証用の spirits 版> --inputs dist
 ```
+
+生成した入口の `--version` と `-- --version` は、下の前提条件にしたがって隔離 HOME と一式を据えた後に実行する。直接 `dist/spirits-linux-x64` を実 HOME で実行しない。
 
 #### 7 の前提条件
 
@@ -327,7 +332,7 @@ cli="$set/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
 
 `--help` 自体は network も agent dir の書き換えもしないが、`HOME` は隔離したものを使う (`--help` の中で model catalog の更新や設定の初期化をしない)。
 
-- 表に出るコマンド語と `OFFICIAL_PI_HOST.commandWords` を突き合わせ、増えた語を追加し、消えた語を削除する。語表を変えたら 5. と 7. をやり直す (語表は起動役と manifest に焼き込まれるため、`bun scripts/build-managed-pi-inputs.ts` と `bun scripts/build-binaries.ts` の再生成が要る)。語を足した場合は `spirits <word>` が拒否になる利用者に見える変化を、語を除いた場合は拒否から model への入力へ移る利用者に見える変化を、この節の記録に残す。
+- 表に出るコマンド語と `OFFICIAL_PI_HOST.commandWords` を突き合わせ、増えた語を追加し、消えた語を削除する。語表を変えたら 5. と 7. をやり直す (語表は起動役と manifest に焼き込まれるため、`bun scripts/build-managed-pi-inputs.ts` と `bun scripts/build-binaries.ts --inputs dist` の再生成が要る)。語を足した場合は `spirits <word>` が拒否になる利用者に見える変化を、語を除いた場合は拒否から model への入力へ移る利用者に見える変化を、この節の記録に残す。
 - 各語について `spirits <word>` が拒否されることと、`<host> <word>` がコマンドとして動くことを両方確認する。1 語でも不一致があれば 7. に戻る。
 - 判定が難しい語は host の `--help` の usage 行と `spirits <word>` の実測 (拒否か model prompt か) を根拠に書く。
 
@@ -422,23 +427,40 @@ done
 
 教訓として残す 2 点 (1.8.0 の実測で発生した事故):
 
-- 検証用の版番号 (例 `0.0.0-verify`) の起動役で `spirits update` を打つと、直近リリースが大きいので**起動役と一式が本番版へ入れ替わる**。語表の実測で `update` を起動役から実行しないこと。差し替わったら `bun scripts/build-binaries.ts --version <検証用版>` で再現ビルドし、隔離 HOME も作り直して取り直す。
+- 検証用の版番号 (例 `0.0.0-verify`) の起動役で `spirits update` を打つと、直近リリースが大きいので**起動役と一式が本番版へ入れ替わる**。語表の実測で `update` を起動役から実行しないこと。差し替わったら `bun scripts/build-binaries.ts --version <検証用版> --inputs dist` で再現ビルドし、隔離 HOME も作り直して取り直す。
 - 隔離コマンドは `HOME=<iso>` をリテラルで書く。シェル側で展開して `HOME` が空になると起動役が実 HOME を拾い、実 `~/.spirits` へ session と退避記録を書く。
 
 ### 7c. 自己更新経路を検証する (bun と network を要求する)
 
-直前のリリースの実行ファイルから検証用配信元へ `spirits update` を走らせ、新しい起動役への置換と、同じリリースの manifest / bundle の managed root への導入を確認する。
+公開済み最新リリース `spirits-v0.9.14` の**実コンパイル済み**起動役から検証用配信元へ `spirits update` を走らせ、新しいシェル入口への置換と、同じリリースの manifest / bundle の managed root への導入を確認する。smoke はさらに、managed 一式がない状態での既定経路・隔離経路の初回起動も確認する。
+
+ smoke を実行する前に、旧起動役の版・取得元・公開資産を記録し、公開済み最新リリース `spirits-v0.9.14` の `spirits-linux-x64` とその `.sha256` を取得できることを確認する。段1・段2は main に入っているが未リリースのため、移行元の条件に含めない。利用者が実際に通る移行は `spirits-v0.9.14` のコンパイル済み起動役から今回のリリースへの更新だけとし、ローカルで作った旧版風バイナリ、疑似旧版、他の版の結果で代替してはならない。対象成果物を取得できない場合は該当の移行確認を未完了のままにする。
 
 ```sh
-sh scripts/self-update-smoke.sh <old-bin> <new-bin> <検証用版> [manifest] [bundle]
+# 公開済み最新リリース spirits-v0.9.14 の版・由来・公開資産を確認する
+gh release view spirits-v0.9.14 --repo betiz0/spirits --json tagName,publishedAt,assets
+gh release download spirits-v0.9.14 --repo betiz0/spirits \
+  --pattern 'spirits-linux-x64' --pattern 'spirits-linux-x64.sha256' --dir /tmp/smoke-old
+(cd /tmp/smoke-old && sha256sum -c spirits-linux-x64.sha256)
+
+# 新しいシェル入口・Bootstrap・managed 入力を同じ版で揃える
+bun scripts/build-managed-pi-inputs.ts --version <検証用版> --out dist
+bun scripts/build-binaries.ts --version <検証用版> --inputs dist
+test -f dist/spirits-bootstrap-linux-x64
+test -f dist/spirits-bootstrap-linux-x64.sha256
+
+sh scripts/self-update-smoke.sh /tmp/smoke-old/spirits-linux-x64 dist/spirits-linux-x64 <検証用版> \
+  dist/spirits-managed-pi-manifest.json dist/spirits-managed-pi-extension.js
 ```
 
-- `<old-bin>` は直前のリリース (`spirits-v<直前版>`) の `spirits-linux-x64`、`<new-bin>` は本次元でビルドした `dist/spirits-linux-x64`。検証用版は直前版より大きく、起動役・bundle・manifest・2 つの tarball が組で揃ったものにする。`<old-bin>` は同一ソースで作った旧版風バイナリではなく、実際に公開した直前リリースの実体にする (pre-段2 の起動役の `spirits update` が npm の tarball を導入し、新しい起動役が移行する経路を測るため)。
-- smoke は manifest が指す `pi-node-modules.tar.gz` と `bun.tgz` を `<dir of new-binary>` から配信し、`.sha256` も添える。manifest の Pi artifact は release-relative なので、smoke が落とすのはこの 2 つだけである。
-- smoke は npm の layout (`<set>/pi/pi` と `<set>/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` の実行ビット、空の `<set>/bunfig.toml`、`<set>/bun`) を検証する。
-- 完了確認は終了コード 0 と、実行した環境 (host・network の有無) の記録。
+- `<old-bin>` は上記の公開済み `spirits-v0.9.14` から取得した `spirits-linux-x64`、`<new-bin>` は本次元でビルドした `dist/spirits-linux-x64`。検証用版は 0.9.14 より大きく、シェル入口・Bootstrap・bundle・manifest・2 つの tarball が組で揃ったものにする。
+- smoke は `<dir of new-binary>` から `spirits-bootstrap-linux-x64` とその `.sha256`、manifest が指す `pi-node-modules.tar.gz` と `bun.tgz` も配信する。旧起動役は隔離 HOME の `.spirits/bin/spirits` に置かれ、更新後も同じパスを使う。
+- 無 set の初回起動は、既定経路と隔離経路それぞれの隔離 HOME で新シェル入口を配置して行う。版確認を含むすべての起動に、隔離 `HOME`・専用 `TMPDIR`・fixture の API / release URL を渡す。
+- 終了コード 0 に加えて、manifest の Bun 版 (現行は 1.5.0)、既定経路・隔離経路の Pi 版、`current -> releases/<setId>`、`installed.json` の Bun / 空設定 digest、npm の layout、取得・保存状態、一時ディレクトリの掃除を観測する。
 
- この smoke は検証用配信元に `bun scripts/free-port.ts` と `bun scripts/serve-static.ts` を使う (かつての `python3 -m http.server` の置き換えで、python は要らない)。bun が無い環境では **実行せずに未実行として記録し、結果の受領までこの手順は合格にしない**。
+この smoke は検証用配信元に `bun scripts/free-port.ts` と `bun scripts/serve-static.ts` を使う (python は要らない)。bun が無い環境では **実行せずに未実行として記録し、結果の受領までこの手順は合格にしない**。
+
+公開済み最新の `spirits-v0.9.14` を移行元とする。段1・段2を含む未公開の版を待たず、この release からの更新で確認する。対象資産を取得できない場合は、本節のコンパイル済みからシェル入口への移行確認を未完了のままにする。
 
 ### 8. 全体の検査とテストを通す
 
@@ -473,6 +495,25 @@ env -i PATH=/usr/bin:/bin:<bun の PATH> HOME=<実 HOME> \
 | `docs/architecture/fixed-value-constants.md` | Pi と Bun の tarball の SHA256・overlay が manifest の値であること |
 | `README.md` / `README.ja.md` / `README.zh.md` / `README.de-CH.md` | tarball のサイズと導入後の容量 (4 言語すべて) |
 
+起動役と Bootstrap は、5. で同じ `dist` から生成した実体だけを照合する。旧コンパイル済み通常起動役の
+サイズ・digest を現行表に残さず、過去の測定は履歴として分ける。生成入口の先頭 2 行でシェル形式を確認し、
+両資産の sidecar・資産名・サイズ・全 SHA256 を照合して現行表へ記録する:
+
+```sh
+head -n 2 dist/spirits-linux-x64 | grep -F '#!/bin/sh'
+head -n 2 dist/spirits-linux-x64 | grep -F '# Generated by scripts/build-binaries.ts. Do not edit.'
+(cd dist && sha256sum -c spirits-linux-x64.sha256 && sha256sum -c spirits-bootstrap-linux-x64.sha256)
+sha256sum dist/spirits-linux-x64 dist/spirits-bootstrap-linux-x64
+stat -c '%n %s bytes' dist/spirits-linux-x64 dist/spirits-bootstrap-linux-x64
+# 現行表の起動役行が新形式で一意にあり、Bootstrap 行もあることを確認する。
+# 旧コンパイル済みの起動役行が残っていると、件数か形式の検査が失敗する。
+current_record=$(sed -n '/^## 実測の記録 (Pi 1.10.0)$/,/^## 実測の記録 (Pi 1.8.0)$/p' docs/spirits-host-upgrade.md)
+printf '%s\n' "$current_record" | rg -n '^\| 起動役 \|.*シェル入口'
+printf '%s\n' "$current_record" | rg -n '^\| Bootstrap \|.*spirits-bootstrap-linux-x64'
+test "$(printf '%s\n' "$current_record" | rg -c '^\| 起動役 \|')" = 1
+test "$(printf '%s\n' "$current_record" | rg -c '^\| Bootstrap \|')" = 1
+```
+
 残りの確認は目視ではなく検索コマンドで取る (0 件が合格):
 
 ```sh
@@ -499,7 +540,7 @@ rg -n "pi-npm-|pi-node-modules|bunfig.toml" \
 ```sh
 git rev-parse HEAD
 bun scripts/build-managed-pi-inputs.ts --version <spirits の版> --out dist
-bun scripts/build-binaries.ts --version <spirits の版>          # 起動役も同じ commit から再生成
+bun scripts/build-binaries.ts --version <spirits の版> --inputs dist   # 起動役・Bootstrap も同じ commit から再生成
 artifact_root="$(mktemp -d /tmp/spirits-pi-artifact-root.XXXXXX)"
 cp dist/spirits-managed-pi-manifest.json "$artifact_root/manifest.json"
 cp dist/pi-node-modules.tar.gz "$artifact_root/pi-node-modules.tar.gz"
@@ -521,7 +562,7 @@ mv "$final/managed-pi-compat-result.md" openspec/changes/<change>/evidence/manag
 
 - 2〜9 のいずれかで失敗したら、`packages/spirits/package.json` と `PINNED_PI` の変更を戻す。中途半端なピンだけを残すと、次以降の実測がどの版に対して取られたか分からなくなる。
 - 10. の正式な再測定が失敗した場合は、コミット済みの中身を戻す操作にはしない (コミットは利用者の承認済みである)。リリースと OpenSpec の archive を行わず、失敗内容と取り得る手段 (修正の再承認で続行 / 本変更の差し戻し) を利用者に報告して判断を受ける。
-- `tsc` による型検査 (3.)、Pi の npm 依存ツリーの組み立て (4.)、npm 版 artifact での互換性実測 (6.) が失敗した場合は**そこで中止し、固定値をコミットしない**。
+- `tsc` による型検査 (3.)、Pi の npm 依存ツリーの組み立て (4.)、起動役・Bootstrap の生成またはチェックサム検証 (5.)、npm 版 artifact での互換性実測 (6.) が失敗した場合は**そこで中止し、固定値をコミットしない**。
 - 公式依存ファイル (`package.json` / `package-lock.json`) が欠落した版を採用した場合は、その版を棄却して固定値を変更しない (1. の棄却条件)。
 - 公式依存ファイルの欠落時の棄却、採用時の digest の記録 (4.)、実測値と旧値の照合 (4.)、一次検証と正式測定の区別 (6. と 10.)、順序・実行可能なコマンド・失敗時の中止条件は、この手順の完了条件である。
 - network を要求する検証 (7c.) と tmux / strace を要求する検証 (8. の tmux-verify suite) は、それらを実行できる環境で走らせ、終了コード 0 の記録を受け取るまで合格として扱わない。受け取れない間は未実行としてタスクに残す。実行役が python で無くなったことで、この規則から実行面の制限は減っている (bun はこの repo の実行時)。
@@ -659,8 +700,9 @@ bun scripts/build-binaries.ts --version 0.7.2-fork
 | Pi の npm ツリー | `pi-node-modules.tar.gz` 26,500,724 バイト、SHA256 `62dced9b61e90a8f69fb379e0c156150285d58947ccceb622689d8bbdf0651c0` (検証用ビルド `0.9.15-smoke`。同じ installer lockfile から `npm ci --ignore-scripts --omit=dev --include=optional` を走らせ、名前順・固定 mtime/所有者・gzip `-n` で組み立てた決定論的 archive。2 回組み立てで digest 一致)。展開後の `pi/` は 123,743,224 バイト |
 | 同梱 Bun | `bun.tgz` 80,756,368 バイト、SHA256 `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` (`@oven/bun-linux-x64-1.5.0.tgz` そのもの)。展開して `<set>/bun` に置く (159,201,928 バイト) |
 | overlay | `1.10.0-spirits.1`、SHA256 `5e2a9a69929a3225cc53d01b4e9016d6fcad71c17969b66a2aaea653b0bf000c` (npm package の `package.json` から `readAndCreateOverlay` の実関数で生成した本文から実測。identity のみで版の `n` は上げない) |
-| 拡張 bundle | `spirits-managed-pi-extension.js` 763,913 バイト、SHA256 `602a0216ab0586d64d5501640e428a633a56c924e9509f2906213a59650d29fd` (検証用版 0.9.5-verify) |
-| 起動役 | `spirits-linux-x64` 81,405,408 バイト、sha256 先頭 16 桁 `240a24d889c80a0f` (検証用版 0.9.5-verify) |
+| 拡張 bundle | `spirits-managed-pi-extension.js` 739,125 バイト、SHA256 `2fdaf0b93574569fa57e9e1e44bf62dc646a71b7024a699ce48bbe66aca0e31c` (検証用版 0.9.15-smoke) |
+| 起動役 | `spirits-linux-x64` 115,299 バイト、SHA256 `bb1b97e5b4a1fa7b627e2c955a5d20be4fb330df3d31a792eeebeb5a78b17e7a` (POSIX sh のシェル入口と自己完結の JS payload、検証用版 0.9.15-smoke) |
+| Bootstrap | `spirits-bootstrap-linux-x64` 161,192,464 バイト、SHA256 `438da17716210be2bd7a50e875d9739b5427ed7da0c3bc92151b9c51ed1bdb33` (移行専用のコンパイル済み helper、検証用版 0.9.15-smoke) |
 | manifest | `setId` = `pi-npm-1.10.0`、`pi.version` / `pi.artifact.sha256` / `bun.artifact.sha256` / `overlay` は上の値と一致、`extension.version` = `0.9.15-smoke` |
 
 `1.9.1` を踏まない理由: `1.9.1` で入った one-time の Radius 案内は `1.10.0` の Changed に 「The one-time Pi to Radius intro no longer plays on startup.」 と明記され、中間版でしか見えない確認を増やさないほうが最終状態の検証に集中できるため (`upgrade-pi-host-1-10-0` design D1)。
@@ -764,7 +806,7 @@ codemode の挙動変化が利用者に効く範囲:
 - `bun run check` は biome / `tsc -p tsconfig.scripts.json` / `packages/spirits` の型検査が 0 件。`cd packages/spirits && bun test` は **2281 pass / 0 fail** (155 files、routed model 節のテスト 9 件を含む — 深い検証 C-1 の follow-up で `context_edit` の省略を見る 2 件を増やした)。skip は 0 件。
 - `bash scripts/test-clean-env.sh` (CI と同じ環境) は full の 4 suite を走らせて **exit 0**、最終行 `ok - all suites passed with no spirits or pi variables in the environment`。内訳は check 報告 0 件、test 2281 pass / 0 fail、install suite 132 passed / 0 failed、tmux-verify suite 185 passed / 0 failed (走らずに 0 になった suite は無い)。
 - 同じツリーで他のコマンドを並行させた別の run では `test/child-entry.test.ts` の tsrepl 子プロセスの 2 case (`入れ子の undefined は親で元の形になる` / `終了した子は消え、次のセルは新しい子で走る`) が「セル用の子プロセスを起動できなかった (SIGABRT)」で落ちた (3 回中 2 回)。同じ 2 case を単独実行すると通り、落ちた時間帯はコンテナの空きメモリが 2.3 GB 程度まで詰まっていた。プロセス生成のリソース不足で host 版の破損は示さない (手順 8 の「マシンが混むと境界落ち」の注記と同じ性質) が、上の exit 0 は他の作業を止めた状態で取ったものとする。
-- 自己更新 smoke は **実行済み・終了コード 0** (前リリース実バイナリ `spirits-v0.9.14` の `spirits-linux-x64` = `spirits 0.9.14 (Bun 1.4.2)`、新実体は検証用版 `0.9.15-smoke` の build)。最終行は `Self-update smoke passed: spirits 0.9.15-smoke (Bun 1.5.0)` で、`Managed set verified [after-update]: current -> releases/pi-npm-1.10.0` と `[after-current-version-run]: current -> releases/pi-npm-1.10.0` を通った。pre-段2 の起動役が導入した set は Bun の記録が無く、新しい起動役が既定経路・隔離経路のどちらでもない指定で移行して再導入するため、`--config` と `<set>/bun` を持つ npm の layout が検証できた。host 版 `1.10.0` の実出力は smoke から取らず、隔離一式の `-- --version` 実測を使う (手順 7c の規則どおり)。
+- 自己更新 smoke は **実行済み・終了コード 0** (2026-12-21、公開済み最新 `spirits-v0.9.14` の `spirits-linux-x64` = `spirits 0.9.14 (Bun 1.4.2)`、現行作業ツリーの `dist/spirits-linux-x64` = 検証用版 `0.9.15-smoke`)。最終行は `Self-update and first-launch smoke passed: spirits 0.9.15-smoke (Bun 1.5.0)` で、`Managed set verified [after-update]: current -> releases/pi-npm-1.10.0`、`[after-current-version-run]`、および無 set の既定/隔離初回起動を通った。段1・段2は未リリースのため移行元の条件に含めず、公開済みの 0.9.14 が導入した旧形式 set からの再導入を確認した。証跡は `openspec/changes/run-launcher-on-bundled-bun/evidence/self-update-smoke-0.9.14.md`。host 版 `1.10.0` の実出力は smoke の既定/隔離経路確認で観測した (手順 7c の規則どおり)。
 
 ## 実測の記録 (Pi 1.8.0)
 
