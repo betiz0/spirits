@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — run-host-commands-through-launcher</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — run-host-commands-through-launcher</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent
+
+## Anchor
+
+1. `install` / `remove` / `uninstall` / `list` / `config` / `auth` / `mcp` の 7 語を第一引数に置いた `spirits` を、拒否せず host のコマンドとして実行できるようにする。
+2. host コマンド語の起動コマンドには拡張 bundle の読み込み引数を付けない。
+3. 語とそれ以降の引数(途中の `--` を含む)は書き換えずにそのまま host へ渡す。
+4. 起動は既定経路の処理をそのまま使い、違いは bundle 引数の有無だけにする(一式の検証と導入、初回バックアップ、環境変数、作業ディレクトリ、標準入出力は同一、host の終了コードをそのまま返す)。別の起動経路は作らない。
+5. 使われなくなる host コマンド語の拒否処理と文言は削除する。`managedCurrentLaunchCommand` は `update` の案内が使うので残す。
+
+## In and Out of Scope
+
+In scope:
+
+- 第一引数が `HostDescriptor.commandWords` の語なら host を bundle 引数なしで起動する処理への変更
+- 使われなくなる host コマンド語の拒否処理と案内文言の削除
+- 起動役の `--help`、README 4 言語版、`docs/spirits-default-launch.md`、`docs/spirits-design.md`、`docs/spirits-host-upgrade.md` の手順部分から、7 語が使えない・拒否されるという記述の修正
+- 既存要件の MODIFIED:managed-pi「既定経路の引数透過」、binary-distribution「コンパイル済み spirits の起動」、host-upgrade「ホスト版の更新手順」(コマンド語の照合)
+- `packages/spirits/test/update-routing.test.ts` の host コマンド語を拒否する既存テストを新しい挙動に置き換える
+- 隔離 HOME での `install` → `list` → `remove` の実機確認を 1 回
+
+Out of scope:
+
+- `spirits update` の受け付ける形、拒否、案内文の変更(self-update の要件とシェル入口を含む)
+- `spirits -- &lt;語&gt;` の変更。従来どおり model への入力として渡す
+- 第一引数が語でない起動(例: `spirits --agent-dir &lt;dir&gt; list`)の変更
+- 隔離経路 `spirits managed-pi` の変更
+- `commandWords` の語の追加や自動観測
+- 語ごとの独自処理、確認、追加メッセージ、再試行
+- host の usage に出る `~/.pi/agent` などの表記の修正
+- 互換ランナーの項目や新しい検査の仕組みの追加
+- docs の過去の実測記録の書き換え
+- ブランチ管理、git 操作、archive、sync のタスク
+
+## Completion Criteria
+
+- 隔離 HOME で `spirits install &lt;ローカル拡張&gt;` の後、`~/.spirits/agent/settings.json` に登録され、`spirits list` に表示される。`~/.pi/agent` には書き込まれない。
+- `spirits mcp add &lt;name&gt; -- &lt;command&gt; &lt;引数&gt;` で、`--` 以降の引数が `mcp.json` に保たれる。
+- host のコマンドが失敗したとき(存在しない対象の `remove` など)、`spirits` も同じ終了コード(host と同じ exit 1)で終わる。
+- 7 語の起動コマンドには bundle の読み込み引数が無く、`spirits`、`spirits --continue`、`spirits -- list` には従来どおり付くことをテストで確認できる。
+- `packages/spirits/test/update-routing.test.ts` の置き換え後のテストが通る。
+- `openspec validate run-host-commands-through-launcher --strict` が exit 0 になる。
+
+## Open Questions
+
+- 変更前の案内どおりに直接実行して `~/.pi/agent` に書き込まれた拡張・設定の回収(移行または削除の案内)を、この change の範囲にするかは、コードを読んでも決められない。やらないことに明記されていない。
+
+## Original Request
+
+````
+run-host-commands-through-launcher ## 意図 `spirits install` / `remove` / `uninstall` / `list` / `config` / `auth` / `mcp` を、利用者が打ったとおりに host のコマンドとして実行できるようにする。今は起動役が拒否し、同梱 Bun と npm エントリーポイントの直接実行コマンドを案内している。 ## 背景(実測済み。公式 Pi 1.10.0 の npm 版、Bun 1.4.5、隔離 HOME) - 案内どおりに直接実行すると、保存先が `~/.pi/agent` になる。`SPIRITS_CODING_AGENT_DIR` が渡らず、overlay の `configDir` が `.pi` のままのため。`install &lt;ローカル拡張&gt;` は exit 0 で成功表示になるが、書き込み先は `~/.pi/agent/settings.json` で、spirits からは見えない。 - `SPIRITS_CODING_AGENT_DIR` を渡すと `~/.spirits/agent/settings.json` に書かれる。 - 7 語とも、拡張引数を付けず第一引数に置けばコマンドとして動く。 - `mcp add &lt;name&gt; -- &lt;command&gt; --agent-dir &lt;dir&gt;` は、`--` 以降がそのまま `mcp.json` に保存される。 - 存在しない対象の `remove` は exit 1 になる。 ## やること 1. 第一引数が `HostDescriptor.commandWords` の語なら、拒否せずに host を起動する。拡張 bundle の読み込み引数は付けない。語とそれ以降の引数は、途中の `--` も含めて書き換えずに渡す。 2. 起動は既定経路の処理をそのまま使い、違いは bundle 引数の有無だけにする。一式の検証と導入、初回バックアップ、子プロセスの環境変数、作業ディレクトリ、標準入出力は既定経路と同じにし、host の終了コードをそのまま返す。別の起動経路は作らない。 3. 使われなくなる host コマンド語の拒否処理と文言を削除する。`managedCurrentLaunchCommand` は `update` の案内が使うので残す。 4. 起動役の `--help`、README 4 言語版、`docs/spirits-default-launch.md`、`docs/spirits-design.md`、`docs/spirits-host-upgrade.md` の手順部分から、7 語が使えない・拒否されるという記述を直す。過去の実測記録は書き換えない。 5. 次の既存要件を MODIFIED にする。 - managed-pi「既定経路の引数透過」 - binary-distribution「コンパイル済み spirits の起動」 - host-upgrade「ホスト版の更新手順」(コマンド語の照合) ## やらないこと - `spirits update` の受け付ける形、拒否、案内文の変更(self-update の要件とシェル入口を含む) - `spirits -- &lt;語&gt;` の変更。従来どおり model への入力として渡す - 第一引数が語でない起動(例: `spirits --agent-dir &lt;dir&gt; list`)の変更 - 隔離経路 `spirits managed-pi` の変更 - `commandWords` の語の追加や自動観測 - 語ごとの独自処理、確認、追加メッセージ、再試行 - host の usage に出る `~/.pi/agent` などの表記の修正 - 互換ランナーの項目や新しい検査の仕組みの追加 ## 完了条件 - `spirits install &lt;ローカル拡張&gt;` の後、`~/.spirits/agent/settings.json` に登録され、`spirits list` に表示される。`~/.pi/agent` には書き込まれない。 - `spirits mcp add &lt;name&gt; -- &lt;command&gt; &lt;引数&gt;` で、`--` 以降の引数が保たれる。 - host のコマンドが失敗したとき、`spirits` も同じ終了コードで終わる。 - 7 語の起動コマンドには bundle の読み込み引数が無く、`spirits`、`spirits --continue`、`spirits -- list` には従来どおり付く。 - `openspec validate run-host-commands-through-launcher --strict` が exit 0 になる。 ## タスクの置き方 - テストは `packages/spirits/test/update-routing.test.ts` の、host コマンド語を拒否する既存テストを新しい挙動に置き換える形にする。 - 実機確認は、隔離 HOME での `install` → `list` → `remove` の 1 回だけにする。 - ブランチ管理、git 操作、archive、sync のタスクは置かない。
+````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`proposal.md` — What Changes / Capabilities、`specs/{managed-pi,binary-distribution}/spec.md` — REMOVED / ADDED Requirements</div><div class="fix">両要件を元の Requirement 名の MODIFIED に戻し、既存 Scenario 見出しを維持したまま拒否の結果を新しい起動結果に変更する。変更対象外の規定をすべて保持する。(rule 1)</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`specs/binary-distribution/spec.md:12` — コンパイル済み spirits の起動と host コマンド語</div><div class="fix">除去するのは起動役自身の第一引数の `--` だけと明記し、コマンド語以降の `--` は保持する。(rule 1)</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`specs/managed-pi/spec.md`、`specs/binary-distribution/spec.md` — bundle 読み込み条件</div><div class="fix">binary-distribution の bundle 読み込み義務に7語の例外を明記し、managed-pi「単一の managed 起動」も MODIFIED に含めて同じ例外を反映する。(rule 1)</div></li>
+      <li><code>R-4</code> — Major<div class="where">`proposal.md` — What Changes</div><div class="fix">7語が拒否から実行に変わる項目に `**BREAKING**` を付ける。(rule 1)</div></li>
+      <li><code>R-5</code> — Major<div class="where">`specs/managed-pi/spec.md:26–29` — host のコマンド語は bundle 引数なしで host を起動する、`tasks.md` 2.1・3.2</div><div class="fix">保存先の明示指定がない場合の既定値として記述し、実機確認では隔離 HOME に加えて agent dir・session dir の環境変数を解除する。(rule 2)</div></li>
+      <li><code>R-6</code> — Major<div class="where">`design.md` — D1・D4</div><div class="fix">D1 を `planLauncherArgs` 内で既存の第一引数と `host.commandWords` を直接照合する設計に統一する。(rule 4)</div></li>
+      <li><code>R-7</code> — Major<div class="where">`tasks.md` — 1.1・1.2</div><div class="fix">1.1 を 1.2 の後ろへ移し、同じグループ内で採番し直す。(rule 4)</div></li>
+      <li><code>R-8</code> — Major<div class="where">`tasks.md` — 1.1・1.2・1.4</div><div class="fix">既存の拒否テスト2件を置換し、7語・通常3形・`--agent-dir &lt;dir&gt; list` の実際の spawn command、MCP の途中の `--` と後続引数、`remove` の exit 1 伝播を既存 spawn seam で確認する。help は `runLauncher({ argv: ["--help"], ... })` で確認する。(rule 4)</div></li>
+      <li><code>R-9</code> — Major<div class="where">`design.md` — Risks / Trade-offs</div><div class="fix">bundle が先頭に残る場合のリスクを、コマンドが実行されず意図しない model 入力になることに修正する。(rule 2)</div></li>
+      <li><code>R-10</code> — Major<div class="where">`tasks.md` — 2.1～2.4</div><div class="fix">README は各言語の該当2箇所を確認し、手順書は過去の実測事実を保持したまま現在の操作案内だけを7語の起動方法に合わせる。検索は削除前の文言だけでなく変更後の説明も確認する。(rule 1)</div></li>
+      <li><code>R-11</code> — Minor<div class="where">`proposal.md` — Impact、`tasks.md` — 1.3</div><div class="fix">拒否処理の削除に伴って、該当コメントの現在の挙動説明を更新対象に含める。実測記録と `update` の案内は維持する。(rule 1)</div></li>
+      <li><code>R-12</code> — Minor<div class="where">`design.md` — D3・D4・D5</div><div class="fix">D3～D5 に、順序変更・拒否処理の温存・コマンド専用の初期化を採用しない理由をそれぞれ簡潔に記載する。(rule 2)</div></li>
+      <li><code>R-13</code> — Minor<div class="where">`design.md` — Context</div><div class="fix">Context に既定起動と配布に関する設計一次資料への参照を追加する。(rule 2)</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `run-host-commands-through-launcher`
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/run-host-commands-through-launcher/`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `openspec/config.yaml`: rules あり
+- `status`: 全4成果物が `done`。実装タスクは 0/11。
+- `instructions`: proposal、specs、design、tasks の全件を取得。
+- `validate --strict`: exit 0
+- `openspec list --json`: 対象 change のみ。競合する active change なし。
+- 規約正本: `docs/architecture/convention-registry.md`
+
+**確認したファイル**
+
+- change 配下の `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、全3 delta spec
+- `openspec/specs/{managed-pi,binary-distribution,host-upgrade}/spec.md`。存在しない現行 spec はなし。
+- `packages/spirits/bin/{bootstrap,startup}.ts`
+- `packages/spirits/src/managed-pi/{host,launch,default-route,layout}.ts`
+- `packages/spirits/src/update/{classify,guards}.ts`、`src/constants.ts`
+- `packages/spirits/test/update-routing.test.ts`、関連テスト、`scripts/build-binaries.ts`
+- README 4言語版、`docs/spirits-{design,default-launch,host-upgrade}.md` の関連箇所
+
+**既存実装の検索**
+
+`packages/spirits`、`scripts`、`openspec/specs` を対象に、`commandWords`、`classifyHostCommandArgs`、`host-command-refusal`、`spawnManagedSet`、`loadBundle`、`extensionArgs`、`computeManagedEnv`、`resolveLaunchAgentDir`、`backupAgentDirOnce`、拒否案内関連の文字列を検索。
+
+**更新順**
+
+`git log` に対象の履歴がないため、`ls -l` で確認。
+
+`intent.md` → host-upgrade delta → design → tasks → proposal・binary-distribution delta → managed-pi delta・intent.html
+
+## validate Result
+
+no report
+
+```text
+Change 'run-host-commands-through-launcher' is valid
+```
+
+## Intent Comparison
+
+| 比較 | 判定 |
+|---|---|
+| Original Request → Anchor 1～5 | すべて追跡可能 |
+| Original Request → In scope | すべて追跡可能 |
+| Original Request → Completion Criteria | すべて追跡可能 |
+| intent → proposal | 要件の変更方式を除き追跡可能。R-1 |
+| Out of scope | 機能追加による逸脱なし |
+
+- Next candidates: 旧保存先に残った設定・拡張の回収（X-1）。
+- Lines: **30行 / 60行**。上限内。
+- intent の未解決事項である旧保存先の回収は、今回の完了条件を変えないため実装開始判断を保留する理由にはならない。
+
+## Seams
+
+None
+
+既存の `LauncherPlan`、`DefaultManagedStartupOptions`、`SpawnManagedSetOptions` に `loadBundle` を通す変更であり、新しいインターフェース、モジュール境界、拡張点、外部依存は追加しない。
+
+既存の spawn 経路を再利用するため、環境変数・バックアップ・終了コード処理の重複も計画されていない。`ARCH-SPIRITS-LAYER` の許可方向内に収まる。
+
+## Findings
+
+### [R-1] Blocker | A6 / B6 / E1
+
+- Target: `proposal.md` — What Changes / Capabilities、`specs/{managed-pi,binary-distribution}/spec.md` — REMOVED / ADDED Requirements
+- Problem: 明示された MODIFIED を REMOVED＋ADDED に変更し、変更対象外の既存契約まで脱落させている。
+- Evidence: 「scenario を落とす MODIFIED を拒否する」。現行 binary-distribution の「起動役のシェル入口と JS payload にホストのソースやパッケージを内包してはならない。(MUST)」が後続要件本文にない。managed-pi の語表の所有者と固定 host での実測記録に関する規定も脱落している。
+- Compared with: `intent.md` — In scope、Original Request 5、現行 `binary-distribution/spec.md:8–49`、`managed-pi/spec.md:479–503`
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 両要件を元の Requirement 名の MODIFIED に戻し、既存 Scenario 見出しを維持したまま拒否の結果を新しい起動結果に変更する。変更対象外の規定をすべて保持する。(rule 1)
+
+拒否 Scenario を変更する必要があることと、その Scenario を削除する必要があることは別である。現行案では archive 後に既存契約が欠落するため Blocker。
+
+### [R-2] Blocker | B4 / E3
+
+- Target: `specs/binary-distribution/spec.md:12` — コンパイル済み spirits の起動と host コマンド語
+- Problem: `--` の除去条件が先頭に限定されず、MCP の引数保持要件と矛盾する。
+- Evidence: 「`--` を指定した場合、`--` より後の引数は解釈・分類せず `--` を除いてホストへ渡す。」
+- Compared with: `specs/managed-pi/spec.md:31–33`、`bin/bootstrap.ts:110–112`
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 除去するのは起動役自身の第一引数の `--` だけと明記し、コマンド語以降の `--` は保持する。(rule 1)
+
+### [R-3] Blocker | A4 / B6 / E3
+
+- Target: `specs/managed-pi/spec.md`、`specs/binary-distribution/spec.md` — bundle 読み込み条件
+- Problem: 7語では bundle を読み込まない契約と、既定経路では無条件に読み込む契約が併存する。
+- Evidence: 現行 `managed-pi/spec.md:597`「専用 Pi の npm エントリーポイントを起動して spirits 拡張 bundle を読み込む。(SHALL)」。binary-distribution の delta 冒頭にも無条件の SHALL がある。
+- Compared with: `intent.md` — Anchor 2・4、現行 `managed-pi/spec.md:595–607`
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: binary-distribution の bundle 読み込み義務に7語の例外を明記し、managed-pi「単一の managed 起動」も MODIFIED に含めて同じ例外を反映する。(rule 1)
+
+これは新機能の追加ではなく、依頼された7語の起動を既存契約と整合させるために必要な修正。
+
+### [R-4] Major | A3
+
+- Target: `proposal.md` — What Changes
+- Problem: 従来の拒否と非ゼロ終了を実際のコマンド実行に変える変更に、BREAKING 表記がない。
+- Evidence: absent (searched: `proposal.md` の `BREAKING`)
+- Compared with: 現行 `managed-pi/spec.md:497–499`、proposal の CLI instructions
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 7語が拒否から実行に変わる項目に `**BREAKING**` を付ける。(rule 1)
+
+この挙動変更は Original Request で明示的に依頼されているため、受け入れの再確認は不要。
+
+### [R-5] Major | B4 / E3
+
+- Target: `specs/managed-pi/spec.md:26–29` — host のコマンド語は bundle 引数なしで host を起動する、`tasks.md` 2.1・3.2
+- Problem: 保存先が無条件に `~/.spirits/agent` になる記述は、既存の保存先指定を優先する契約と一致しない。
+- Evidence: 「既定経路の環境変数により保存先は `~/.spirits/agent` になり」
+- Compared with: 現行 `managed-pi/spec.md:417–448`、design D5
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 保存先の明示指定がない場合の既定値として記述し、実機確認では隔離 HOME に加えて agent dir・session dir の環境変数を解除する。(rule 2)
+
+### [R-6] Major | C1 / E1 / E3
+
+- Target: `design.md` — D1・D4
+- Problem: D1 は D4 で削除する関数を新しい分類処理でも使用する設計になっている。
+- Evidence: D1「`classifyHostCommandArgs` の成功時に」、D4「削除するのは `classifyHostCommandArgs`」
+- Compared with: `tasks.md` 1.2・1.3、`bin/bootstrap.ts:128–142`
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D1 を `planLauncherArgs` 内で既存の第一引数と `host.commandWords` を直接照合する設計に統一する。(rule 4)
+
+### [R-7] Major | D6
+
+- Target: `tasks.md` — 1.1・1.2
+- Problem: 1.1 の検証には、1.2 で初めて作られる bundle なしの host プランが必要になる。
+- Evidence: 1.1「`runLauncher` の host プランから届ける」、1.2「bundle 引数なしの host プランへ変える」
+- Compared with: 現行 `bin/bootstrap.ts:140–142` はコマンド語を拒否するため spawn に到達しない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.1 を 1.2 の後ろへ移し、同じグループ内で採番し直す。(rule 4)
+
+### [R-8] Major | D2 / D3
+
+- Target: `tasks.md` — 1.1・1.2・1.4
+- Problem: 既存の拒否テスト2件の置換と、実際の spawn command での bundle 有無の検証が不足している。
+- Evidence: 1.2 は「every command word of the host descriptor is refused」の置換のみを明示し、通常起動は「フィールドなし」の plan 検証に留まる。1.4 の `runLauncher(["--help"])` は実際の API と異なる。
+- Compared with: `test/update-routing.test.ts:174–198`、`bin/bootstrap.ts` の `LauncherRuntime` と `runLauncher(runtime)`、design Risks、intent Completion Criteria
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の拒否テスト2件を置換し、7語・通常3形・`--agent-dir &lt;dir&gt; list` の実際の spawn command、MCP の途中の `--` と後続引数、`remove` の exit 1 伝播を既存 spawn seam で確認する。help は `runLauncher({ argv: ["--help"], ... })` で確認する。(rule 4)
+
+実機確認を増やす必要はない。`mcp.json` の保存は既存の公式 host 実測を根拠とし、変更する起動役では host に渡す引数列を検証すればよい。
+
+### [R-9] Major | C5 / D3
+
+- Target: `design.md` — Risks / Trade-offs
+- Problem: bundle 引数を先に付けた場合と後に付けた場合の host の挙動を取り違えている。
+- Evidence: 「`-e &lt;bundle&gt; &lt;語&gt;` になり host が `Unknown option -e` で落ちる」
+- Compared with: `src/managed-pi/host.ts` の実測記録、現行 `managed-pi/spec.md:483`。`-e &lt;bundle&gt; list` は model 入力であり、`list -e &lt;bundle&gt;` が `Unknown option -e`。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: bundle が先頭に残る場合のリスクを、コマンドが実行されず意図しない model 入力になることに修正する。(rule 2)
+
+### [R-10] Major | A5 / D2 / D3
+
+- Target: `tasks.md` — 2.1～2.4
+- Problem: 文書修正の確認方法では4言語すべての拒否記述を検出できず、現在の利用者向け手順にも誤案内が残る。
+- Evidence: 2.1「`rg -n "refuse|拒否" README*.md`」、2.4「『旧版の利用者への注意』は書き換えない」
+- Compared with: `README.zh.md:61,175` の「拒绝」、`README.de-CH.md:61,177` の「lehnt ab」「abgelehnt」、`docs/spirits-host-upgrade.md:585` の「host のコマンドを打つときは必ず host 実行ファイルを指定する」
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: README は各言語の該当2箇所を確認し、手順書は過去の実測事実を保持したまま現在の操作案内だけを7語の起動方法に合わせる。検索は削除前の文言だけでなく変更後の説明も確認する。(rule 1)
+
+### [R-11] Minor | A5 / E3
+
+- Target: `proposal.md` — Impact、`tasks.md` — 1.3
+- Problem: 拒否処理の削除対象に、現行挙動を説明する古いコードコメントが含まれていない。
+- Evidence: `src/managed-pi/host.ts`「it refuses these words」、`bin/bootstrap.ts`「Both refusals therefore name the host executable.」
+- Compared with: intent Anchor 5、`src/managed-pi/layout.ts`、`test/update-routing.test.ts` の冒頭コメント
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 拒否処理の削除に伴って、該当コメントの現在の挙動説明を更新対象に含める。実測記録と `update` の案内は維持する。(rule 1)
+
+### [R-12] Minor | C1
+
+- Target: `design.md` — D3・D4・D5
+- Problem: 一部の Decision に、プロジェクトの design rules が求める代替案がない。
+- Evidence: absent (searched: D3・D4・D5 の選択肢と比較理由)
+- Compared with: `openspec/config.yaml` — design rules
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D3～D5 に、順序変更・拒否処理の温存・コマンド専用の初期化を採用しない理由をそれぞれ簡潔に記載する。(rule 2)
+
+### [R-13] Minor | C2
+
+- Target: `design.md` — Context
+- Problem: プロジェクトの design rules が求める設計一次資料への参照がない。
+- Evidence: absent (searched: `design.md` の `docs/spirits-design.md`、対応するフェーズ設計書への参照)
+- Compared with: `openspec/config.yaml` — design rules
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Context に既定起動と配布に関する設計一次資料への参照を追加する。(rule 2)
+
+## Findings Not Counted
+
+- [X-1] 旧案内に従って `~/.pi/agent` に登録された設定・拡張の移行、削除、回収案内。(reference: Major / Next candidates)
+
+今回の依頼は今後の保存先と起動方法の修正であり、既存データの回収は完了条件に含まれない。
+
+## User Decisions
+
+None
+
+すべての指摘は Original Request、既存仕様、設計規則から修正方向を決定できる。
+
+## Viewpoint Check
+
+指摘なし（no problem）:
+
+| 分類 | 観点 |
+|---|---|
+| A | A1、A2 |
+| B | B1、B2、B3、B5、B7、B8、B9、B10、B11、B12、B13 |
+| C | C3、C4 |
+| D | D1、D4、D5、D7 |
+| E | E2 |
+| F | F1、F2、F3、F4、F5、F6 |
+
+- host-upgrade の MODIFIED は現行 Requirement 名と全10 Scenario を保持している。
+- ADDED の同名衝突、別 change との競合、capability の全要件削除はない。
+- 新規依存、規約正本の変更、許可表の変更は不要。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | **3件** — R-1、R-2、R-3 |
+| Major | 7件 — R-4～R-10 |
+| Minor | 3件 — R-11～R-13 |
+| Findings Not Counted | 1件 |
+| needs decision | なし |
+| Seams | 0件 |
+| validate | PASS |
+| Implementation start | **NO** |
+
+**`/opsx-apply` は開始不可。** 起動処理の設計方針自体は妥当だが、既存契約の脱落、途中の `--` の扱い、bundle 読み込み義務の矛盾を先に解消する必要がある。
+
+- Unconfirmed items: 修正後の MODIFIED 形式に対する strict validate は未実施。読み取り専用レビューのため実装・実機試験・archive は実行していない。
+- ファイル変更なし。
+
+## Fix Instructions
+
+```text
+/opsx-update run-host-commands-through-launcher
+レビュー指摘のうち、以下だけを change の成果物へ反映してください。記載のない変更は行わず、intent.md は変更しないでください。
+
+## Fix artifacts
+- [R-1] proposal.md、managed-pi・binary-distribution delta: REMOVED＋ADDED を元の Requirement 名の MODIFIED に戻す。既存 Scenario 見出しを維持して拒否の結果を変更し、ホスト内包禁止、語表の所有者、実測記録など変更対象外の規定を保持する。(rule 1)
+- [R-2] binary-distribution delta: 除去する -- は起動役自身の第一引数に限定し、コマンド語以降の -- は保持する。(rule 1)
+- [R-3] proposal.md、managed-pi・binary-distribution delta: bundle 読み込み義務に7語の例外を明記する。managed-pi「単一の managed 起動」も既存 Scenario を保持した MODIFIED に含めて矛盾を解消する。(rule 1)
+- [R-4] proposal.md What Changes: 7語が拒否から実行に変わる項目に **BREAKING** を付ける。(rule 1)
+- [R-5] managed-pi delta、tasks.md 2.1・3.2: ~/.spirits/agent は保存先の明示指定がない場合の既定値とする。実機確認では隔離 HOME に加え、SPIRITS_CODING_AGENT_DIR、SPIRITS_CODING_AGENT_SESSION_DIR と対応する旧 PI_* 変数を解除する。(rule 2)
+- [R-6] design.md D1: 削除する classifyHostCommandArgs に依存せず、planLauncherArgs 内で第一引数と host.commandWords を直接照合する。(rule 4)
+- [R-7] tasks.md: 現1.1を現1.2の後ろへ移し、同じグループ内で採番し直す。(rule 4)
+- [R-8] tasks.md 1.1・1.2・1.4: update-routing.test.ts の既存拒否テスト2件を置換する。7語、通常3形、--agent-dir &lt;dir&gt; list の spawn command、MCP の途中の -- と後続引数、remove の exit 1 伝播を既存 spawn seam で検証する。help は runLauncher({ argv: ["--help"], ... }) で確認する。実機確認は増やさない。(rule 4)
+- [R-9] design.md Risks: -e &lt;bundle&gt; list は model 入力、list -e &lt;bundle&gt; は Unknown option -e という既存実測に合わせる。(rule 2)
+- [R-10] tasks.md 2.1～2.4: README 4言語の各2箇所を確認可能にする。host-upgrade の過去の実測事実は保持し、現在の操作案内だけ修正する。変更後の説明も検証する。(rule 1)
+- [R-11] proposal.md Impact、tasks.md 1.3: bootstrap.ts、host.ts、layout.ts、update-routing.test.ts の古い拒否動作の説明コメントも更新対象に含める。実測記録と update の案内は保持する。(rule 1)
+- [R-12] design.md D3～D5: 順序変更、拒否処理の温存、コマンド専用の初期化を採用しない理由を各 Decision に簡潔に記載する。(rule 2)
+- [R-13] design.md Context: 既定起動と配布に関する設計一次資料を参照する。(rule 2)
+
+## Not Fixing
+- X-1
+
+## When done
+- 範囲の正本は intent.md。そこから到達できない機能は追加せず、次候補として報告する。
+- openspec validate run-host-commands-through-launcher --strict を実行し、指摘ごとの変更ファイルと結果を報告する。
+- git 操作、openspec archive、openspec sync は行わない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"run-host-commands-through-launcher","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`proposal.md` — What Changes / Capabilities、`specs/{managed-pi,binary-distribution}/spec.md` — REMOVED / ADDED Requirements","direction":"両要件を元の Requirement 名の MODIFIED に戻し、既存 Scenario 見出しを維持したまま拒否の結果を新しい起動結果に変更する。変更対象外の規定をすべて保持する。(rule 1)"},{"id":"R-2","severity":"Blocker","target":"`specs/binary-distribution/spec.md:12` — コンパイル済み spirits の起動と host コマンド語","direction":"除去するのは起動役自身の第一引数の `--` だけと明記し、コマンド語以降の `--` は保持する。(rule 1)"},{"id":"R-3","severity":"Blocker","target":"`specs/managed-pi/spec.md`、`specs/binary-distribution/spec.md` — bundle 読み込み条件","direction":"binary-distribution の bundle 読み込み義務に7語の例外を明記し、managed-pi「単一の managed 起動」も MODIFIED に含めて同じ例外を反映する。(rule 1)"},{"id":"R-4","severity":"Major","target":"`proposal.md` — What Changes","direction":"7語が拒否から実行に変わる項目に `**BREAKING**` を付ける。(rule 1)"},{"id":"R-5","severity":"Major","target":"`specs/managed-pi/spec.md:26–29` — host のコマンド語は bundle 引数なしで host を起動する、`tasks.md` 2.1・3.2","direction":"保存先の明示指定がない場合の既定値として記述し、実機確認では隔離 HOME に加えて agent dir・session dir の環境変数を解除する。(rule 2)"},{"id":"R-6","severity":"Major","target":"`design.md` — D1・D4","direction":"D1 を `planLauncherArgs` 内で既存の第一引数と `host.commandWords` を直接照合する設計に統一する。(rule 4)"},{"id":"R-7","severity":"Major","target":"`tasks.md` — 1.1・1.2","direction":"1.1 を 1.2 の後ろへ移し、同じグループ内で採番し直す。(rule 4)"},{"id":"R-8","severity":"Major","target":"`tasks.md` — 1.1・1.2・1.4","direction":"既存の拒否テスト2件を置換し、7語・通常3形・`--agent-dir \u003cdir> list` の実際の spawn command、MCP の途中の `--` と後続引数、`remove` の exit 1 伝播を既存 spawn seam で確認する。help は `runLauncher({ argv: [\"--help\"], ... })` で確認する。(rule 4)"},{"id":"R-9","severity":"Major","target":"`design.md` — Risks / Trade-offs","direction":"bundle が先頭に残る場合のリスクを、コマンドが実行されず意図しない model 入力になることに修正する。(rule 2)"},{"id":"R-10","severity":"Major","target":"`tasks.md` — 2.1～2.4","direction":"README は各言語の該当2箇所を確認し、手順書は過去の実測事実を保持したまま現在の操作案内だけを7語の起動方法に合わせる。検索は削除前の文言だけでなく変更後の説明も確認する。(rule 1)"},{"id":"R-11","severity":"Minor","target":"`proposal.md` — Impact、`tasks.md` — 1.3","direction":"拒否処理の削除に伴って、該当コメントの現在の挙動説明を更新対象に含める。実測記録と `update` の案内は維持する。(rule 1)"},{"id":"R-12","severity":"Minor","target":"`design.md` — D3・D4・D5","direction":"D3～D5 に、順序変更・拒否処理の温存・コマンド専用の初期化を採用しない理由をそれぞれ簡潔に記載する。(rule 2)"},{"id":"R-13","severity":"Minor","target":"`design.md` — Context","direction":"Context に既定起動と配布に関する設計一次資料への参照を追加する。(rule 2)"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

@@ -6,11 +6,11 @@ spirits を Linux x86_64 向けの POSIX sh シェル入口と自己完結の起
 
 ## Requirements
 ### Requirement: コンパイル済み spirits の起動
-システムは、インストール済みの `spirits`（シェル入口と起動役 JS）の既定経路で、検証済みのホスト Pi 一式を起動し、 spirits 拡張 bundle を読み込まなければならない。(SHALL)
+システムは、インストール済みの `spirits`（シェル入口と起動役 JS）の既定経路で、検証済みのホスト Pi 一式を起動し、 spirits 拡張 bundle を読み込まなければならない。ただし host コマンド語の起動はその読み込み引数を付けない。(SHALL)
 起動役のシェル入口と JS payload にホストのソースやパッケージを内包してはならない。(MUST)
-起動役が処理する `update`、`spirits managed-pi`、`spirits openspec`、`--version` / `-v`、`--help` / `-h`、拒否する update 引数、および host コマンド語を除き、`spirits` の CLI 引数を `--` なしでホストへそのまま渡さなければならない。(SHALL)
-`--` を指定した場合、起動役は `--` より後の引数を解釈せず、自己更新・host コマンド分類も行わず、`--` を除いてホストへ渡さなければならない。(SHALL)
-`SPIRITS_ROUTE=fork` が設定されている場合の扱いは「既定経路の起動役の分岐」に従う。(SHALL)
+起動役が処理する `update`、`spirits managed-pi`、`spirits openspec`、`--version` / `-v`、`--help` / `-h`、拒否する update 引数を除き、`spirits` の CLI 引数を `--` なしでホストへそのまま渡さなければならない。(SHALL)
+除去するのは起動役自身の第一引数の `--` だけで、他の `--` は除去せずにホストへ渡す。その後の引数は解釈・分類せず、自己更新・host コマンド起動も行わない。(SHALL)
+`SPIRITS_ROUTE=fork` の扱いは「既定経路の起動役の分岐」に従う。(SHALL)
 
 #### Scenario: 引数なし起動
 - **WHEN** インストール済みの `spirits` を引数なしで起動する
@@ -42,7 +42,12 @@ spirits を Linux x86_64 向けの POSIX sh シェル入口と自己完結の起
 
 #### Scenario: host コマンド語の拒否
 - **WHEN** `spirits install <source>` を実行する
-- **THEN** ホストは起動せず、導入済みの host 実行ファイルでの実行方法が表示され、終了コードは非ゼロになる
+- **THEN** 起動役はコマンド語を理由にホストの起動を拒否しない。ホストは拡張 bundle の読み込み引数を付けずに起動し、`install <source>` がそのまま渡り、成功でも失敗でも終了コードはホストの終了コードになる
+- **AND** `spirits mcp add <name> -- <command> <引数>` では第一引数だけを分類し、コマンド語以降の `--` と後続引数は除去されずにホストへ渡る
+
+#### Scenario: bundle 引数が付く起動は従来のまま
+- **WHEN** `spirits`、`spirits --continue`、`spirits -- list` を実行する
+- **THEN** いずれも拡張 bundle の読み込み引数を付けてホストを起動する
 
 #### Scenario: 区切り後の update は透過
 - **WHEN** `spirits -- update --extensions` を実行する
