@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — choose-clear-or-compact-on-role-switch</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — choose-clear-or-compact-on-role-switch</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># Intent
+
+## Anchor
+
+1. 対象は `spirits/auto` で応答するモデルが切り替わるときの先行圧縮 gate と、その場で「clear して送る / 圧縮して送る / 送らない」を選ぶ確認だけとする。
+2. 測りは最新の clear 境界より後の会話だけを数え、その範囲の最後の compaction と context_edit より後にある有効な応答 (中断・エラー・全ゼロを除く) の usage を基準に、それより後のメッセージを推算で足す。
+3. 推算には「その usage ÷ 同じ範囲の文字数÷4 の推算」の比を掛け、比は 1 未満にしない。固定の係数や設定は増やさない。
+4. 圧縮後の再測定と `gateSummaryModel` の判定には圧縮前に得た比を使い、有効な usage が無ければ今の文字数÷4 のままにする。
+5. 確認画面は対話端末でのみ、gate の対象入力が閾値を越えたときに出し、応答するモデル・閾値・測った量を示す。並び順は入力がステップを始めたとき clear、圧縮、送らないで、それ以外は圧縮、clear、送らない。
+6. 時間切れは圧縮して送り、Esc は送らない。待ち時間と時間切れ/Esc の区別は既存の `stepConfirmWait` を `shared/` へ移して共用する。
+7. RPC では確認を出さず、今と同じく自動で圧縮する。
+8. clear して送るは `/spirits-clear` と同じ境界を記録し、待機中の `/spirits-apply` があれば同じく解き、ロールとステップは変えない。gate からの圧縮はなく、routing から commands は import せず、境界の記録と境界より後の範囲取得は `index.ts` から渡す。
+9. 圧縮して送るは圧縮後に測り直し、肩代わりの圧縮でまだ閾値を越えているときだけ続けて 1 回圧縮して測り直す。圧縮は最大 2 回で、越えたまま・失敗時は今の拒否の経路を使い、RPC の自動圧縮も同じ動きにする。
+10. 送らないは今の拒否の経路 (入力欄へ戻す、ロールとステップの巻き戻し、通知 1 件) に利用者が選んだ理由を足して使う。
+11. 自動 compaction が無効のときは選択肢を clear と送らないの 2 つにし、時間切れは送らない。RPC は今の拒否のままとする。
+12. 確認中に届いた入力は今の `gateInFlight` を確認の前に立てて同じ経路で断り、通知文は確認中と圧縮中のどちらでも通じる文にして新しいフラグは作らない。
+
+## In and Out of Scope
+
+In scope:
+- `routing/fit.ts` の測り方の usage 基準への変更と、比の圧縮後再測定・`gateSummaryModel` への適用。
+- 対話端末での gate 確認画面 (応答モデル・閾値・測った量表示、条件による並び順、時間切れと Esc)。
+- `stepConfirmWait` を `shared/` へ移して確認の待ち時間機構を共用する。
+- clear して送る経路 (境界の記録、`/spirits-apply` 待機を解く、routing は commands を import せず `index.ts` 経由で渡す)。
+- 圧縮して送る経路の測り直しと 2 回目の圧縮 (最大 2 回) と、RPC 自動圧縮への同じ動きの適用。
+- 送らないの拒否経路への利用者が選んだ理由の追加。
+- 自動 compaction 無効時の選択肢削減 (clear・送らない、時間切れは送らない)。
+- 確認中に届いた入力を `gateInFlight` で断る処理と通知文の共通化。
+- dual-model-routing の既存要件 5 件 (先行圧縮・送らない理由・要約先の解決・自動 compaction を打ち消さない・在職による拒否) の文言変更。
+- 既存テスト (`routing-fit.test.ts`、`routing-fit-gate.test.ts`、`routing-direct-summary-model.test.ts`) への追加・置換と、`docs/spirits-managed-pi.md` の gate の節・`fit.ts` の説明の修正。
+
+Out of scope:
+- `/spirits-clear` コマンドと `boundaryCompactionResult` の肩代わりの規則の変更。
+- スキルやテンプレートの展開で増える分と実行中のロール固定。
+- 拡張が送る入力、print / JSON、物理モデルを選んだセッションへの適用。
+- run の実行中に Pi が行う圧縮の変更。
+- 収まっているときに clear を勧める機能。
+- 新しい設定項目、互換ランナーの項目、Pi 本体の変更。
+
+## Completion Criteria
+
+- clear 済みの日本語の会話が normal の枠を越えているとき、切り替わる最初の入力で確認画面が出る。
+- clear を選ぶと gate は圧縮せず、境界より前の会話を含まない要求が 1 件だけ送られ、その入力が始めたステップのロールで応答する。
+- 圧縮を選ぶと、背景 2 の形 (clear 済み会話が肩代わりで縮まない) でも閾値に収まるまで縮んでから送られ、縮まなければ会話の要求は 0 件になる。
+- `/spirits-clear` の直後に収まる入力を送ったとき、確認も gate の圧縮も起きない。
+- `openspec validate choose-clear-or-compact-on-role-switch --strict` が exit 0 になる。
+
+## Open Questions
+
+- なし。
+
+## Original Request
+
+````
+choose-clear-or-compact-on-role-switch ## 意図 `spirits/auto` で応答するモデルのコンテキスト長が切り替わり、会話が収まらないとき、送る前に利用者が「clear して送る / 圧縮して送る / 送らない」を選べるようにする。あわせて、gate が収まると誤って判定して送り、provider のエラーになる今の不具合を直す。 ## 背景(確認済み) 1. gate の測定(`routing/fit.ts` の `estimateConversationTokens`)は文字数÷4 で、日本語では実際の半分ほどに出る。 2. 以前に `/spirits-clear` した会話は、最初の圧縮で縮まない。`boundaryCompactionResult` が肩代わりし、境界より後を全部残すため。Pi 1.10.0 の `SessionManager` と `prepareCompaction` による模擬では、実量 292,352 が圧縮後も 292,352 のままで、旧推算は 128,094 となり、262,144 の枠に収まると判定された。 3. 続けて 2 回目の圧縮をすると、分岐の最後の記録が compaction なので Pi が断る(`Already compacted`)。文脈に載らない custom entry を 1 件はさむと 2 回目は通常の要約になり、実量は 45,680 まで縮んだ。 4. 2026-12-12 の実セッションで、strong(usage 290,881)から 262k の normal へ切り替えた入力が、圧縮の直後に素通りして `context_length_exceeded` になった。2 と同じ形と見られる(推測)。 5. `gateSummaryModel` に渡るのは会話を文字列化した要約依頼で、assistant の usage は含まれない。 ## やること 1. **測り方** - 最新の clear 境界より後の会話だけを数える。 - その範囲で、最後の compaction と context_edit より後にある有効な応答の usage を基準にする(中断、エラー、全ゼロは除く)。それより後のメッセージは推算で足す。 - 推算には「その usage ÷ 同じ範囲の文字数÷4 の推算」の比を掛ける。比は 1 未満にしない。固定の係数や設定は増やさない。 - 圧縮後の再測定と `gateSummaryModel` の判定には、圧縮前に得た比を使う。 - 有効な usage が無ければ、今の文字数÷4 のままにする。 2. **確認画面** - 対話端末で、今の gate の対象になる入力が閾値を越えたときに出す。応答するモデル、閾値、測った量を示す。 - 並び順は、入力がステップを始めたときは clear、圧縮、送らない。それ以外は圧縮、clear、送らない。 - 時間切れは圧縮して送る。Esc は送らない。待ち時間と、時間切れと Esc の区別は、既存のステップ開始確認の仕組み(`stepConfirmWait`)を `shared/` に移して共用する。 - RPC では確認を出さず、今と同じく自動で圧縮する。 3. **clear して送る** - `/spirits-clear` と同じ境界を記録し、`/spirits-apply` が待機中なら同じく解く。ロールとステップは変えない。 - gate からは圧縮しない。Pi の送信前圧縮が発火しても、既存の肩代わりにより要約のモデル呼び出しは 0 件になる。 - routing から commands を import しない。境界の記録と境界より後の範囲の取得は、`index.ts` から渡す。 4. **圧縮して送る** - 圧縮後に測り直す。肩代わりの圧縮で、まだ閾値を越えているときだけ、続けてもう 1 回圧縮して測り直す。圧縮は最大 2 回とする。 - それでも越えるときや失敗したときは、今の拒否の経路を使う。RPC の自動圧縮も同じ動きにする。 5. **送らない**: 今の拒否の経路(入力欄へ戻す、ロールとステップの巻き戻し、通知 1 件)に、利用者が選んだという理由を足して使う。 6. **自動 compaction が無効のとき**: 選択肢は clear と送らないの 2 つにし、時間切れは送らない。RPC は今の拒否のままにする。 7. **確認中に届いた入力**: 今の `gateInFlight` を確認の前に立てて同じ経路で断る。通知文は確認中と圧縮中のどちらでも通じる文にし、新しいフラグは作らない。 ## 変える既存要件(dual-model-routing) - 「振り分け先の収容量に会話を収めるための先行圧縮」 - 「送らないことを選んだ理由を出す」 - 「先行圧縮の要約先の解決」 - 「自動 compaction の設定を打ち消さない」 - 「先行圧縮の在職による入力の拒否」 これ以外の要件は、文言が矛盾する場合だけ変える。 ## やらないこと - `/spirits-clear` コマンドと `boundaryCompactionResult` の肩代わりの規則の変更 - スキルやテンプレートの展開で増える分、実行中のロール固定 - 拡張が送る入力、print / JSON、物理モデルを選んだセッションへの適用 - run の実行中に Pi が行う圧縮の変更 - 収まっているときに clear を勧める機能 - 新しい設定項目、互換ランナーの項目、Pi 本体の変更 ## 完了条件 - clear 済みの日本語の会話が normal の枠を越えているとき、切り替わる最初の入力で確認が出る。 - clear を選ぶと、gate は圧縮せず、境界より前の会話を含まない要求が 1 件だけ送られ、その入力が始めたステップのロールで応答する。 - 圧縮を選ぶと、背景 2 の形でも閾値に収まるまで縮んでから送られる。縮まなければ会話の要求は 0 件になる。 - `/spirits-clear` の直後に収まる入力を送ったとき、確認も gate の圧縮も起きない。 - `openspec validate choose-clear-or-compact-on-role-switch --strict` が exit 0 になる。 ## タスクの置き方 - テストは `routing-fit.test.ts`、`routing-fit-gate.test.ts`、`routing-direct-summary-model.test.ts` の既存の形に足すか置き換える。背景 2 の形を必ず 1 件入れる。 - 実機確認は、枠の違う 2 モデルで確認画面を出し、clear を選んで送る 1 回だけにする。 - `docs/spirits-managed-pi.md` の gate の節と、`fit.ts` の「文字数÷4 は多めに出る」という説明を直す。 - ブランチ管理、git 操作、archive、sync のタスクは置かない。
+````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Major<div class="where">`tasks.md` 1.2、4.1、4.2、4.3</div><div class="fix">1.2 を 4.3 の後ろへ移し、4 群のタスクとして採番し直す。(rule 4)</div></li>
+      <li><code>R-2</code> — Major<div class="where">`design.md` D5・D6、`tasks.md` 4.1・5.1</div><div class="fix">`boundaryTakenOver()` が今回の圧縮だけを表すよう、圧縮ごとに肩代わりの有無を上書きする。既存の通常圧縮後超過ケースを、直前に肩代わりが成立した状態から検証する。(rule 2)</div></li>
+      <li><code>R-3</code> — Major<div class="where">`design.md` D9、`tasks.md` 2.1・4.2</div><div class="fix">4.2 に、既存の routing 登録引数を通して D9 のテスト用 clock を共用待機関数へ渡し、時間切れと Esc を実際の待機経路で検証する作業を明記する。(rule 2)</div></li>
+      <li><code>R-4</code> — Major<div class="where">`tasks.md` 1.1、`specs/dual-model-routing/spec.md`「振り分け先の収容量に会話を収めるための先行圧縮」</div><div class="fix">1.1 の既存測定テストに、有効な応答の後ろに中断・エラー・全ゼロ応答が並ぶ条件を加え、有効な応答の usage が採用されることを確認する。(rule 4)</div></li>
+      <li><code>R-5</code> — Major<div class="where">`tasks.md` 6.1</div><div class="fix">6.1 に、隔離 HOME と faux provider の要求記録を使い、境界前後の識別用本文、要約 0 件、会話要求 1 件、応答モデルを照合する手順を明記する。実機確認は指定どおり 1 回に保つ。(rule 4)</div></li>
+      <li><code>R-6</code> — Minor<div class="where">`specs/dual-model-routing/spec.md`「収容量超過のときに端末で clear・圧縮・送らないの選択を出す」</div><div class="fix">spec には同じ待ち時間と時間切れ・Esc の区別だけを残し、共用方法は D3 と 2.1 に置く。(rule 2)</div></li>
+      <li><code>R-7</code> — Minor<div class="where">`design.md` D7</div><div class="fix">確認専用の在職フラグを追加する案を、既存の入力拒否条件が二重になることと Anchor 12 に反することを理由に却下したと記載する。(rule 2)</div></li>
+      <li><code>R-8</code> — Minor<div class="where">`proposal.md` Why</div><div class="fix">実セッションで観測したエラーと推定原因を区別し、現行動作は利用者が選択できず、自動圧縮または拒否になると記述する。(rule 1)</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- OpenSpec: `2.4.1`
+- change: `choose-clear-or-compact-on-role-switch`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/choose-clear-or-compact-on-role-switch/`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `openspec/config.yaml`: rules あり
+- `status`: 全成果物 `done`、実装タスク 0/12。
+- `instructions`: proposal、specs、design、tasks の全件取得成功。
+- `validate --strict`: exit 0。
+- 他の active change: なし。競合なし。
+- 規約正本: `docs/architecture/convention-registry.md`。9 規約、すべて SHALL。依存方向の許可表を照合。
+
+**確認したファイル**
+
+- change 配下の `.openspec.yaml`、`intent.md`、`proposal.md`、`design.md`、`tasks.md`、`specs/dual-model-routing/spec.md`、`intent.html`、`review.html`
+- `openspec/config.yaml`、`openspec/specs/dual-model-routing/spec.md`
+- `docs/architecture/convention-registry.md`、`docs/spirits-managed-pi.md`
+- `packages/spirits/src/` 配下の `routing/{fit,register,router,phase,resolve}.ts`、`commands/{clear,register,apply-run}.ts`、`constants.ts`、`index.ts`
+- `packages/spirits/test/` 配下の `routing-{fit,fit-gate,direct-summary-model,integration}.test.ts`、`host/fake-pi.ts`、関連する境界・振り分けテスト
+- 固定ホストの `dist/index.d.ts`、`core/compaction/compaction.js`、`core/agent-session.js`
+- `scripts/tmux-verify.sh`
+
+現行 spec の欠落なし。
+
+既存実装の検索範囲は `packages/spirits/src`、`packages/spirits/test`、固定ホスト。検索語は `stepConfirmWait`、`stepStartedByInput`、`gateInFlight`、`gateSummaryModel`、`boundaryCompactionResult`、`clearedMessageCount`、`calculateContextTokens`、`estimateConversationTokens`、`FIT_SECOND_PASS`、`registerDualModelRouting` など。
+
+更新順は git 履歴がないため `ls -l` で確認。
+
+`intent.md` 04:00 → `proposal.md` 05:29 → `design.md` 05:30 → `tasks.md` 05:31 → delta spec 05:35。
+
+## validate Result
+
+no report
+
+```text
+Change 'choose-clear-or-compact-on-role-switch' is valid
+```
+
+ERROR、WARNING、INFO はいずれも 0 件。
+
+## Intent Comparison
+
+| 比較 | 判定 |
+|---|---|
+| Original Request → Anchor 12 項目 | 全件追跡可能 |
+| Original Request → In scope 10 項目 | 全件追跡可能 |
+| Original Request → Completion Criteria 5 項目 | 全件追跡可能 |
+| intent → proposal | 全件追跡可能 |
+
+既存要件の変更が指定の 5 件から 6 件に増えているが、「圧縮後も収まらないリクエストは送らない」は最大 2 回の圧縮と整合させる変更であり、Original Request が認めた矛盾解消に該当する。
+
+- needs decision: なし
+- out of scope: なし
+- Next candidates: なし
+- Lines: **36 / 60 行**。超過なし。
+
+## Seams
+
+| # | Seam | Kind | Source | Matching Decision | Related convention ID | Finding |
+|---|---|---|---|---|---|---|
+| N-1 | `shared/step-confirm-wait.ts` | boundary | proposal Impact、tasks 2.1 | D3 | ARCH-SPIRITS-LAYER、ARCH-DUP | None |
+| N-2 | `fitBoundary` 遅延取得契約 | abstract type | design D5、tasks 4.1 | D5 | ARCH-SPIRITS-LAYER | R-2 |
+| N-3 | `gateState` による在職・比の取得契約 | abstract type | design D2、tasks 5.2 | D2 | ARCH-SPIRITS-LAYER | None |
+
+N-3 は既存 `gateInFlight` の取得口を置き換えるもので、取得口の純増はない。
+
+全件に Decision があり、代替案・費用・撤去条件も記載されている。新しい外部依存、設定による実装切り替え、ホストソース変更はない。
+
+## Findings
+
+### [R-1] Major | D6
+
+- Target: `tasks.md` 1.2、4.1、4.2、4.3
+- Problem: 1.2 が、後続タスクで初めて実装される確認画面と clear 境界除去を使った検証を要求している。
+- Evidence: 1.2「clear 済み日本語会話」「対話端末では確認画面が出ること」。4.2「TUI のみ確認を出す」。4.3「測定からも `dropCount` … で境界前を除く」。
+- Compared with: 現行 `routing/register.ts:300-344` は閾値超過時に確認を出さず、そのまま圧縮する。境界除去の配線もまだない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.2 を 4.3 の後ろへ移し、4 群のタスクとして採番し直す。(rule 4)
+
+### [R-2] Major | C5、D3、F2
+
+- Target: `design.md` D5・D6、`tasks.md` 4.1・5.1
+- Problem: 肩代わりの発生事実を記録する契約に、前回の圧縮結果を失効させる条件がない。
+- Evidence: N-2。「肩代わり結果を返したときにその事実を契約の裏側の状態へ記録」。初期化・上書き条件は absent (searched: D5、D6、4.1、5.1)。
+- Compared with: `commands/register.ts:673` のハンドラは圧縮ごとに呼ばれ、`commands/clear.ts:149-168` は通常圧縮なら `undefined` を返す。
+- Confidence: confirmed（契約の欠落。実装時に誤動作するかは未確定）
+- Ruling: mechanical
+- Fix direction: `boundaryTakenOver()` が今回の圧縮だけを表すよう、圧縮ごとに肩代わりの有無を上書きする。既存の通常圧縮後超過ケースを、直前に肩代わりが成立した状態から検証する。(rule 2)
+
+例えば、同一セッションで次の順に圧縮した場合が問題になる。
+
+```text
+前回: 肩代わり成立 → true
+今回: 通常圧縮、なお超過 → 前回の true が残る
+結果: 本来禁止された追加圧縮が走る
+```
+
+追加圧縮の条件自体は明記されているため、設計の補足で解消できる Major とした。
+
+### [R-3] Major | D3、D4
+
+- Target: `design.md` D9、`tasks.md` 2.1・4.2
+- Problem: gate の時間切れを短い実時間で検証するための clock 注入が、実装タスクに接続されていない。
+- Evidence: D9「`stepConfirmWait` の clock 引数注入で駆動」。routing 側への clock の受け渡しは absent (searched: tasks 2.1、4.1、4.2)。
+- Compared with: `commands/register.ts:192,783,832` の `stepConfirmClock` は `ManagedCommandsDeps` に属する。現在の `RoutingHooks` と `RoutingSettingsSource` には存在しない。`routing-integration.test.ts:233` は commands 側にだけ注入している。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 4.2 に、既存の routing 登録引数を通して D9 のテスト用 clock を共用待機関数へ渡し、時間切れと Esc を実際の待機経路で検証する作業を明記する。(rule 2)
+
+### [R-4] Major | B5、D3
+
+- Target: `tasks.md` 1.1、`specs/dual-model-routing/spec.md`「振り分け先の収容量に会話を収めるための先行圧縮」
+- Problem: 中断・エラー・全ゼロの応答を基準から除外し、それ以前の有効な応答を採用する検証がない。
+- Evidence: spec「中断・エラー・コンテキスト量ゼロを除く」。対応ケースは absent (searched: tasks 1.1、design D9)。
+- Compared with: 固定ホストの `compaction.js:72-82` はこれらを明示的に除外する。基準なしの検証だけでは、無効な最新応答で探索を終了する実装を検出できない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.1 の既存測定テストに、有効な応答の後ろに中断・エラー・全ゼロ応答が並ぶ条件を加え、有効な応答の usage が採用されることを確認する。(rule 4)
+
+### [R-5] Major | D2、D3
+
+- Target: `tasks.md` 6.1
+- Problem: 実機確認で要求するモデル呼び出し回数と送信内容の観測方法が示されていない。
+- Evidence: 「`scripts/tmux-verify.sh run` / `check` で確認」「圧縮のモデル呼び出し 0 件と送信要求が境界より後だけで構成されることを観測する」。
+- Compared with: `scripts/tmux-verify.sh` はプロセスの起動・終了と残存プロセスの管理を行う。モデル要求の内容や件数を記録する機能はない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 6.1 に、隔離 HOME と faux provider の要求記録を使い、境界前後の識別用本文、要約 0 件、会話要求 1 件、応答モデルを照合する手順を明記する。実機確認は指定どおり 1 回に保つ。(rule 4)
+
+### [R-6] Minor | B10
+
+- Target: `specs/dual-model-routing/spec.md`「収容量超過のときに端末で clear・圧縮・送らないの選択を出す」
+- Problem: 観測可能な待機動作に加え、内部実装の共用方法まで spec で要求している。
+- Evidence: 「時間切れとエスケープの区別もその仕組みを共用して行う。」
+- Compared with: `openspec/config.yaml` の specs rules は外部から観測可能な振る舞いだけを要求する。共用方法は design D3 と tasks 2.1 に既に存在する。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: spec には同じ待ち時間と時間切れ・Esc の区別だけを残し、共用方法は D3 と 2.1 に置く。(rule 2)
+
+### [R-7] Minor | C1
+
+- Target: `design.md` D7
+- Problem: 在職を確認前に立てる決定に、代替案との比較がない。
+- Evidence: 「新しい状態フラグは作らない (意図の指示)」。代替案の比較は absent (searched: D7)。
+- Compared with: `openspec/config.yaml` の design rules は各 Decision に代替案を最低 1 件要求する。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 確認専用の在職フラグを追加する案を、既存の入力拒否条件が二重になることと Anchor 12 に反することを理由に却下したと記載する。(rule 2)
+
+### [R-8] Minor | A2、C5
+
+- Target: `proposal.md` Why
+- Problem: 実セッションでの障害原因を確定事実として扱い、現行の閾値超過動作も拒否だけと説明している。
+- Evidence: 「provider の `context_length_exceeded` を発生させる (2026-12-12 の実セッションで観測)」「利用者の選択肢は拒否だけ」。
+- Compared with: Original Request 背景 4 は原因を「推測」としている。現行 `routing/register.ts:327-348` は、自動 compaction が有効なら圧縮し、収まれば送信する。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 実セッションで観測したエラーと推定原因を区別し、現行動作は利用者が選択できず、自動圧縮または拒否になると記述する。(rule 1)
+
+## Findings Not Counted
+
+なし。
+
+## User Decisions
+
+None
+
+## Viewpoint Check
+
+| 分類 | no problem |
+|---|---|
+| A. proposal | A1、A3、A4、A5、A6 |
+| B. specs | B1、B2、B3、B4、B6、B7、B8、B9、B11、B12、B13 |
+| C. design | C2、C3、C4 |
+| D. tasks | D1、D5、D7 |
+| E. Generation Path | E1、E2、E3 |
+| F. Abstraction and Duplication | F1、F3、F4、F5、F6 |
+
+特に次の点は確認済み。
+
+- MODIFIED 6 件は現行の要件名と一致し、既存 Scenario の欠落なし。
+- ADDED 2 件は現行要件と衝突しない。
+- `calculateContextTokens` は固定ホストの公開 export に存在し、出力を含む計算と一致する。
+- `system` を除いた境界除去数と射影の対応は D1 で考慮されている。
+- 確認待機中と圧縮中の区別は `summaryRatio: undefined` と数値で成立する。
+- routing → commands の禁止依存を新設しない。
+- 境界記録、確認タイマー、拒否処理の重複実装は計画されていない。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | 0 件 |
+| Major | 5 件（R-1〜R-5） |
+| Minor | 3 件（R-6〜R-8） |
+| Findings Not Counted | 0 件 |
+| needs decision | 0 件 |
+| Seams | 3 件。ユーザー判断対象なし |
+| validate | PASS |
+| **Implementation start** | **YES** |
+
+**`/opsx-apply` は開始可能。** ただし、手戻りを避けるため R-1 と R-2 は先に反映することを推奨する。
+
+Unconfirmed items: 実装前の読み取り専用レビューのため、実行テスト・実機動作は未確認。開始判定を保留させる未解決事項はない。
+
+## Fix Instructions
+
+```text
+/opsx-update choose-clear-or-compact-on-role-switch
+
+レビュー指摘のうち、以下の項目だけを change の成果物に反映してください。記載のない変更は行わず、intent.md は変更しないでください。
+
+## Fix artifacts
+
+- [R-1] tasks.md 1.2: 後続の確認画面と境界除去に依存している。1.2 を 4.3 の後ろへ移し、4 群のタスクとして採番し直す。(rule 4)
+- [R-2] design.md D5・D6、tasks.md 4.1・5.1: 肩代わりの発生事実が前回の圧縮から残らないよう、圧縮ごとに有無を上書きする。通常圧縮後の超過ケースは、直前に肩代わりが成立した状態から検証する。(rule 2)
+- [R-3] tasks.md 4.2: D9 のテスト用 clock を既存の routing 登録引数を通して共用待機関数へ渡し、時間切れと Esc を実際の待機経路で検証する作業を明記する。(rule 2)
+- [R-4] tasks.md 1.1: 有効な応答の後ろに中断・エラー・全ゼロ応答が並ぶケースを既存の測定テストに加え、有効な応答の usage が基準になることを検証する。(rule 4)
+- [R-5] tasks.md 6.1: 隔離 HOME と faux provider の要求記録で、境界前後の識別用本文、要約 0 件、会話要求 1 件、応答モデルを照合する手順を明記する。実機確認は 1 回のままにする。(rule 4)
+- [R-6] specs/dual-model-routing/spec.md「収容量超過のときに端末で clear・圧縮・送らないの選択を出す」: 同じ待ち時間と時間切れ・Esc の区別だけを残し、内部実装の共用方法は design D3 と tasks 2.1 に置く。(rule 2)
+- [R-7] design.md D7: 確認専用の在職フラグを追加する代替案を、入力拒否条件の二重化と Anchor 12 への抵触を理由に却下したと記載する。(rule 2)
+- [R-8] proposal.md Why: 実セッションで観測したエラーと推定原因を区別し、現行動作は利用者が選択できず、自動圧縮または拒否になると記述する。(rule 1)
+
+## When done
+
+- スコープ基準は intent.md とする。基準から追跡できない変更を追加せず、次の候補として報告する。
+- openspec validate choose-clear-or-compact-on-role-switch --strict を実行し、項目ごとの変更ファイルと検証結果を報告する。
+- git 操作、openspec archive、openspec sync は実行しない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"choose-clear-or-compact-on-role-switch","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Major","target":"`tasks.md` 1.2、4.1、4.2、4.3","direction":"1.2 を 4.3 の後ろへ移し、4 群のタスクとして採番し直す。(rule 4)"},{"id":"R-2","severity":"Major","target":"`design.md` D5・D6、`tasks.md` 4.1・5.1","direction":"`boundaryTakenOver()` が今回の圧縮だけを表すよう、圧縮ごとに肩代わりの有無を上書きする。既存の通常圧縮後超過ケースを、直前に肩代わりが成立した状態から検証する。(rule 2)"},{"id":"R-3","severity":"Major","target":"`design.md` D9、`tasks.md` 2.1・4.2","direction":"4.2 に、既存の routing 登録引数を通して D9 のテスト用 clock を共用待機関数へ渡し、時間切れと Esc を実際の待機経路で検証する作業を明記する。(rule 2)"},{"id":"R-4","severity":"Major","target":"`tasks.md` 1.1、`specs/dual-model-routing/spec.md`「振り分け先の収容量に会話を収めるための先行圧縮」","direction":"1.1 の既存測定テストに、有効な応答の後ろに中断・エラー・全ゼロ応答が並ぶ条件を加え、有効な応答の usage が採用されることを確認する。(rule 4)"},{"id":"R-5","severity":"Major","target":"`tasks.md` 6.1","direction":"6.1 に、隔離 HOME と faux provider の要求記録を使い、境界前後の識別用本文、要約 0 件、会話要求 1 件、応答モデルを照合する手順を明記する。実機確認は指定どおり 1 回に保つ。(rule 4)"},{"id":"R-6","severity":"Minor","target":"`specs/dual-model-routing/spec.md`「収容量超過のときに端末で clear・圧縮・送らないの選択を出す」","direction":"spec には同じ待ち時間と時間切れ・Esc の区別だけを残し、共用方法は D3 と 2.1 に置く。(rule 2)"},{"id":"R-7","severity":"Minor","target":"`design.md` D7","direction":"確認専用の在職フラグを追加する案を、既存の入力拒否条件が二重になることと Anchor 12 に反することを理由に却下したと記載する。(rule 2)"},{"id":"R-8","severity":"Minor","target":"`proposal.md` Why","direction":"実セッションで観測したエラーと推定原因を区別し、現行動作は利用者が選択できず、自動圧縮または拒否になると記述する。(rule 1)"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

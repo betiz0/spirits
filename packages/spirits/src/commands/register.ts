@@ -32,7 +32,6 @@ import {
 	APPLY_NOT_WIRED_NOTICE,
 	APPLY_PICK_TITLE,
 	APPLY_RUN_IN_FLIGHT_NOTICE,
-	CLEAR_ENTRY_TYPE,
 	COMMAND_SPIRITS_APPLY,
 	COMMAND_SPIRITS_CLEAR,
 	COMMAND_SPIRITS_INTENT_APPLY,
@@ -46,8 +45,6 @@ import {
 	INPUT_SOURCE_INTERACTIVE,
 	STEP_CONFIRM_CANCEL,
 	STEP_CONFIRM_CONTINUE,
-	STEP_CONFIRM_TIMEOUT_MS,
-	STEP_CONFIRM_TIMEOUT_SLACK_MS,
 	STEP_DEFINITIONS,
 	STEP_ENTRY_TYPE,
 	THINKING_LEVELS,
@@ -55,12 +52,13 @@ import {
 	isRoutingModel,
 } from "../constants.ts";
 import type { ChangeRootAnswer } from "../shared/change-root-answer.ts";
+import { stepConfirmWait } from "../shared/step-confirm-wait.ts";
 import { applyIntentRevision } from "./intent-apply.ts";
 import type { RoutingPhase } from "../routing/phase.ts";
 import { stepEntryDisposition } from "../routing/phase.ts";
 import { resolveRequestRole } from "../routing/router.ts";
 import { latestSuccessfulModel, modelKey } from "../routing/resolve.ts";
-import { alreadyCleared, boundaryCompactionResult, clearedMessageCount } from "./clear.ts";
+import { alreadyCleared, boundaryCompactionResult, clearedMessageCount, recordClearBoundary } from "./clear.ts";
 import type { InputEvent } from "@earendil-works/pi-coding-agent";
 import {
 	createRoleBadge,
@@ -190,6 +188,25 @@ export interface ManagedCommandsDeps {
 	 * "the wait ran out" and "the user closed it" is measured in tens of milliseconds rather than ten seconds.
 	 */
 	stepConfirmClock?: { timeoutMs: number; slackMs: number };
+	/**
+	 * Reports that the clear boundary's two handlers — the `context` removal and the
+	 * `session_before_compact` takeover — are registered.
+	 *
+	 * The fit gate may only offer its clear answer on a session whose conversation is actually removed
+	 * and whose compaction is actually taken over: recording a boundary nothing obeys is worse than no
+	 * answer at all. The entry wires this to the gate's contract getter, which answers
+	 * "unavailable" until this reports (design Decision D5 of choose-clear-or-compact-on-role-switch).
+	 */
+	boundaryHandlersWired?: () => void;
+	/**
+	 * Reports each compaction this surface's hook decided on: true when the clear boundary took the
+	 * compaction over, false when pi's ordinary summary proceeded.
+	 *
+	 * The fact is overwritten per compaction, so a reader always sees the newest one and nothing
+	 * survives from an older compaction; the fit gate reads it to decide whether a second compaction
+	 * can still shrink the conversation (design Decision D6 of choose-clear-or-compact-on-role-switch).
+	 */
+	boundaryCompactionTakenOver?: (takenOver: boolean) => void;
 }
 
 /** The usage line shown for a line the grammar cannot read, and for an item that needs one. */
@@ -547,7 +564,9 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 				ctx.ui.notify("already cleared: nothing new to drop from the context", "info");
 				return;
 			}
-			pi.appendEntry(CLEAR_ENTRY_TYPE, { at: Date.now() });
+			// The boundary write itself is shared with the fit gate's clear answer; everything this
+			// command does around it stays here.
+			recordClearBoundary((customType, data) => pi.appendEntry(customType, data));
 			// Clearing ends the running step: the conversation it belonged to is out of the context. The
 			// badge follows the phase back down.
 			deps.phase.endStep();
@@ -670,7 +689,16 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 		return { messages: event.messages.slice(drop) };
 	});
 
-	pi.on("session_before_compact", (event, ctx) => boundaryCompactionResult(event, ctx.sessionManager));
+	pi.on("session_before_compact", (event, ctx) => {
+		const result = boundaryCompactionResult(event, ctx.sessionManager);
+		// The takeover fact travels per compaction: an ordinary summary overwrites a previous takeover
+		// to false, so the gate's next decision reads only the compaction it just waited for.
+		deps.boundaryCompactionTakenOver?.(result !== undefined);
+		return result;
+	});
+	// Both boundary handlers are on the host now: from here the entry may hand the fit gate its
+	// contract (design Decision D5 of choose-clear-or-compact-on-role-switch).
+	deps.boundaryHandlersWired?.();
 
 	// A tree move is not a session start: the branch changes under the runtime that is still running. The
 	// routing layer has already put the step of the branch it landed on back (it runs first, because it
@@ -820,29 +848,6 @@ export function registerManagedCommands(pi: ExtensionAPI, deps: ManagedCommandsD
 		if (entry?.role !== undefined || entry?.thinking !== undefined) return true;
 		return STEP_DEFINITIONS.find((step) => step.name === name)?.defaultRole !== undefined;
 	}
-}
-
-/**
- * The two clocks one confirmation runs.
- *
- * The dialog gets the full wait so its countdown reads as the wait the settings name, and this surface's own
- * timer goes {@link STEP_CONFIRM_TIMEOUT_SLACK_MS} earlier and aborts the dialog. A dialog closed by that
- * abort is a timeout and lets the input through; a dialog closed before it is the user's answer and stops it.
- */
-function stepConfirmWait(clock?: { timeoutMs: number; slackMs: number }): { timeout: number; signal: AbortSignal; timedOut(): boolean; stop(): void } {
-	const timeout = clock?.timeoutMs ?? STEP_CONFIRM_TIMEOUT_MS;
-	const controller = new AbortController();
-	let expired = false;
-	const timer = setTimeout(() => {
-		expired = true;
-		controller.abort();
-	}, timeout - (clock?.slackMs ?? STEP_CONFIRM_TIMEOUT_SLACK_MS));
-	return {
-		timeout,
-		signal: controller.signal,
-		timedOut: () => expired,
-		stop: () => clearTimeout(timer),
-	};
 }
 
 /**

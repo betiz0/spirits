@@ -44,6 +44,19 @@ import type { ProjectedSessionEntry, SessionBeforeCompactEvent, SessionBeforeCom
 import type { ReadonlySessionManager } from "../types/host.ts";
 import { CLEAR_COMPACTION_SUMMARY, CLEAR_ENTRY_TYPE } from "../constants.ts";
 
+/**
+ * Record the clear boundary entry on the branch.
+ *
+ * This is the one write `/spirits-clear` and the routing fit gate share: the gate's clear answers an
+ * over-threshold input with the same boundary the command records, and nothing else. Everything the
+ * command does around the write — ending the step, releasing the chunked apply, redrawing the badge,
+ * notifying — stays in the command handler, because the gate's clear keeps the role and the step it
+ * was confirming (design Decision D5 of choose-clear-or-compact-on-role-switch).
+ */
+export function recordClearBoundary(appendEntry: (customType: string, data?: unknown) => void): void {
+	appendEntry(CLEAR_ENTRY_TYPE, { at: Date.now() });
+}
+
 /** Index of the newest clear boundary on the branch, or -1 when there is none. */
 export function clearBoundaryIndex(branch: readonly SessionEntry[]): number {
 	for (let index = branch.length - 1; index >= 0; index--) {

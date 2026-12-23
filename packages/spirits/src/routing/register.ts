@@ -13,7 +13,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext, InputEvent, SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { ThinkingLevel } from "../types/host.ts";
+import type { ReadonlySessionManager, ThinkingLevel } from "../types/host.ts";
 import type { RoutingSettings } from "../config.ts";
 import { readRoutingSettings } from "../config.ts";
 import {
@@ -21,8 +21,14 @@ import {
 	EXTENSION_MODE_RPC,
 	EXTENSION_MODE_TUI,
 	FIT_BLOCK_CAUSES,
+	FIT_CONFIRM_CLEAR,
+	FIT_CONFIRM_COMPACT,
+	FIT_CONFIRM_DONT_SEND,
 	FIT_GATE_INFLIGHT_NOTICE,
+	FIT_MAX_COMPACTIONS,
+	FIT_SECOND_PASS_ENTRY_TYPE,
 	fitBlockNotice,
+	fitConfirmQuestion,
 	type FitBlockCause,
 	INPUT_SOURCE_EXTENSION,
 	MODEL_ROLE_NORMAL,
@@ -34,12 +40,13 @@ import {
 	THINKING_LEVELS,
 	isRoutingModel,
 } from "../constants.ts";
-import { estimateConversationTokens, overFitThreshold, readFitCompaction } from "./fit.ts";
+import { measureFit, overFitThreshold, readFitCompaction } from "./fit.ts";
 import type { RoutingPhase } from "./phase.ts";
 import { commandNameFromInput, createRoutingPhase, spiritsStepEntry } from "./phase.ts";
 import { resolveRequestPlan } from "./plan.ts";
-import { createNotificationGuard, createRoutingRoute, type RouteDecision } from "./router.ts";
+import { createNotificationGuard, createRoutingRoute, type GateState, type RouteDecision } from "./router.ts";
 import { latestSuccessfulModel, modelKey } from "./resolve.ts";
+import { stepConfirmWait } from "../shared/step-confirm-wait.ts";
 
 /**
  * Every thinking level is offered for selection: the route passes the selection through and pi
@@ -101,6 +108,47 @@ export interface RoutedRequest {
 export interface RoutingSettingsSource {
 	/** The effective role settings, read per resolution and never cached. */
 	readSettings?: () => RoutingSettings;
+}
+
+/**
+ * The clear-boundary operations the fit gate may use, wired from the entry point.
+ *
+ * The gate's clear answer records the same boundary `/spirits-clear` records and releases the same
+ * chunked-apply wait, but the boundary itself belongs to the command surface and `routing` may not
+ * import `commands` — the entry is the only place that joins the two layers, so it hands the
+ * operations in here (design Decision D5 of choose-clear-or-compact-on-role-switch). The contract is
+ * available only once the command surface's boundary removal and compaction takeover are registered;
+ * an unavailable contract reads as "no clear answer", which is honest: recording a boundary nothing
+ * would obey would send an over-threshold conversation anyway.
+ */
+export interface FitBoundary {
+	/** Record the boundary entry, the same write `/spirits-clear` makes; the step and role stay as they are. */
+	record(): void;
+	/** Conversation messages the boundary removed, counted the way the `context` handler drops them. */
+	dropCount(sessionManager: ReadonlySessionManager): number;
+	/** Release a chunked apply waiting on the conversation the boundary cuts, when one is waiting. */
+	releasePendingApply(): void;
+	/** Whether the newest compaction was taken over by the boundary (design Decision D6). */
+	boundaryTakenOver(): boolean;
+}
+
+/** The fit gate's injections, read lazily so registration order cannot freeze an answer. */
+export interface RoutingFitDeps {
+	/**
+	 * The clear-boundary contract, or `undefined` whenever it is not wired.
+	 *
+	 * A getter rather than a fixed object: `index.ts` registers the routing before the command
+	 * surface, so at registration time the boundary handlers' success is not yet a fact, and the
+	 * takeover fact is rewritten on every compaction (design Decision D5).
+	 */
+	fitBoundary?: () => FitBoundary | undefined;
+	/**
+	 * The clocks of the over-threshold confirmation, in milliseconds.
+	 *
+	 * The same pair the step-start confirmation injects: the confirmation's wait and its
+	 * timeout/Esc distinction run through the shared `stepConfirmWait` mechanism.
+	 */
+	confirmClock?: { timeoutMs: number; slackMs: number };
 }
 
 /** Observers a host attaches to the routing decisions. */
@@ -192,11 +240,44 @@ function aheadCompaction(ctx: ExtensionContext): Promise<{ kind: "complete" } | 
 	});
 }
 
+/**
+ * Ask the terminal what to do with an input measured past the fit threshold (design Decision D4).
+ *
+ * The wait is the step-start confirmation's: the host closes its dialog with nothing chosen both when
+ * the countdown runs out and when the user presses Esc, and only the shared {@link stepConfirmWait}
+ * clock tells the two apart. A host that will not show the dialog at all answers like a timeout — a
+ * silent pass-through is the very bug this gate exists to fix, and a timeout is the answer that keeps
+ * the safe behaviour (compact when allowed, refuse when not).
+ */
+async function fitConfirm(
+	ctx: ExtensionContext,
+	question: string,
+	options: string[],
+	clock: { timeoutMs: number; slackMs: number } | undefined,
+): Promise<"clear" | "compact" | "timeout" | "declined"> {
+	const wait = stepConfirmWait(clock);
+	let answer: string | undefined;
+	try {
+		answer = await ctx.ui.select(question, options, { timeout: wait.timeout, signal: wait.signal });
+	} catch {
+		return "timeout";
+	} finally {
+		wait.stop();
+	}
+	if (answer === FIT_CONFIRM_CLEAR) return "clear";
+	if (answer === FIT_CONFIRM_COMPACT) return "compact";
+	// Nothing chosen is two facts, told apart the same way the step-start confirmation tells them:
+	// the wait running out is not an answer, an Esc is the user answering "do not send".
+	if (answer === undefined) return wait.timedOut() ? "timeout" : "declined";
+	return "declined";
+}
+
 /** Register `spirits/auto` and wire the step phase and the default role to it. */
 export function registerDualModelRouting(
 	pi: ExtensionAPI,
 	hooks: RoutingHooks = {},
 	source: RoutingSettingsSource = {},
+	fit: RoutingFitDeps = {},
 ): RoutingRegistrationResult {
 	// One reader for every `models.*` read the routing makes: the route, the session start's default
 	// role, and the fit gate's plan. The entry injects the layered overlay; absent, the merged
@@ -226,8 +307,9 @@ export function registerDualModelRouting(
 			readSettings: readRoleSettings,
 			guard,
 			// The gate's summary rule: only while its ahead compaction is in flight, and only for the
-			// `direct` request that carries the conversation being compacted (design Decision D4).
-			gateInFlight: () => gateInFlight,
+			// `direct` request that carries the conversation being compacted (design Decision D4). The
+			// ratio joins that same read while the compaction runs and only then (design Decision D2).
+			gateState: () => ({ inFlight: gateInFlight, summaryRatio: gateSummaryRatio }),
 			readCompaction: (model) => readFitCompaction(pi.getSettings(), model),
 			// Resolving a target is the proof that the step's run really started, which is what tells a
 			// step whose run never happened to end at the next input.
@@ -255,6 +337,11 @@ export function registerDualModelRouting(
 	// `before_agent_start` — clearing on an event would open the window where a queued input starts
 	// its own run before the original input continues.
 	let gateInFlight = false;
+	// The ratio the measurement made before the ahead compaction calibrated, handed to the summary
+	// resolution while that compaction runs. It stays `undefined` through the confirmation wait, which
+	// is what keeps a `direct` summary that arrives then on its traditional target without a second
+	// in-flight flag (design Decision D2).
+	let gateSummaryRatio: number | undefined;
 	// The host reports a cancelled compaction on this event with its `cancelled` flag; reading the
 	// flag beats matching the host's error string (tasks 5.3: host wording is observation, not contract).
 	let gateCompactionCancelled = false;
@@ -297,8 +384,21 @@ export function registerDualModelRouting(
 		// window to measure against and fails open.
 		if (!target) return undefined;
 		const compaction = readFitCompaction(raw, target);
-		const estimate = estimateConversationTokens(ctx.sessionManager.buildSessionProjection().messages, event.text);
-		if (!overFitThreshold(estimate, target.contextWindow, compaction.reserveTokens)) return undefined;
+		// The boundary contract, read fresh each time: it appears when the command surface wires its
+		// boundary handlers and may disappear again with them (design Decision D5).
+		const boundary = fit.fitBoundary?.();
+		// The usage-based measurement, scoped to the conversation after the clear boundary: what the
+		// `context` handler would really send is what the threshold has to judge (design Decision D1).
+		const measure = (carriedRatio?: number) =>
+			measureFit({
+				projection: ctx.sessionManager.buildSessionProjection(),
+				branchEntries: ctx.sessionManager.getBranch(),
+				dropCount: boundary ? boundary.dropCount(ctx.sessionManager) : 0,
+				inputText: event.text,
+				...(carriedRatio === undefined ? {} : { carriedRatio }),
+			});
+		const measurement = measure();
+		if (!overFitThreshold(measurement.tokens, target.contextWindow, compaction.reserveTokens)) return undefined;
 
 		const block = (cause: FitBlockCause, measured: number, detail?: string) => {
 			// The same rollback the step-start confirmation uses: the phase goes back where this input
@@ -322,32 +422,107 @@ export function registerDualModelRouting(
 			return { action: "handled" as const };
 		};
 
-		// pi's own compaction switch, switched off, is respected: nothing is compacted and the
-		// over-threshold request is still refused with the same threshold (design Decision D8).
-		if (!compaction.enabled) return block(FIT_BLOCK_CAUSES.compactionDisabled, estimate);
-
-		// Set synchronously, before the compaction path's first await, so a racing input that reaches
-		// the guard handler while this one waits is rejected (design Decision D10).
+		// Set synchronously, the moment the over-threshold judgment is made and before the
+		// confirmation's first await: an input that reaches the guard handler while this one waits for
+		// an answer or compacts is rejected on the same path (design Decision D7 of
+		// choose-clear-or-compact-on-role-switch, D10 of the fit-gate change).
 		gateInFlight = true;
 		gateCompactionCancelled = false;
 		try {
-			const outcome = await aheadCompaction(ctx);
-			if (outcome.kind === "error") {
-				return block(
-					gateCompactionCancelled ? FIT_BLOCK_CAUSES.cancelled : FIT_BLOCK_CAUSES.compactionFailed,
-					estimate,
-					outcome.message,
+			const threshold = target.contextWindow - compaction.reserveTokens;
+			if (ctx.mode === EXTENSION_MODE_TUI) {
+				// The clear answer exists only where the boundary is really obeyed — without the
+				// contract it comes off the dialog whether pi's compaction switch is on or off, and
+				// pi's own switch, switched off, keeps the compact answer off entirely. The question
+				// offers only what the filter leaves (design Decisions D4, D5, and D8). The
+				// step-starting input leads with clear, every other input with compact.
+				const choices = (phase.stepStartedByInput()
+					? [FIT_CONFIRM_CLEAR, FIT_CONFIRM_COMPACT, FIT_CONFIRM_DONT_SEND]
+					: [FIT_CONFIRM_COMPACT, FIT_CONFIRM_CLEAR, FIT_CONFIRM_DONT_SEND]
+				).filter(
+					(label) =>
+						(label !== FIT_CONFIRM_CLEAR || boundary !== undefined) &&
+						(label !== FIT_CONFIRM_COMPACT || compaction.enabled),
 				);
+				const answer = await fitConfirm(
+					ctx,
+					fitConfirmQuestion({
+						model: modelKey(target),
+						threshold,
+						estimate: measurement.tokens,
+						compactionDisabled: !compaction.enabled,
+						clearUnavailable: boundary === undefined,
+					}),
+					choices,
+					fit.confirmClock,
+				);
+				if (answer === "clear" && boundary) {
+					// The same boundary the command records and the same wait it releases; the gate
+					// compacts nothing and the step and role stay as the confirmation found them.
+					boundary.record();
+					boundary.releasePendingApply();
+					return { action: "continue" as const };
+				}
+				if (answer === "declined") {
+					// A user's own choice; with automatic compaction off the notice also names the
+					// setting, because that is why no compact answer was on the dialog.
+					return block(
+						FIT_BLOCK_CAUSES.userDeclined,
+						measurement.tokens,
+						compaction.enabled ? undefined : FIT_BLOCK_CAUSES.compactionDisabled,
+					);
+				}
+				if (answer === "timeout" && !compaction.enabled) {
+					// No answer with compaction off is not the user choosing: the reason names the
+					// setting, and nothing was compacted.
+					return block(FIT_BLOCK_CAUSES.compactionDisabled, measurement.tokens);
+				}
+				// "compact", and a timeout with compaction enabled, fall through to the ahead compaction.
 			}
-			// Re-measure with the same reading: projection rebuilt after the compaction entry, the
-			// still-unsent input line included.
-			const after = estimateConversationTokens(ctx.sessionManager.buildSessionProjection().messages, event.text);
-			if (!overFitThreshold(after, target.contextWindow, compaction.reserveTokens)) {
-				return { action: "continue" as const };
+			// pi's own compaction switch, switched off, is respected: nothing is compacted and the
+			// over-threshold request is still refused with the same threshold (design Decision D8). RPC
+			// asks nobody: with compaction on it compacts, with it off it refuses (spec
+			// 自動 compaction の設定を打ち消さない).
+			if (!compaction.enabled) return block(FIT_BLOCK_CAUSES.compactionDisabled, measurement.tokens);
+
+			// The ahead compaction is running now: its summary is resolved with the ratio this
+			// measurement calibrated, and nothing else reaches for it (design Decision D2).
+			gateSummaryRatio = measurement.ratio;
+
+			// At most {@link FIT_MAX_COMPACTIONS} passes, and a pass only follows on when the one before
+			// it was the conversation boundary's takeover — the shape where the summary is rewritten and
+			// the conversation keeps its size (design Decision D6).
+			let measured = measurement.tokens;
+			for (let pass = 1; pass <= FIT_MAX_COMPACTIONS; pass++) {
+				if (pass > 1) {
+					// pi refuses a compaction whose newest branch record is a compaction, which is what the
+					// takeover leaves behind. One custom entry the model never sees moves that record off the
+					// tail without changing what the request sends.
+					pi.appendEntry(FIT_SECOND_PASS_ENTRY_TYPE, { at: Date.now() });
+				}
+				const outcome = await aheadCompaction(ctx);
+				if (outcome.kind === "error") {
+					return block(
+						gateCompactionCancelled ? FIT_BLOCK_CAUSES.cancelled : FIT_BLOCK_CAUSES.compactionFailed,
+						measured,
+						outcome.message,
+					);
+				}
+				// Re-measure with the same reading: projection rebuilt after the compaction entry, the
+				// still-unsent input line included, and the ratio the pre-compaction measurement calibrated
+				// — the compaction is what invalidates the usage reference, so without the carried ratio the
+				// re-measurement would fall back to the very under-read that let the request through.
+				const after = measure(measurement.ratio);
+				if (!overFitThreshold(after.tokens, target.contextWindow, compaction.reserveTokens)) {
+					return { action: "continue" as const };
+				}
+				measured = after.tokens;
+				if (!boundary?.boundaryTakenOver()) break;
 			}
-			return block(FIT_BLOCK_CAUSES.stillOver, after);
+			return block(FIT_BLOCK_CAUSES.stillOver, measured);
 		} finally {
 			gateInFlight = false;
+			gateSummaryRatio = undefined;
 		}
 	});
 

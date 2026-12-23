@@ -31,6 +31,7 @@ import {
 	globalSettingsPath,
 } from "./commands/settings-store.ts";
 import { createRoleSettingsReader } from "./commands/role-settings.ts";
+import { clearedMessageCount, recordClearBoundary } from "./commands/clear.ts";
 import {
 	loadConfig,
 	readRoutingSettings,
@@ -74,7 +75,7 @@ import { createChildModelResolver } from "./routing/child.ts";
 import { registerRoutingModelSection } from "./routing/model-section.ts";
 import { type RoutingPhase, parseCommandInput } from "./routing/phase.ts";
 import { registerDualModelRouting } from "./routing/register.ts";
-import type { RoutedRequest } from "./routing/register.ts";
+import type { FitBoundary, RoutedRequest } from "./routing/register.ts";
 import { registerManageTodos } from "./todo/tool.ts";
 import { createTodoPanelState, registerTodoPanel } from "./todo/widget.ts";
 import { createShHostFn } from "./repl/hostfns.ts";
@@ -219,6 +220,13 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 	// phase stands for a runtime with no route, and a section naming an answer no route makes is a prompt
 	// that lies (design D3).
 	let routingRegistered = false;
+	// The clear-boundary facts the fit gate reads through its contract. The command surface reports its
+	// boundary handlers registered and rewrites the takeover fact on every compaction it decides on;
+	// the gate's contract stays unavailable until that report, and the contract object itself is built
+	// per read so a degraded command section is never frozen into a stale getter (design Decision D5
+	// of choose-clear-or-compact-on-role-switch).
+	let boundaryHandlersWired = false;
+	let boundaryTookOver = false;
 	const routing = optional(
 		"model routing",
 		() => {
@@ -232,6 +240,19 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 					},
 				},
 				{ readSettings: roleSettings.readRouting },
+				{
+					fitBoundary: (): FitBoundary | undefined =>
+						boundaryHandlersWired
+							? {
+										// The command's own boundary write, and nothing around it: the gate's clear
+										// keeps the role and step it was confirming.
+										record: () => recordClearBoundary((customType, data) => pi.appendEntry(customType, data)),
+										dropCount: (sessionManager) => clearedMessageCount(sessionManager),
+										releasePendingApply: () => apply?.release(),
+										boundaryTakenOver: () => boundaryTookOver,
+									}
+							: undefined,
+				},
 			);
 			routingRegistered = true;
 			return registered;
@@ -398,6 +419,15 @@ export default function spiritsExtension(pi: ExtensionAPI): void {
 			// The project writers take the session's working directory at the moment of the write, so a
 			// session that started elsewhere writes into the directory it runs in (design Decision 1).
 			patchProjectSettings: (patch) => patchProjectSettings({ cwd: sessionCwd, fields: patch }),
+			// The fit gate's boundary availability: the contract appears only once these two handlers
+			// are on the host, and every compaction decision rewrites the takeover fact the gate reads
+			// (design Decisions D5 and D6 of choose-clear-or-compact-on-role-switch).
+			boundaryHandlersWired: () => {
+				boundaryHandlersWired = true;
+			},
+			boundaryCompactionTakenOver: (takenOver) => {
+				boundaryTookOver = takenOver;
+			},
 			patchProjectSettingsPath: (path, value) => patchProjectSettingsPath({ cwd: sessionCwd, path, value }),
 			projectSettingsPathExists: (path) => projectSettingsPathExists({ cwd: sessionCwd, path }),
 			deleteProjectSettingsPathIfPresent: (path) => deleteProjectSettingsPathIfPresent({ cwd: sessionCwd, path }),

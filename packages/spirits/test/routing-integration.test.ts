@@ -764,11 +764,12 @@ function fitGateStatusHarness() {
 	registerDualModelRouting(asExtensionApi(pi), { onRequest: (request) => requests.push(request) });
 	// A conversation past the small target's threshold, so an idle input starts the ahead compaction.
 	const conversation = userMessage("x".repeat(20000 * 4));
+	const conversationEntry = messageEntry(conversation, nextEntryId());
 	const { ctx } = fakeCatalog({
 		available: [FIT_SMALL, FIT_BIG],
 		authedProviders: ["fake"],
 		model: AUTO_SELECTION,
-		branch: [messageEntry(conversation, nextEntryId())],
+		branch: [conversationEntry],
 	});
 	const compactions: Array<{ onComplete?: (result: unknown) => void }> = [];
 	const gateCtx = fakeContext({
@@ -776,10 +777,15 @@ function fitGateStatusHarness() {
 		compact: (call: { onComplete?: (result: unknown) => void }) => {
 			compactions.push(call);
 		},
-		// `fakeCatalog`'s projection carries entries only; the gate measures the projection's messages.
+		// The fit measurement walks the projection's entries, keeping each message tied to its source
+		// entry, so this carries the same shape `fakeCatalog` builds.
 		sessionManager: fakeSessionManager({
 			getBranch: () => [...ctx.sessionManager.getBranch()],
-			buildSessionProjection: () => fakeProjection({ messages: [conversation] }),
+			buildSessionProjection: () =>
+				fakeProjection({
+					messages: [conversation],
+					entries: [{ sourceEntry: conversationEntry, messages: [conversation] }],
+				}),
 		}),
 	});
 	return { pi, ctx, gateCtx, requests, compactions };

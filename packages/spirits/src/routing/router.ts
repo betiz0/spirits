@@ -79,6 +79,21 @@ export interface RouteDecision {
 }
 
 /**
+ * What the fit gate reports about itself: whether it holds the conversation, and the ratio the
+ * measurement made before its compaction calibrated.
+ *
+ * `summaryRatio` is a number only while the ahead compaction actually runs. The confirmation wait
+ * holds the conversation with no ratio, and a summary that arrives then resolves the way it did
+ * before the ratio existed.
+ */
+export interface GateState {
+	/** Whether the gate holds the conversation, from the over-threshold judgment to its end. */
+	inFlight: boolean;
+	/** The pre-compaction usage over its chars/4 estimate, only during the ahead compaction. */
+	summaryRatio: number | undefined;
+}
+
+/**
  * Inputs the route reads per request. Injectable so a test drives every branch without pi.
  */
 export interface RouterDeps {
@@ -97,13 +112,17 @@ export interface RouterDeps {
 	 */
 	onRoute?: (decision: RouteDecision, ctx: ExtensionContext) => void;
 	/**
-	 * Whether the gate's ahead compaction is in flight right now.
+	 * The fit gate's state, read per request.
 	 *
 	 * The one signal that separates a summary the gate is running from every other `direct` request
 	 * (branch summaries, bug reports, extension calls), which the host does not tag (design Decision
 	 * D4 of the fit-gate change). Absent means no gate is wired, and no `direct` request is moved.
+	 *
+	 * The ratio comes along in the same read because it belongs to the same fact: only a summary the
+	 * ahead compaction is asking for has one, and the gate's confirmation wait is the same in-flight
+	 * state without it (design Decision D2 of choose-clear-or-compact-on-role-switch).
 	 */
-	gateInFlight?: () => boolean;
+	gateState?: () => GateState;
 	/** Resolve pi's compaction numbers for one candidate model, for the fit comparison. */
 	readCompaction?: (model: PiModel) => FitCompactionSettings;
 }
@@ -115,8 +134,9 @@ export { resolveRequestRole, resolveRequestThinkingLevel } from "./plan.ts";
  * The summary model for a gated ahead-compaction, or undefined to answer on the role target.
  *
  * The three conditions of design Decision D4 are checked here and nowhere else: the caller has
- * already read the in-flight flag, this sees `reason === "direct"`, and this measures whether the
- * span passes the role target's own threshold. Only then do the candidates walk — the request's
+ * already read the gate's state and come with a ratio, this sees `reason === "direct"`, and this
+ * measures whether the ratio-corrected span passes the role target's own threshold. Only then do the
+ * candidates walk — the request's
  * `previous` first, then the branch's latest successful model — and a candidate answers only when
  * the current catalog lists it physical, its provider has credentials, and its own threshold holds
  * the span. Nothing fitting is not a failure: the role target is returned as it was before the gate
@@ -127,8 +147,17 @@ function gateSummaryModel(
 	ctx: ExtensionContext,
 	target: PiModel,
 	readCompaction: (model: PiModel) => FitCompactionSettings,
+	summaryRatio: number,
 ): PiModel | undefined {
-	const span = estimateConversationTokens(request.messages);
+	// Pi 1.10.0 resolves the summary's physical model before it assembles the summary body: this
+	// request is the message list handed to that resolution, and what is measurable here is its
+	// chars/4 estimate — the text that goes out is serialized only after the model is decided.
+	// `estimateConversationTokens` folds the prompt state the way the gate's own measurement does, so
+	// a superseded system delta cannot read a larger span than the request carries, and the ratio the
+	// pre-compaction measurement calibrated is what makes that estimate read like the conversation
+	// the compaction is summarizing, instead of the under-read that let the request through (design
+	// Decision D2 of choose-clear-or-compact-on-role-switch).
+	const span = Math.ceil(estimateConversationTokens(request.messages) * summaryRatio);
 	const targetSettings = readCompaction(target);
 	if (!overFitThreshold(span, target.contextWindow, targetSettings.reserveTokens)) return undefined;
 	const lookup: ModelLookup = ctx.modelRegistry;
@@ -180,9 +209,23 @@ export function createRoutingRoute(deps: RouterDeps): (request: ModelRouteReques
 		// A summary for the gate's ahead compaction runs where the conversation already fit, not on the
 		// role target that is about to receive it. Reporting stays off: the request is neither the run's
 		// resolution nor the last request the user asked for (design Decision D4 of the fit-gate change).
-		if (plan.model && request.reason === "direct" && deps.gateInFlight?.() && deps.readCompaction) {
-			const summary = gateSummaryModel(request, ctx, plan.model, deps.readCompaction);
-			if (summary) return { model: summary, thinkingLevel: plan.thinkingLevel ?? request.thinkingLevel };
+		if (plan.model && request.reason === "direct" && deps.readCompaction) {
+			const gate = deps.gateState?.();
+			// Only the summary a running ahead compaction asks for moves. While the gate merely waits on
+			// its confirmation there is no ratio, and a `direct` request that reaches the route then — a
+			// branch summary, an extension call — answers on the role target as it always has (design
+			// Decision D2 of choose-clear-or-compact-on-role-switch).
+			if (gate?.inFlight && gate.summaryRatio !== undefined) {
+				// Every resolution of the running compaction stays silent, the moved one and the role
+				// target alike: a summary that needs no alternative is still not the run's resolution
+				// and still not the request `status` names, and reporting it would rewrite the last
+				// report with a conversation request that never happens.
+				const summary = gateSummaryModel(request, ctx, plan.model, deps.readCompaction, gate.summaryRatio);
+				return {
+					model: summary ?? plan.model,
+					thinkingLevel: plan.thinkingLevel ?? request.thinkingLevel,
+				};
+			}
 		}
 
 		if (plan.source === "strong" && plan.model) {

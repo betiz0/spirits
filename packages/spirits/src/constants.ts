@@ -560,6 +560,17 @@ export const COMMAND_SPIRITS_INTENT_APPLY = "spirits-intent-apply";
 export const CLEAR_ENTRY_TYPE = "spirits_clear";
 
 /**
+ * spirits-owned session entry the fit gate writes between two compactions of one input.
+ *
+ * pi refuses a compaction whose newest branch record is a compaction, which is what makes a
+ * boundary-taken-over conversation impossible to shrink a second time. This entry carries no context
+ * — the model never sees a custom entry it has no renderer for — so it moves the branch tail off the
+ * compaction record without changing what the next request sends (design Decision D6 of
+ * choose-clear-or-compact-on-role-switch). Data: `{ at }`.
+ */
+export const FIT_SECOND_PASS_ENTRY_TYPE = "spirits_fit_second_pass";
+
+/**
  * Extension status key holding the role badge, the first half of the managed route's footer line.
  *
  * The footer sorts extension statuses by key, so this key is the shorter prefix of
@@ -793,7 +804,18 @@ export const FIT_BLOCK_CAUSES = {
 	cancelled: "the ahead compaction was cancelled",
 	/** pi's automatic compaction is switched off, so the gate compacted nothing (Decision D8). */
 	compactionDisabled: "automatic compaction is disabled, so nothing was compacted",
+	/** The user chose not to send at the confirmation; Esc counts as that choice (Decision D8). */
+	userDeclined: "you chose not to send",
 } as const;
+
+/**
+ * How many compactions one over-threshold input may cost.
+ *
+ * Two, and the second only where the first was the conversation boundary's takeover: an ordinary
+ * summary that still does not fit has nothing left that another summary would do differently, and a
+ * third call would only ask pi for the refusal it already gave (design Decision D6).
+ */
+export const FIT_MAX_COMPACTIONS = 2;
 
 /** Which {@link FIT_BLOCK_CAUSES} line a blocked decision reports. */
 export type FitBlockCause = (typeof FIT_BLOCK_CAUSES)[keyof typeof FIT_BLOCK_CAUSES];
@@ -838,13 +860,69 @@ export function fitBlockNotice(fields: FitBlockNoticeFields): string {
 }
 
 /**
- * The notice for an input that arrived while the gate's ahead compaction is in flight.
+ * The three answers the fit gate's confirmation offers, in the words the dialog shows.
+ *
+ * The dialog's order is the gate's decision (a step-starting input leads with clear, any other input
+ * with compact, design Decision D4 of the choose-clear-or-compact change); these hold only the words.
+ * When pi's automatic compaction is disabled the compact answer is not offered at all, and when the
+ * conversation-boundary contract is not wired the clear answer is not offered either (design
+ * Decision D5).
+ */
+export const FIT_CONFIRM_CLEAR = "clear";
+export const FIT_CONFIRM_COMPACT = "compact";
+export const FIT_CONFIRM_DONT_SEND = "don't send";
+
+/** Everything the fit gate's confirmation shows, already read as numbers and a model key. */
+export interface FitConfirmFields {
+	/** The model that would have answered, in `provider/id` spelling. */
+	model: string;
+	/** The reserve-inclusive threshold it is measured against, in tokens. */
+	threshold: number;
+	/** The measured conversation including the received text, in estimated tokens. */
+	estimate: number;
+	/** True when pi's automatic compaction is switched off, which removes the compact answer. */
+	compactionDisabled: boolean;
+	/** True when the conversation boundary is not wired, which removes the clear answer. */
+	clearUnavailable: boolean;
+}
+
+/**
+ * Build the confirmation a terminal input past the fit threshold gets before anything is sent.
+ *
+ * The dialog names the model that would answer, the threshold, and the measured conversation, so the
+ * choice is made on the same numbers a refusal would name (spec `dual-model-routing` /
+ * 収容量超過のときに端末で clear・圧縮・送らないの選択を出す). The sentence offers exactly the answers
+ * the gate can honor: with automatic compaction off it says so, because that is why no compact answer
+ * is offered, and with no conversation boundary wired the clear answer is off the dialog whatever
+ * the compaction switch says, so the sentence never urges it (design Decision D5). The model key is
+ * external text, so it passes through {@link escapeTerminalControlChars} like every other path that
+ * shows it.
+ */
+export function fitConfirmQuestion(fields: FitConfirmFields): string {
+	const measured =
+		`spirits/auto: the conversation is measured at ${fields.estimate} tokens, past the fit threshold ` +
+		`${fields.threshold} of ${escapeTerminalControlChars(fields.model)}. `;
+	if (fields.compactionDisabled) {
+		const why = `${measured}Automatic compaction is disabled, so nothing can be compacted`;
+		return fields.clearUnavailable
+			? `${why}. The only answer is not to send.`
+			: `${why}. Clear the conversation, or do not send?`;
+	}
+	return fields.clearUnavailable
+		? `${measured}Compact it, or do not send?`
+		: `${measured}Clear the conversation, compact it, or do not send?`;
+}
+
+/**
+ * The notice for an input that arrived while the fit gate holds the conversation — waiting on the
+ * confirmation or running the ahead compaction, the same words either way, and no second in-flight
+ * flag to tell them apart (design Decision D7 of the choose-clear-or-compact change).
  *
  * One per rejected input; the text goes back to the editor by append, so a queue typed during the
- * compaction survives whole (design Decision D10 of the fit-gate change).
+ * wait survives whole (design Decision D10 of the fit-gate change).
  */
 export const FIT_GATE_INFLIGHT_NOTICE =
-	"spirits/auto is compacting the conversation before the next request; this input was not sent.";
+	"spirits/auto is checking the conversation before the next request; this input was not sent.";
 
 /** Days a non-current bundled version directory is kept before cleanup. Unit: days. */
 export const BUNDLED_SKILLS_STALE_AFTER_DAYS = 7;

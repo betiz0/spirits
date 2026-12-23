@@ -15,3 +15,5 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 ファイル名全体の照合漏れ | review, apply | 区切りとファイル名の境界を形式どおりに読み、空白やモード記号を含む別名が対象に化けないことを確かめる。 | bundle-latest-openspec | 2026-12-22
 追加要求への無通信上限の伝播漏れ | propose, review, apply | 既存処理に通信を追加するときは呼び出し元の無通信上限が全要求に届くことを追う。 | bundle-latest-openspec | 2026-12-22
 失敗検査と保護対象の不一致 | review, apply | 配置失敗の検査では仕様が保護する実ファイルを置いたまま失敗を起こし内容を比較する。 | bundle-latest-openspec | 2026-12-22
+差分履歴と有効状態の混同 | review, apply | 置換・削除を含む履歴を使い、基準時点と現在の有効状態をそれぞれ一度だけ計上することを確認する。 | choose-clear-or-compact-on-role-switch | 2026-12-23
+代替先なしでの通常通知への落下 | review, apply | 内部要求の通知抑止は代替先の有無ではなく要求の種類で分け、対象内・候補なしでも通知件数を確認する。 | choose-clear-or-compact-on-role-switch | 2026-12-23
