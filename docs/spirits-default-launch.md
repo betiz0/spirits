@@ -18,7 +18,7 @@
 
 JS は一時ファイルとして実体化し、`<current>/bun --no-env-file --config=<current>/bunfig.toml run <一時 JS> -- <利用者の引数...>` で起動する。Bun がスクリプト後の先頭 `--` を消費するため、呼び出し側の `--` を保つ挟み込みの `--` を一つ付ける。利用者の引数・標準入力・終了コードは保ち、一時ファイルは通常終了とシグナル終了で削除する。起動役 JS と host の双方で、利用者のプロジェクトの `.env` / `.env.local` / `.env.<NODE_ENV>` と `bunfig.toml` の preload を読み込ませない。
 
-`spirits list` / `install` / `config` などの host コマンド語は起動役が拒否し、拡張引数を付けずに同梱 Bun と npm エントリーポイントで直接実行する命令を案内する（host は自分の先頭引数でのみコマンドを振り分けるため、`-e` を付けた起動では model への入力になる）。`--` の後は model への入力になる（[`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「旧版の利用者への注意」）。
+`spirits install` / `remove` / `uninstall` / `list` / `config` / `auth` / `mcp` の host コマンド語は、そのまま host のコマンドとして実行される。host は自分の先頭引数でのみコマンドを振り分け、拡張引数を語より前に付けた起動（`-e <bundle> list`）は model への入力になり、語の後に付けた起動（`list -e <bundle>`）は `Unknown option -e for "list"` のオプションエラーになる（固定 host の Pi 1.5.0 で実測）ため、これらの語の起動では拡張 bundle の読み込み引数を付けない host を既定経路で起動する。語とその以降の引数は途中の `--` も含めて書き換えずに渡り、終了コードは host のそのまま、保存先は通常の「保存先を決める規則」に従う。語表は `HostDescriptor.commandWords` が持つ。第一引数が語でない起動（`spirits --agent-dir <dir> list` など）と `--` の後に置いた語は従来どおり拡張 bundle を付けた起動で、host は model への入力として扱う。host 自身の `update` は語表に含まれない（起動役が自己更新を所有するため、host の `update` は host 実行ファイルで打つ）。詳細は [`docs/spirits-host-upgrade.md`](spirits-host-upgrade.md) の「旧版の利用者への注意」。
 
 `SPIRITS_CODING_AGENT_SESSION_DIR` は既定経路では固定しない。Pi はこの変数を「session ディレクトリそのもの」として扱い、既定値の `<agent dir>/sessions/<エンコードした cwd>/` を使わなくなるため、既定経路で固定すると既存のセッション配置が変わってしまう。継承値があればそのまま子に渡る（fork と同じ）。
 

@@ -107,6 +107,12 @@ export interface DefaultManagedStartupOptions {
 	fetch: FetchLike;
 	cwd?: string;
 	io?: { out(line: string): void; err(line: string): void };
+	/**
+	 * Load the spirits extension bundle in the spawned host. Defaults to true. A host command word as
+	 * the first launcher argument sets it false (design D1); everything else about the launch — set
+	 * verification, backup, child environment, cwd, stdio, exit code — is unchanged.
+	 */
+	loadBundle?: boolean;
 	/** Test-only spawn seam. */
 	spawn?: ManagedSpawn;
 	/** Timestamp for the backup directory name. */
@@ -211,6 +217,7 @@ export async function runDefaultManagedStartup(
 		agentDir: childAgentDir,
 		cwd: options.cwd,
 		spawn: options.spawn,
+		loadBundle: options.loadBundle,
 		bunExecutable: verified.bunExecutable,
 	});
 	return { exitCode, launched: true, agentDir };

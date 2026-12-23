@@ -98,10 +98,10 @@ export function managedManifestPath(root: string, setId: string): string {
 /**
  * Command prefix that starts the host of the set `current` selects.
  *
- * The direct-execution guidance for a refused host command uses this instead of building the
- * command itself, so the runtime and the isolation flags cannot drift from the managed launch
- * (design D3). The paths go through `current`, the same directory the managed launch reads the
- * entry point and the bundle from.
+ * The direct-execution guidance for a refused `update` uses this instead of building the command
+ * itself, so the runtime and the isolation flags cannot drift from the managed launch (design D3).
+ * The paths go through `current`, the same directory the managed launch reads the entry point and
+ * the bundle from.
  */
 export function managedCurrentLaunchCommand(
 	root: string,

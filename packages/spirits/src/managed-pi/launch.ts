@@ -183,6 +183,12 @@ export interface SpawnManagedSetOptions {
 	/** Host to spawn. Defaults to the official Pi. */
 	host?: HostDescriptor;
 	/**
+	 * Load the spirits extension bundle into the host. Defaults to true. A host command launch sets it
+	 * false: the host dispatches a command only from its own first argument and rejects the bundle flag
+	 * after one, so the command launch carries no extension argument (design D1).
+	 */
+	loadBundle?: boolean;
+	/**
 	 * The set's bundled Bun, as `verifyManagedSet()` reported it. It starts the host and the tsrepl
 	 * cell children; a set without the recorded Bun digest is refused before this is read (design D6),
 	 * so every caller that reaches the spawn has one.
@@ -197,8 +203,8 @@ export interface SpawnManagedSetOptions {
  * leave the wrapper using a path that is no longer current. Every route reaches the host through
  * here, so the command form, the environment sanitize, and the inherited stdio cannot drift apart.
  * The command itself comes from the host descriptor: the set's bundled Bun, the flags that keep the
- * user's project `.env` and `bunfig.toml` out, the host entry point, and the arguments that load the
- * spirits bundle.
+ * user's project `.env` and `bunfig.toml` out, the host entry point, and — unless `loadBundle` is
+ * false — the arguments that load the spirits bundle.
  */
 export async function spawnManagedSet(options: SpawnManagedSetOptions): Promise<number> {
 	const host = options.host ?? OFFICIAL_PI_HOST;
@@ -216,7 +222,8 @@ export async function spawnManagedSet(options: SpawnManagedSetOptions): Promise<
 	const bundle = join(currentDir, MANAGED_PI_SET_EXTENSION_NAME);
 	// The launch prefix comes from the host descriptor (design D3): the set's bundled Bun, the flags
 	// that keep the user's project `.env` and `bunfig.toml` out, and the host entry point. The
-	// extension arguments and the caller's arguments follow. The empty set `bunfig.toml` is read
+	// extension arguments (absent when `loadBundle` is false, so a host command word stays the host's
+	// own first argument) and the caller's arguments follow. The empty set `bunfig.toml` is read
 	// through `current`, the same directory the entry point and the bundle are read from.
 	const command = [
 		...host.launchCommand({
@@ -224,7 +231,7 @@ export async function spawnManagedSet(options: SpawnManagedSetOptions): Promise<
 			bunfig: join(currentDir, MANAGED_PI_SET_BUNFIG_NAME),
 			cli: hostExecutablePath(currentDir, host),
 		}),
-		...host.extensionArgs(bundle),
+		...(options.loadBundle === false ? [] : host.extensionArgs(bundle)),
 		...options.args,
 	];
 	const spawn = options.spawn ?? spawnManagedProcess;

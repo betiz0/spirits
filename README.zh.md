@@ -58,7 +58,7 @@ $B/bun --no-env-file --config=$B/bunfig.toml run \
   $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-第二条命令直接运行主机：用套件自带的 Bun 和 npm 入口点，不带扩展参数。这是必须的：启动器总是把扩展包放在你的参数之前，所以 `spirits -- update ...` 是给模型的提示，而不是主机命令。主机的其他命令（`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`）同理：`spirits <命令>` 会拒绝并打印这条直接执行命令。套件里的空 `bunfig.toml` 起作用，项目的 `.env` 和 `bunfig.toml` 不会到达主机进程。
+第二条命令直接运行主机：用套件自带的 Bun 和 npm 入口点，不带扩展参数。这是必须的：`spirits -- update ...` 是带扩展包的启动，所以主机把那些词当成给模型的提示，而不是命令。主机的其他命令（`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`）直接写在 `spirits` 后面就能运行：主机只在自身第一个参数是命令时才 dispatch，所以启动器遇到这些词时不带扩展包启动主机，原样传入这个词及其后的全部参数（包括后面的 `--`），并原样返回主机的退出码。普通 `spirits install <source>` 的全局注册位置是 agent 目录：除非用 `--agent-dir` 或 `SPIRITS_CODING_AGENT_DIR` 指定，否则默认是 `~/.spirits/agent`。两种启动都带 `--no-env-file` 和套件里的空 `bunfig.toml`，所以项目的 `.env` 和 `bunfig.toml` 不会到达主机进程。
 
 重新运行 `install.sh` 依旧有效：解析最新版时若已安装版本匹配则跳过下载，打印 `spirits <version> is already up to date`。用 `VERSION=x.y.z` 可强制重新下载并安装。0.1.0 二进制早于自更新功能，从 0.1.0 升级需要先跑一次 `install.sh`；之后就可以用 `spirits update`。
 
@@ -172,7 +172,7 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 - role 徽章画在扩展的 status 行上，因此与主机的模型显示不在同一行，也不共享其显示位置与是否清除。role 命令是 `/spirits-role ...`；主机的 `/model` 没有 role 参数。
 - 在选择物理模型的会话里启动一个期待角色的步骤时会先询问：询问会说清这个角色现在不会被使用，并给出重新启用分流的做法，等待 10 秒。倒计时结束或者选择继续，输入就会发送；选择停止或者按 Escape，输入不发送，步骤回到该输入之前的状态。询问只出现在交互式终端，由扩展发出的输入不会触发，所以脚本驱动的会话不会被拦下。
 - 主机的模型列表把分流用模型显示为 `spirits  auto`（`--list-models` 里它的 context window 是 0，因为按请求解析）。
-- 主机的命令无法通过 `spirits` 运行：`spirits update <其他参数>`、`spirits install`、`spirits list` 等会被拒绝，并给出不带扩展参数的、用套件自带 Bun 和 npm 入口点的直接执行命令。启动器先加载扩展包，而主机只在自身第一个参数是命令时才 dispatch。
+- 主机的命令里只有它自己的 `update` 无法通过 `spirits` 运行：`spirits update <其他参数>` 会被拒绝，并给出不带扩展参数的、用套件自带 Bun 和 npm 入口点的直接执行命令。`spirits -- update ...` 是带扩展包的启动，而主机只在自身第一个参数是命令时才 dispatch。其他命令（`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`）按你输入的样子运行，这类启动不带扩展包，普通 `spirits install <source>` 的全局注册位置默认是 `~/.spirits/agent`（除非另外指定 agent 目录）。
 - 没有自动更新。升级用 `spirits update` 或重新运行安装器。
 - 首次启动需要网络：把固定的 Pi npm 依赖树（`pi-node-modules.tar.gz`）、自带的 Bun（`bun.tgz`）与 spirits 扩展包下载到 `~/.spirits/managed-pi`。套件除了展开的树还保留两个 tarball，因此比展开后的树更大；各版本的大小记录在 `docs/spirits-host-upgrade.md`。之后在本地校验已安装的套件，损坏时用 `spirits managed-pi repair` 重建。`PI_OFFLINE=1` 作用于 `spirits update`，不作用于 managed 套件。
 - `rlm` 是同步且串行的。异步 fan-out 已在 M5 门禁判定为 No-Go（见 docs/decisions/m5-gate.md）。

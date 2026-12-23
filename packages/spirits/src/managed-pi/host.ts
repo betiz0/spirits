@@ -104,7 +104,7 @@ export interface HostDescriptor {
 	 * project `.env` and `bunfig.toml` out, and the host entry point.
 	 *
 	 * One prefix for every caller that starts the host — the managed launch, the direct-execution
-	 * guidance for a refused host command, and the compatibility runner — so the runtime and the
+	 * guidance for a refused `update`, and the compatibility runner — so the runtime and the
 	 * isolation flags cannot drift apart. The caller appends its own arguments (the extension flag
 	 * and bundle, a host command word, or `--mode rpc`).
 	 */
@@ -114,9 +114,9 @@ export interface HostDescriptor {
 	 *
 	 * Measured on the pinned host: `<host> list` lists the installed packages, `-e <bundle> list` makes the
 	 * host read `list` as a message to the model, and `<host> list -e <bundle>` reports `Unknown option -e
-	 * for "list"`. So the launcher can neither pass one of these through (its bundle argument always comes
-	 * first) nor move the bundle argument after it, and it refuses these words while naming the host
-	 * executable. `update` is not in the list because the launcher classifies it itself (self-update or
+	 * for "list"`. So the launcher starts the host without the bundle argument for one of these words as
+	 * its own first argument, keeping the word and everything after it unchanged (design D1).
+	 * `update` is not in the list because the launcher classifies it itself (self-update or
 	 * refusal) in `src/update/classify.ts`.
 	 */
 	readonly commandWords: readonly string[];

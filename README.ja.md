@@ -58,7 +58,7 @@ $B/bun --no-env-file --config=$B/bunfig.toml run \
   $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-2 つ目は host を直接実行します。一式の同梱 Bun で npm エントリーポイントを起動し、拡張引数は付けません。これは必須で、起動役は拡張 bundle を常に利用者の引数より先に渡すため、`spirits -- update ...` は model への prompt になり、host のコマンドにはなりません。host の他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) も同じで、`spirits <コマンド>` は拒否され、この直接実行命令が表示されます。set に置いた空の `bunfig.toml` が効くことで、利用者のプロジェクトの `.env` と `bunfig.toml` は host のプロセスに届きません。
+2 つ目は host を直接実行します。一式の同梱 Bun で npm エントリーポイントを起動し、拡張引数は付けません。これは必須で、`spirits -- update ...` は拡張 bundle を付けた起動になるため、host はこれらの語を model への prompt として扱い、コマンドにはしません。host の他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) は `spirits` の後に打ったとおり実行されます。host はコマンドを自身の第一引数のときにだけ dispatch するため、起動役はこれらの語では host を拡張 bundle 無しに起動し、語とその以降の引数 (途中の `--` を含む) を書き換えずに渡して、host の終了コードをそのまま返します。通常の `spirits install <source>` のグローバル登録先は agent dir で、`--agent-dir` と `SPIRITS_CODING_AGENT_DIR` による明示指定が無ければ既定値が `~/.spirits/agent` です。どちらの起動も `--no-env-file` と set に置いた空の `bunfig.toml` を付けるため、利用者のプロジェクトの `.env` と `bunfig.toml` は host のプロセスに届きません。
 
 `install.sh` の再実行も従来どおり動きます: 最新版の解決ではインストール済み版が一致すればダウンロードをスキップし、`spirits <version> is already up to date` を表示します。強制的に再取得して配置するには `VERSION=x.y.z` を使います。0.1.0 のバイナリは自己更新導入前なので、0.1.0 からは 1 回 `install.sh` を実行してください。以降は `spirits update` が使えます。
 
@@ -172,7 +172,7 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 - role のバッジは拡張の status 行に出すため、ホストのモデル表示とは別の行になり、表示位置も消去の有無も共有しません。role のコマンドは `/spirits-role ...` で、ホストの `/model` に role の引数はありません。
 - 物理モデルを選んでいるセッションで、ロールを期待するステップを始めるときは確認を出します。確認は、そのロールが今使われないことと振り分けを元に戻す手順を書いて 10 秒待ちます。時間切れでも「続行」を選んでも入力は送られ、「中止」でも Esc でも入力は送られず、ステップは入力を受ける前の状態に戻ります。確認は対話端末だけで、拡張機能が送った入力では出ないので、スクリプトで駆動するセッションは待ちません。
 - host のモデル一覧は振り分け用モデルを `spirits  auto` として出します (`--list-models` では context window が 0。リクエストごとに解決するため)。
-- host のコマンドは `spirits` 経由で使えません。`spirits update <その他の引数>`、`spirits install`、`spirits list` などは拒否され、拡張引数を付けない同梱 Bun と npm エントリーポイントの直接実行命令が表示されます。起動役が拡張 bundle を先に渡すため、host はコマンドを自身の第一引数のときにだけ dispatch します。
+- host のコマンドのうち `update` だけが `spirits` 経由で使えません。`spirits update <その他の引数>` は拒否され、拡張引数を付けない同梱 Bun と npm エントリーポイントの直接実行命令が表示されます。`spirits -- update ...` は拡張 bundle を付けた起動になり、host はコマンドを自身の第一引数のときにだけ dispatch するためです。他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) は打ったおりに実行され、その起動に拡張 bundle の読み込み引数は付かず、通常の `spirits install <source>` のグローバル登録先は明示指定が無ければ `~/.spirits/agent` です。
 - 自動アップデートはありません。更新は `spirits update` かインストーラの再実行です。
 - 初回起動はネットワークが要ります。固定した Pi の npm 依存ツリー (`pi-node-modules.tar.gz`)、同梱 Bun (`bun.tgz`)、spirits bundle を `~/.spirits/managed-pi` に取得します。一式は展開したツリーのほかに 2 つの tarball も残すため、展開した分より大きくなります。サイズはリリースごとに `docs/spirits-host-upgrade.md` が記録します。2 回目以降は導入済みの一式をローカルで検証し、壊れていたら `spirits managed-pi repair` で作り直します。`PI_OFFLINE=1` は `spirits update` に効き、managed 一式には効きません。
 - `rlm` は同期・直列です。非同期 fan-out は M5 のゲートで No-Go が確定し、対象外です(docs/decisions/m5-gate.md)。

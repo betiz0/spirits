@@ -14,12 +14,11 @@ import { join } from "node:path";
 import { OPENSPEC_CLI_NAME, OPENSPEC_HELP_LINE, SPIRITS_APP_NAME } from "../src/constants.ts";
 import { classifyManagedPiArgs, type ManagedPiAction } from "../src/managed-pi/classify.ts";
 import type { ManagedIo } from "../src/managed-pi/install.ts";
-import { hostExecutablePath, OFFICIAL_PI_HOST, type HostDescriptor } from "../src/managed-pi/host.ts";
+import { OFFICIAL_PI_HOST, type HostDescriptor } from "../src/managed-pi/host.ts";
 import { managedCurrentLaunchCommand, managedRoot } from "../src/managed-pi/layout.ts";
 import type { ManagedSpawn } from "../src/managed-pi/launch.ts";
-import { classifyHostCommandArgs, classifyOpenspecArgs, classifyUpdateArgs } from "../src/update/classify.ts";
+import { classifyOpenspecArgs, classifyUpdateArgs } from "../src/update/classify.ts";
 import {
-	formatHostCommandRefusalMessage,
 	formatOpenspecUsage,
 	formatUncompiledMessage,
 	formatUpdateRefusalMessage,
@@ -61,10 +60,11 @@ const SPIRITS_HELP = [
 	OPENSPEC_HELP_LINE,
 	"",
 	"`spirits --version` prints the spirits version. The host reads its own flags behind the",
-	"separator, for example `spirits -- --help` or `spirits -- openspec --help`. The host's commands (install, remove, list, config,",
-	"auth, mcp, and its own update) are not reachable here: the launcher loads the spirits bundle",
-	"first, and the host dispatches a command only from its own first argument. Run them on the host",
-	"executable under `~/.spirits/managed-pi/current/`.",
+	"separator, for example `spirits -- --help` or `spirits -- openspec --help`. The host's commands",
+	"(install, remove, uninstall, list, config, auth, mcp) work as typed: for them the launcher starts",
+	"the host without the spirits bundle, so the host dispatches the word from its own first argument.",
+	"The host's own `update` is not reachable this way: run it on the host executable under",
+	"`~/.spirits/managed-pi/current/`.",
 ].join("\n");
 
 /** Explicit source or installed-release context supplied by the launcher entry point. */
@@ -89,11 +89,6 @@ export type LauncherPlan =
 	 */
 	| { kind: "update-refusal"; args: string[] }
 	/**
-	 * A command the host dispatches only from its own first argument. Refusing it is the only option that
-	 * neither runs the host command nor starts a model turn the caller did not ask for.
-	 */
-	| { kind: "host-command-refusal"; word: string; args: string[] }
-	/**
 	 * Place the standalone OpenSpec CLI (design Decision 5). Reserved ahead of the host launch, so a leading
 	 * `openspec` no longer reaches the host: the pass-through separator does.
 	 */
@@ -103,8 +98,14 @@ export type LauncherPlan =
 	 * line names the one subcommand that exists.
 	 */
 	| { kind: "openspec-unknown"; args: string[] }
-	/** Hand these arguments to the verified managed host. */
-	| { kind: "host"; args: string[] };
+	/**
+	 * Hand these arguments to the verified managed host. A leading host command word sets
+	 * `loadBundle: false`: the host dispatches a command only from its own first argument and rejects
+	 * the bundle flag after one, so the word and everything after it — including a later `--` — stay
+	 * exactly as typed and the launch carries no extension argument. Absent, the spirits bundle is
+	 * loaded as usual.
+	 */
+	| { kind: "host"; args: string[]; loadBundle?: boolean };
 
 /** Arguments the host receives: the launcher's own separator is dropped, nothing else is touched. */
 function hostArgs(argv: readonly string[]): string[] {
@@ -119,11 +120,15 @@ function hostArgs(argv: readonly string[]): string[] {
  * host launch. Because the subcommands are decided here, they never reach the host and never consult the
  * removed fork route.
  *
- * Everything behind the pass-through separator stays a host launch, so host flags and messages reach
- * the host untouched. A host *command* does not: the bundle argument comes first, and the host dispatches
- * `install`, `list`, or `update` only from its own first argument (measured on the pinned host, where
- * `spirits -- update --extensions` reports an unknown option, `spirits -- update` starts a model turn, and
- * `<host> list -e <bundle>` rejects the bundle flag). Both refusals therefore name the host executable.
+ * Everything behind the pass-through separator stays a bundle-loaded host launch, so host flags and
+ * messages reach the host untouched. A leading host command word is the one exception: the host
+ * dispatches a command only from its own first argument, and the bundle flag may neither precede nor
+ * follow it (measured on the pinned host, where `-e <bundle> list` reads `list` as a prompt and
+ * `<host> list -e <bundle>` reports `Unknown option -e for "list"`), so that launch starts the host
+ * without the bundle argument and forwards the argv unchanged (design D1). `update` is not one of these
+ * words: the launcher owns it, and a refusal still names the host executable, because
+ * `spirits -- update --extensions` reaches the host as a prompt plus an unknown option (measured on
+ * Pi 1.5.0).
  */
 export function planLauncherArgs(argv: readonly string[], host: HostDescriptor = OFFICIAL_PI_HOST): LauncherPlan {
 	const first = argv[0] ?? "";
@@ -137,8 +142,9 @@ export function planLauncherArgs(argv: readonly string[], host: HostDescriptor =
 	const openspec = classifyOpenspecArgs(argv);
 	if (openspec.kind === "install") return { kind: "openspec-install" };
 	if (openspec.kind === "unknown") return { kind: "openspec-unknown", args: openspec.args };
-	const command = classifyHostCommandArgs(argv, host.commandWords);
-	if (command.kind === "host-command") return { kind: "host-command-refusal", word: command.word, args: command.args };
+	// A leading host command word launches the host without the bundle argument, with the word itself
+	// still first in the arguments and no separator removal (design D1).
+	if (host.commandWords.includes(first)) return { kind: "host", args: [...argv], loadBundle: false };
 	return { kind: "host", args: hostArgs(argv) };
 }
 
@@ -254,15 +260,6 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 		case "update-refusal":
 			io.err(formatUpdateRefusalMessage(plan.args, managedCurrentLaunchCommand(root)));
 			return 1;
-		case "host-command-refusal":
-			io.err(
-				formatHostCommandRefusalMessage(
-					plan.word,
-					plan.args,
-					managedCurrentLaunchCommand(root),
-				),
-			);
-			return 1;
 		case "openspec-install": {
 			// The placement writes next to the launcher, so a source run is refused the same way an
 			// uncompiled self-update is: there would be no install directory of its own.
@@ -323,6 +320,7 @@ export async function runLauncher(runtime: Partial<LauncherRuntime> = {}): Promi
 			return await runDefaultManaged({
 				snapshot,
 				args: plan.args,
+				loadBundle: plan.loadBundle,
 				root,
 				home,
 				version,

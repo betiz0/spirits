@@ -322,7 +322,7 @@ mkdir -p "$work"
 
 ### 7b. `commandWords` を新しい版の実際の CLI と照合する
 
-`HostDescriptor.commandWords` は「ホストが自己的第一引数でだけ dispatch する語」の一覧で、起動役はこの語を拒否して、拡張引数を付けない直接実行命令を案内する。これは**バージョンとともに変わる値**で、型 pin や `PINNED_PI` からは決まらない。版を上げるときは、4. で組み立てた npm ツリーの `cli.js` を同梱 Bun で起動したときの `--help` と照合する。
+`HostDescriptor.commandWords` は「ホストが自己的第一引数でだけ dispatch する語」の一覧で、起動役はこの語では拡張 bundle の読み込み引数を付けない host を既定経路で起動し、語とその以降の引数（途中の `--` を含む）を書き換えずに渡して host の終了コードを返す。これは**バージョンとともに変わる値**で、型 pin や `PINNED_PI` からは決まらない。版を上げるときは、4. で組み立てた npm ツリーの `cli.js` を同梱 Bun で起動したときの `--help` と照合する。
 
 ```sh
 set=<iso>/.spirits/managed-pi/current
@@ -332,11 +332,11 @@ cli="$set/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
 
 `--help` 自体は network も agent dir の書き換えもしないが、`HOME` は隔離したものを使う (`--help` の中で model catalog の更新や設定の初期化をしない)。
 
-- 表に出るコマンド語と `OFFICIAL_PI_HOST.commandWords` を突き合わせ、増えた語を追加し、消えた語を削除する。語表を変えたら 5. と 7. をやり直す (語表は起動役と manifest に焼き込まれるため、`bun scripts/build-managed-pi-inputs.ts` と `bun scripts/build-binaries.ts --inputs dist` の再生成が要る)。語を足した場合は `spirits <word>` が拒否になる利用者に見える変化を、語を除いた場合は拒否から model への入力へ移る利用者に見える変化を、この節の記録に残す。
-- 各語について `spirits <word>` が拒否されることと、`<host> <word>` がコマンドとして動くことを両方確認する。1 語でも不一致があれば 7. に戻る。
-- 判定が難しい語は host の `--help` の usage 行と `spirits <word>` の実測 (拒否か model prompt か) を根拠に書く。
+- 表に出るコマンド語と `OFFICIAL_PI_HOST.commandWords` を突き合わせ、増えた語を追加し、消えた語を削除する。語表を変えたら 5. と 7. をやり直す (語表は起動役と manifest に焼き込まれるため、`bun scripts/build-managed-pi-inputs.ts` と `bun scripts/build-binaries.ts --inputs dist` の再生成が要る)。語を足した場合は `spirits <word>` が model への入力から bundle 引数無しの host コマンド起動へ移る利用者に見える変化を、語を除いた場合はその逆へ移る利用者に見える変化を、この節の記録に残す。
+- 各語について `spirits <word>` が拡張 bundle の読み込み引数を付けない host コマンド起動になることと、`<host> <word>` がコマンドとして動くことを両方確認する。読み込み引数が付いていないことは、隔離 HOME で `spirits <word>` の出力が `<host> <word>` と同じ形になり、model turn の session が agent dir に残らないことで確認する。1 語でも不一致があれば 7. に戻る。
+- 判定が難しい語は host の `--help` の usage 行と `spirits <word>` の実測 (host コマンドとして dispatch されるか model prompt か) を根拠に書く。
 
-理由: 語を**足し忘れる**と正当な model への入力を拒否し、**忘れる**と `spirits <word>` が `-e <bundle> <word>` として host に渡り、model turn と session が残る (Pi 1.5.0 で実測)。`update` はこの一覧に含めない。起動役自身が自己更新か拒否かを分類するため (`src/update/classify.ts`)、host の `update` は host 実行ファイルで打つ。
+理由: 語を**足し忘れる**と `spirits <word>` が `-e <bundle> <word>` として host に渡り、コマンドは実行されずに model turn と session が残る (Pi 1.5.0 で実測)。逆に host が dispatch しなくなった語を**消し忘れる**と、起動役はその語で bundle を省くだけなので、通常なら拡張 bundle を付けて model に渡す入力が bundle 無しで host に渡り、spirits のツールが無い model turn になる（廃止済みのコマンドが実行されることはない）。`update` はこの一覧に含めない。起動役自身が自己更新か拒否かを分類するため (`src/update/classify.ts`)、host の `update` は host 実行ファイルで打つ。
 
 語ごとの実測は network に触れない形で取る。`<host> <word>` は引数なしでは usage か対話画面で止まるので、`</dev/null` と `timeout` を付け、出力の先頭数行と終了コードを記録する (command として dispatch さえていればよい。model への prompt になるのは不一致)。`config` のように対話 UI を開く語は、usage 行が出ない代わりに TUI の escape sequence が並ぶので、「コマンドとして dispatch された」根拠として usage 行か画面出力かを区別して書く。
 
@@ -582,7 +582,7 @@ $B/bun --no-env-file --config=$B/bunfig.toml run \
   $B/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js update --extensions
 ```
 
-`spirits -- update ...` や `spirits install` / `spirits list` は host に届かない。起動役が拡張 bundle を常に先に渡すため、host はそれを model への prompt として扱い、コマンドとしては dispatch しない (Pi 1.5.0 で実測)。host のコマンドを打つときは必ず host 実行ファイルを指定する。
+`spirits -- update ...` は host に届かない。起動役が拡張 bundle を常に先に渡すため、host はそれを model への prompt として扱い、コマンドとしては dispatch しない (Pi 1.5.0 で実測)。host の `update` を打つときは上のとおり host 実行ファイルを指定する。host の他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) は `spirits` の後に打ったとおり実行される。その起動には拡張 bundle の読み込み引数が付かず、保存先は明示指定が無ければ `~/.spirits/agent` で、host の終了コードがそのまま返る。この変更以前の起動役はこれらの語を拒否し、上の直接実行命令を案内していた。案内どおりの直接実行は `SPIRITS_CODING_AGENT_DIR` が渡らないため保存先が `~/.pi/agent` になり、spirits からは見えない。
 
 ## Rollback
 
