@@ -1377,20 +1377,21 @@ export const VERIFY_CONTINUATION_LOST_NO_SERIES = "it is not the deep verificati
 
 /**
  * The notice that this runtime took over a verification waiting for its continuation (interactive
- * modes). The report it will file comes from an input that says nothing about the verification, so the
- * user hears why an unrelated answer is about to become a report (design Decision 16's accepted cost).
+ * modes). The input that continues says nothing about the verification, so the user hears what the
+ * takeover does file: not the next answer whatever it is, but a completed report, when one is written
+ * (fix-deep-verify-report-window, design Decision 5).
  */
 export function verifyReportContinuationRestoredNotice(changeName: string): string {
 	return `spirits: the deep verification of "${escapeTerminalControlChars(
 		changeName,
-	)}" is still waiting for its continuation; the next answer in this session will be saved as its report.`;
+	)}" is still waiting for its continuation; from here only a completed report will be saved.`;
 }
 
 /** The same fact for `print` / `json`, where stdout's shape must not change (stderr carries it). */
 export function verifyReportContinuationRestoredStderrNotice(changeName: string): string {
 	return `spirits: deep verification of "${escapeTerminalControlChars(
 		changeName,
-	)}" still waiting for its continuation; the next answer will be saved as its report.`;
+	)}" still waiting for its continuation; from here only a completed report will be saved.`;
 }
 
 /**

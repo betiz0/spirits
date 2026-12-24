@@ -10,10 +10,13 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 明示導入と既存状態の再利用 | propose, review, apply | 同じ識別子で内容が異なる版を配置し、対象版の実データに切り替わることを確認する。 | run-launcher-on-bundled-bun | 2026-12-21
 取得前の拒否条件の接続漏れ | review, apply | 前段で取得を追加したときは後段の拒否条件を無状態でも取得前に適用する。 | run-launcher-on-bundled-bun | 2026-12-21
 復旧案内の分岐漏れ | review, apply | 処理を前段に移したときは失敗理由と状態に応じて実行できる復旧手順を全出口で保つ。 | run-launcher-on-bundled-bun | 2026-12-21
-公開ゲートと単体 smoke の実行条件の差 | review, apply | 公開ジョブで実際に取得した直後の権限と配置から必須 smoke に到達することを確認する。 | run-launcher-on-bundled-bun | 2026-12-22
+公開ゲートと単体 smoke の実行条件の差 | review, apply | 公開ジョブで実際に取得した直後の権限と配置から必須 smoke に到達することを確認する。 | run-launcher-on-bundled-bun, fix-deep-verify-report-window | 2026-12-24
 配布物変更と実測記録の同期漏れ | propose, review, apply | 成果物の変更時は生成手順だけでなく現行表と照合手順も同じビルドに合わせる。 | run-launcher-on-bundled-bun | 2026-12-21
 ファイル名全体の照合漏れ | review, apply | 区切りとファイル名の境界を形式どおりに読み、空白やモード記号を含む別名が対象に化けないことを確かめる。 | bundle-latest-openspec | 2026-12-22
 追加要求への無通信上限の伝播漏れ | propose, review, apply | 既存処理に通信を追加するときは呼び出し元の無通信上限が全要求に届くことを追う。 | bundle-latest-openspec | 2026-12-22
 失敗検査と保護対象の不一致 | review, apply | 配置失敗の検査では仕様が保護する実ファイルを置いたまま失敗を起こし内容を比較する。 | bundle-latest-openspec | 2026-12-22
 差分履歴と有効状態の混同 | review, apply | 置換・削除を含む履歴を使い、基準時点と現在の有効状態をそれぞれ一度だけ計上することを確認する。 | choose-clear-or-compact-on-role-switch | 2026-12-23
 代替先なしでの通常通知への落下 | review, apply | 内部要求の通知抑止は代替先の有無ではなく要求の種類で分け、対象内・候補なしでも通知件数を確認する。 | choose-clear-or-compact-on-role-switch | 2026-12-23
+保存成功と処理完了の混同 | review, apply | 書き込み成功後も中断とエラーの両方で次の実行が復元できることを確認する。 | fix-deep-verify-report-window | 2026-12-24
+途中版による完成枠の消費 | review, apply | 草稿を明示保存または代替保存した後に完成版が届くところまで追う。 | fix-deep-verify-report-window | 2026-12-24
+明示保存と自動保存の抑止期間のずれ | review, apply | 同じ処理の複数の終端通知と次の処理を分けて明示保存済みの応答が重複しないことを確認する。 | fix-deep-verify-report-window | 2026-12-24

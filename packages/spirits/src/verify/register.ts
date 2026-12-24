@@ -5,11 +5,14 @@
  * Two lifetimes are held apart here, and the whole layer follows from telling them apart:
  *
  * - The **verification context** (`saveWindow`) is opened by a verifying step's starting input and
- *   closed only by an input that starts a different workflow, a session start, or a tree move. A run's
- *   settle, an empty answer, an abort, and the step's own end do **not** close it, so the save tool
- *   stays visible and callable across them (spec `verification-report-saving` /
- *   検証のコンテキストのあいだ保存手段を有効にする). The report series and the execution-time guard read
- *   this window.
+ *   closed only by an input that starts a different workflow, a session start, a tree move, and the settle
+ *   of a run the host called **completed** that wrote a **finished** report (spec
+ *   `verification-report-saving` / 検証のコンテキストのあいだ保存手段を有効にする). A run's settle, an empty
+ *   answer, an abort, an exhausted retry, and the step's own end do **not** close it on their own, so the
+ *   save tool stays visible and callable across them. A save reaching a file is not the verification
+ *   finishing: only the run's own verdict ends it, which is what keeps a stopped or errored run's
+ *   continuation owed its report (fix-deep-verify-report-window design Decision 3). The report series and
+ *   the execution-time guard read this window.
  * - The **pin** (the target and its store) still *moves* only while the verifying step is open, so a
  *   later plain input cannot re-choose the target (design Decision 2), but it is *cleared* only when
  *   the context closes, so a report written after the step ended still lands under the frozen target.
@@ -75,8 +78,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext, InputEvent } from "@earendil-works/pi-coding-agent";
-import type { AgentActivityOutcome, AgentMessage, SessionEntry, SessionStartReason } from "../types/host.ts";
+import type { AgentActivityOutcome, AgentMessage, SessionEntry } from "../types/host.ts";
 import { lastAssistantMessage, lastAssistantText } from "../shared/run-answer.ts";
+import { sections } from "../shared/markdown-sections.ts";
 import {
 	failurePatternStoreLocation,
 	mergeFailurePatterns,
@@ -101,6 +105,7 @@ import {
 	VERIFY_REPORT_FALLBACK_DIR_NAME,
 	VERIFY_REPORT_FALLBACK_NAME_MAX,
 	VERIFY_REPORT_FALLBACK_UNNAMED,
+	VERIFY_REPORT_HEADING_VERDICT,
 	VERIFY_REPORT_NUDGE_MESSAGE,
 	VERIFY_REPORT_PREFIXES,
 	VERIFY_REPORT_UNPINNED_NOTICE,
@@ -178,6 +183,13 @@ interface AnswerCandidate {
 	 * `agent_settled` still says `aborted: false` (d-verify3 W-2).
 	 */
 	kind: RunReportKind;
+	/**
+	 * Whether that run saved a report through the save tool. The auto-save's suppression rides with the
+	 * answer it belongs to: the run's own save stops **its** answer, and it stops no later run's, so a
+	 * draft saved on one run leaves the finished report a waiting mark is owed still owed
+	 * (fix-deep-verify-report-window C-2).
+	 */
+	modelSaved: boolean;
 }
 
 /**
@@ -207,6 +219,16 @@ function boundaryRunKind(outcome: AgentActivityOutcome): RunReportKind {
 	if (outcome === RUN_OUTCOME_ABORTED) return "aborted";
 	if (outcome === RUN_OUTCOME_ERROR) return "incomplete";
 	return "settled";
+}
+
+/**
+ * A finished report: the body carries {@link VERIFY_REPORT_HEADING_VERDICT} as a heading line outside a
+ * fenced block (fix-deep-verify-report-window, design Decision 1). The shared scan owns the fence rules,
+ * so a verdict heading quoted inside an example does not finish a report, and `digest.ts` reads the same
+ * heading to cut the run-end summary.
+ */
+function completedReport(body: string): boolean {
+	return sections(body).some((section) => section.heading === VERIFY_REPORT_HEADING_VERDICT);
 }
 
 /**
@@ -270,14 +292,31 @@ interface SaveWindow {
 	 */
 	pendingDisplay: SavedReportSlot | undefined;
 	/**
-	 * Whether the model's own save succeeded in this verification.
+	 * Whether the model's own save succeeded in the run still going.
 	 *
-	 * A report that exists is not saved a second time (design Decision 5). A failed save is not in here:
-	 * its body is what the run's fallback files, because the verification is owed that report either way
-	 * (design Decision 15). The auto-save reads this instead of the obligation, which it must not depend
-	 * on (design Decision 13).
+	 * A report a run saved itself is not filed again from that run's answer (design Decision 5), and the
+	 * suppression ends with the run: `agent_end` takes the fact into the answer candidate, and
+	 * `agent_settled` drops the flag, so a draft saved on one run never stops the finished report a later
+	 * run is owed (fix-deep-verify-report-window C-2). Dropping it at the settle rather than at the first
+	 * `agent_end` is what keeps an auto-retry's `agent_end` inside the same run suppressed
+	 * (fix-deep-verify-report-window d-verify3 C-2). A failed save is not in here: its body is what the run's
+	 * fallback files, because the verification is owed that report either way (design Decision 15). The
+	 * auto-save reads this through the candidate instead of the obligation, which it must not depend on
+	 * (design Decision 13).
 	 */
-	modelSaved: boolean;
+	modelSavedThisRun: boolean;
+	/**
+	 * Whether a **finished** report — one carrying {@link VERIFY_REPORT_HEADING_VERDICT} outside a fence —
+	 * reached a file during the run that is ending, through the save tool or the auto-save.
+	 *
+	 * This is what separates "a report exists" from "the verification is done", and it is scoped to one
+	 * run: the settle of a run the host called completed closes the window on it, after the run-end display,
+	 * the destination notices, and the failure-pattern record, while a run the host stopped or left on an
+	 * exhausted retry weighs it as the reason its own save owes a continuation, then drops it (spec
+	 * シナリオ「完成したレポートが保存されると閉じる」「完成していない本文の保存では閉じない」,
+	 * fix-deep-verify-report-window design Decision 3).
+	 */
+	completedReportWritten: boolean;
 	/**
 	 * The body the model's save last failed to write, which the run's auto-save files instead.
 	 *
@@ -600,7 +639,8 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			series,
 			autoSaved: false,
 			pendingDisplay: undefined,
-			modelSaved: false,
+			modelSavedThisRun: false,
+			completedReportWritten: false,
 			failedBody: undefined,
 			answer: undefined,
 			pending: [],
@@ -616,18 +656,18 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	};
 
 	/**
-	 * Take back a waiting mark the session recorded, when this runtime came back into the same conversation.
+	 * Take back a waiting mark the current branch recorded, whatever started this runtime.
 	 *
-	 * A `/reload` is the only start that continues a conversation (`SessionStartEvent.reason`); every other
-	 * reason opens a session that never ran the verification, and a mark restored there would file an
-	 * unrelated session's answers as reports. The record carries the target because the continuation is a
-	 * plain input with no change name on it and no open step left to pin from.
+	 * The branch's own record is what says "this is the conversation that was verifying". The start reason
+	 * splits the ways of coming back (`/reload`, a `--continue`/`--session` startup, `/resume`, `/fork`)
+	 * without separating the conversations that continue from the ones that do not, so it does not gate
+	 * the takeover; a fresh file (`new`) simply carries no record. The record carries the target because
+	 * the continuation is a plain input with no change name on it and no open step left to pin from.
 	 *
 	 * A mark this runtime cannot act on is told, never swallowed: the alternative is the silent ending the
 	 * record exists to close (design Decision 17, d-verify3 W-1).
 	 */
-	const adoptContinuationRecord = (reason: SessionStartReason, ctx: ExtensionContext): void => {
-		if (reason !== "reload") return;
+	const adoptContinuationRecord = (ctx: ExtensionContext): void => {
 		const record = continuationRecordOf(ctx.sessionManager.getBranch());
 		if (record === undefined || !record.awaitingContinuation) return;
 		const tell = (notice: string, stderrNotice: string): void => {
@@ -717,14 +757,20 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 	 * The auto-save's write for the run that just ended (design Decisions 3, 4, 6, 13, 15, 16).
 	 *
 	 * Files the body the model's failed save refused, when there is one, and otherwise the run's answer.
-	 * Writes nothing when the run is not the auto-save's — another series, already filed, saved by the model
-	 * itself, no target, no body — and holds what it did write for the boundary to announce, which is what
+	 * Writes nothing when the run is not the auto-save's — another series, already filed, saved by the
+	 * model's own tool in that run, no target, no body — and holds what it did write for the boundary to
+	 * announce, which is what
 	 * lets the write happen at `agent_end` while the words stay at the boundary (design Decision 16).
 	 *
 	 * Two ways in for a body: the deep verification's step was open for this run, or a run that did not
 	 * finish left this window owing the report the next one finishes. The second is what carries a report
 	 * across a stop or an exhausted retry that left only a partial version, and it is why an unfinished run's
 	 * write does not spend the auto-save (design Decisions 16 and 17).
+	 *
+	 * A body reaching the second way in is filed only when it is a finished report: an unrelated answer must
+	 * not take a number, and the mark keeps waiting for the run that finishes the job
+	 * (fix-deep-verify-report-window, design Decision 2). The step-open route and a body the model's save
+	 * refused stay unconditioned.
 	 *
 	 * A body already filed by this window is never filed again, which is what keeps a run that ends five
 	 * times during pi's automatic retries to one file (measured: `evidence/tmux/ctrlc2.json` s1) while a run
@@ -735,22 +781,36 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		if (window === undefined) return;
 		const candidate = window.answer;
 		window.answer = undefined;
-		const body = window.failedBody ?? candidate?.text;
+		// A body the model's save refused is filed whatever its shape: the verification is owed that report,
+		// and the completion condition below gates the run's own answer only (design Decision 2).
+		const failedBody = window.failedBody;
+		const body = failedBody ?? candidate?.text;
 		window.failedBody = undefined;
 		// A run that did not finish owes its finished version to the next run in this window, whether or not
-		// this one left a body to file. The debt is raised before the gate so a stopped run that wrote nothing
-		// still leaves the window waiting (design Decision 17).
-		if (candidate !== undefined && owesContinuation(window, candidate.kind)) setMark(window, true);
+		// this one left a body to file and whether or not an earlier save landed: the debt follows the run's
+		// own verdict alone, so the first draft's save never stops the waiting from starting (design
+		// Decision 17, fix-deep-verify-report-window C-1). The debt is raised before the gate so a stopped
+		// run that wrote nothing still leaves the window waiting.
+		if (candidate !== undefined && candidate.kind !== "settled") setMark(window, true);
 		const target = pin.pinned();
+		// A finished body is what answers a waiting mark and what a completed run closes on. The test runs
+		// on a body that may be absent, so it stays undefined-safe here and the gate below reads it as a fact.
+		const finished = body !== undefined && completedReport(body);
 		if (
 			window.series !== VERIFY_REPORT_AUTO_SAVE_PREFIX ||
-			window.modelSaved ||
 			candidate === undefined ||
 			body === undefined ||
 			body.trim() === "" ||
+			// A report the model saved through the tool in this run is not filed again from this run's answer,
+			// and the suppression ends with the run: it rode in on the candidate, so the finished report a
+			// waiting mark is owed still reaches the next number after an earlier run's save — even after the
+			// same text's (fix-deep-verify-report-window C-2).
+			candidate.modelSaved ||
 			target === undefined ||
 			window.writtenBodies.has(body) ||
-			(!window.awaitingContinuation && (window.autoSaved || !candidate.deep))
+			(!window.awaitingContinuation && (window.autoSaved || !candidate.deep)) ||
+			// The continuation route demands a finished report; the step-open route and a refused body do not.
+			(!candidate.deep && failedBody === undefined && !completedReport(body))
 		) {
 			return;
 		}
@@ -766,17 +826,15 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		if (wrote.kind === "written") window.pendingRecords.push(body);
 		// The finished report answers the mark; a version keeps it standing, and so does a version the
 		// destinations refused to take — the next run still owes the verification its report.
-		if (wrote.kind === "written" && candidate.kind === "settled") setMark(window, false);
+		// The finished report answers the mark; an unfinished body — the one the model's save refused, above
+		// all — keeps it standing, and so does a version the destinations refused to take. The next run still
+		// owes the verification its report (fix-deep-verify-report-window C-2).
+		if (wrote.kind === "written" && candidate.kind === "settled" && finished) setMark(window, false);
+		// Both routes raise the finished-report fact whatever the run's own verdict looked like at this
+		// moment: the settle that ends the run is what decides whether it closes the verification or leaves
+		// the mark standing (fix-deep-verify-report-window task 2.1, C-1).
+		if (wrote.kind === "written" && finished) window.completedReportWritten = true;
 	};
-
-	/**
-	 * Whether an unfinished run leaves this window owing its finished version (design Decision 17).
-	 *
-	 * The debt is the verification's own. Once the window has its finished report on disk, a run that fails
-	 * afterwards is an unrelated question, and marking it would pull that question's answer into the series.
-	 */
-	const owesContinuation = (window: SaveWindow, kind: RunReportKind): boolean =>
-		kind !== "settled" && !window.autoSaved && !window.modelSaved;
 
 	/**
 	 * Relabel the write this run left unannounced as one the user stopped (design Decision 17).
@@ -1087,6 +1145,12 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			// that speaks, and the version an unfinished run left must not be announced as finished
 			// (design Decision 17).
 			kind,
+			// The run's own save is taken with its answer: the suppression of the answer's auto-save ends
+			// where the run does, so an earlier run's save never stops this one's report
+			// (fix-deep-verify-report-window C-2). The flag is dropped at the run's settle, not here: an
+			// auto-retry's `agent_end` is still this run's answer and must stay suppressed
+			// (fix-deep-verify-report-window d-verify3 C-2).
+			modelSaved: window.modelSavedThisRun,
 		};
 		// The report is written here rather than at the settle boundary (design Decision 16). `agent_end`
 		// is the last point at which the run's answer exists *and* the process is known to be running: a
@@ -1106,6 +1170,11 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 
 	pi.on("agent_settled", async (event, ctx) => {
 		if (!wired) return;
+		// The run's own save suppressed its own answer's auto-save. That suppression belongs to this run
+		// only: it is dropped here, after the run's last `agent_end` — an auto-retry ends with its own
+		// `agent_end` before this settle — so the next run's answer is not stopped by it
+		// (fix-deep-verify-report-window d-verify3 C-2).
+		if (saveWindow !== undefined) saveWindow.modelSavedThisRun = false;
 		// The run is over. Whatever its boundary did with the save slot — displayed it, was never reached
 		// because the user stopped the run, or found nothing to display — it is not the next run's to spend.
 		if (saveWindow !== undefined) saveWindow.pendingDisplay = undefined;
@@ -1122,21 +1191,40 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			// once-per-verification credit is taken back, and the mark goes up (design Decision 17).
 			if (saveWindow !== undefined) {
 				treatRunAsStopped(saveWindow);
+				// A stop is an unfinished end whatever it saved: a save that landed in this run is a version,
+				// so the run owes its finished successor, and the finished-report flag never closes a stopped
+				// run's verification (fix-deep-verify-report-window C-1). It is dropped here because it
+				// describes this run only.
+				saveWindow.completedReportWritten = false;
 				// A stopped run leaves nothing for the failure-pattern record, frozen or not: its saves are
 				// dropped here whether or not it ever reached a settle boundary (design Decision 4).
 				dropSavedReportRecords(saveWindow);
 			}
 			announceRunReport(ctx, true);
-			// The mark stands whether or not this run left an answer: a stopped run's report is owed by the
-			// next run that ends in this window, including one that answers nothing (design Decision 16). A
-			// window that already has its finished report owes nothing to a later stop (design Decision 17).
-			if (saveWindow !== undefined && owesContinuation(saveWindow, "aborted")) setMark(saveWindow, true);
+			// A stopped run always raises the waiting mark — whether or not it left an answer and whether or
+			// not its own save landed: its report is owed by the next run that ends in this window, and only
+			// a verification that already closed has no window left to mark (design Decision 16,
+			// fix-deep-verify-report-window C-1).
+			if (saveWindow !== undefined) setMark(saveWindow, true);
 		} else if (saveWindow !== undefined) {
+			const closing = saveWindow;
 			// The run is over and the host did not say it was stopped: this is where the failure-pattern record
 			// writes, once for what the run saved (design Decision 4 of `add-failure-patterns`). A stop above
 			// dropped the window's holds, an error verdict filed by `agent_end` brings no body, and a body no
 			// `agent_end` filed stays out unless this window's own boundary settled it.
-			await recordSavedFailurePatterns(saveWindow, ctx);
+			// The boundary's verdict, read before the record drops it: a run whose provider retries were
+			// exhausted did not finish either, so like a stop it does not end the verification — its finished
+			// save leaves the mark waiting instead (fix-deep-verify-report-window C-1).
+			const unfinishedRun = closing.pendingRecordKind === "incomplete";
+			await recordSavedFailurePatterns(closing, ctx);
+			// A finished report reached the disk in this run and the host called the run completed: the run-end
+			// display, the destination notices, and the failure-pattern record are done, so the verification
+			// closes — the same close an input that starts another workflow performs, which takes the save
+			// tool back out below and records the mark down (spec シナリオ「完成したレポートが保存されると閉じる」).
+			if (closing.completedReportWritten && !unfinishedRun) closeWindow();
+			// The flag spoke for this run only; the next run's settle weighs its own writes. `closeWindow`
+			// already dropped the window when it closed, so the write-back needs the captured window.
+			closing.completedReportWritten = false;
 		}
 		// The routing's handler for the same event ran first, so a step that does not continue is
 		// already closed — the abort path included. The step's end ends the *step*: an un-pinned close
@@ -1147,7 +1235,7 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		syncActive();
 	});
 
-	pi.on("session_start", (event, ctx) => {
+	pi.on("session_start", (_event, ctx) => {
 		if (!wired) return;
 		// The obligation and the pin are this runtime's facts about a run it watched. A reload keeps the
 		// step (the command surface restores it on this same event, before this layer's start handler
@@ -1158,11 +1246,11 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		// visible and its own reports are saved.
 		//
 		// A mark that was standing is not written off here: the record would land in the conversation on the
-		// other side of the start, and a reload takes the mark back from the session instead (design
-		// Decision 17).
+		// other side of the start, and the runtime that comes back takes the mark from the branch's record
+		// instead, whatever the start reason was (design Decision 17).
 		closeWindow(false);
 		adoptRestoredStep();
-		adoptContinuationRecord(event.reason, ctx);
+		adoptContinuationRecord(ctx);
 		syncActive();
 	});
 
@@ -1190,12 +1278,14 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 		// `agent_settled` afterwards, and a settled boundary can continue the run — the nudge below does exactly
 		// that. A store written here would keep a row of a run the user stopped, so `agent_settled` spends the
 		// batch instead.
-		saveWindow.pendingRecordKind = boundaryRunKind(event.outcome);
+		const boundaryKind = boundaryRunKind(event.outcome);
+		saveWindow.pendingRecordKind = boundaryKind;
 		// The boundary's own verdict on the run. It is the host's reading of the final assistant message, and
 		// it is what raises the mark for a run that ended on an error the `agent_end` handler could not see —
 		// a run that left no message at all, or a host that ends a run without that event (design Decision 17,
-		// d-verify3 W-2).
-		const unfinished = owesContinuation(saveWindow, boundaryRunKind(event.outcome));
+		// d-verify3 W-2). What earlier saves left on the window never weighs it
+		// (fix-deep-verify-report-window C-1).
+		const unfinished = boundaryKind !== "settled";
 		if (unfinished) setMark(saveWindow, true);
 		if (announceRunReport(ctx, event.outcome === RUN_OUTCOME_ABORTED)) {
 			// The report reached a file, or the user has just been told it is missing. Either way this
@@ -1267,6 +1357,11 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			// The body joins this run's failure-pattern record candidates; the run's own verdict at its end
 			// decides whether it is ever read (design Decision 4 of `add-failure-patterns`).
 			saveWindow.pendingRecords.push(body);
+			// A finished report the model saved itself closes the verification at this run's un-aborted
+			// settle, exactly like the auto-save's finished write (fix-deep-verify-report-window task 2.1).
+			if (prefix === VERIFY_REPORT_AUTO_SAVE_PREFIX && completedReport(body)) {
+				saveWindow.completedReportWritten = true;
+			}
 		}
 		return result;
 	};
@@ -1278,10 +1373,10 @@ export function registerVerifyReportSaving(pi: ExtensionAPI, deps: VerifyReportD
 			storeId: pin.storeId,
 			save: saveThroughTool,
 			onSaved: () => {
-				// The verification owns the fact that its report is on disk; the auto-save reads it from
-				// the window so it never depends on the obligation (design Decision 13). A report that
-				// exists is never written a second time (design Decision 5).
-				if (saveWindow) saveWindow.modelSaved = true;
+				// The suppression belongs to the run going on, and `agent_end` takes it into that run's
+				// answer: the run's own save stops only its own answer, never a later run's report
+				// (fix-deep-verify-report-window C-2, design Decisions 5 and 13).
+				if (saveWindow) saveWindow.modelSavedThisRun = true;
 				if (obligation) obligation.saved = true;
 			},
 			onSaveFailed: () => {

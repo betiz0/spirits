@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>intent — fix-deep-verify-report-window</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 1rem; color: graytext; }
+      #counter { font-variant-numeric: tabular-nums; }
+      label { display: block; margin: 1.25rem 0 .25rem; font-weight: 600; overflow-wrap: anywhere; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 7rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      #output { min-height: 12rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #counter.warn { color: #b00020; font-weight: 600; }
+      #status { min-height: 1.5rem; }
+    </style>
+  </head>
+  <body>
+    <h1>intent.md — fix-deep-verify-report-window</h1>
+    <p>このページは <code>intent.md</code> の写しです。直しているのは正本の方ではなく、出来上がった文をターミナルに貼り付けて書き戻します。</p>
+    <div id="fields">
+      <label for="field-0" data-heading="## Anchor">## Anchor</label>
+      <textarea id="field-0" data-heading="## Anchor" spellcheck="false"></textarea>
+      <label for="field-1" data-heading="## In and Out of Scope">## In and Out of Scope</label>
+      <textarea id="field-1" data-heading="## In and Out of Scope" spellcheck="false"></textarea>
+      <label for="field-2" data-heading="## Completion Criteria">## Completion Criteria</label>
+      <textarea id="field-2" data-heading="## Completion Criteria" spellcheck="false"></textarea>
+      <label for="field-3" data-heading="## Open Questions">## Open Questions</label>
+      <textarea id="field-3" data-heading="## Open Questions" spellcheck="false"></textarea>
+    </div>
+    <p id="counter"></p>
+    <h2>## Original Request</h2>
+    <pre id="request"></pre>
+    <label for="extra">追加の依頼</label>
+    <textarea id="extra" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">貼り付け用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <script type="application/json" id="intent-data">{"changeName":"fix-deep-verify-report-window","command":"spirits-intent-apply","shaPrefix":"sha256: ","sha256":"b5e9b074d0e461c286242ffd1c4d6a22cd856a3a7f96f450d29cb69a7d89150f","headings":["## Anchor","## In and Out of Scope","## Completion Criteria","## Open Questions","## Original Request"],"limit":60,"fenceMin":3,"extraLabel":"追加の依頼","sections":[{"heading":"## Anchor","initial":"\n1. 中断やエラーで止まった深い検証は、会話を開き直しても追加の操作なしで完成したレポートを保存できる。\n2. 完成したレポートが保存されたら深い検証を閉じ、修正の報告や無関係な回答が `d-verify\u003cN>.md` にならない。\n3. 続きの応答は、完成したレポートのときだけ自動保存され、それ以外では印を残す。\n4. 続きを待つ印は、セッション開始の理由で分けず、現在の枝の最新の印で引き取る。\n5. 完成したレポートとは、本文のコードフェンスの外に `### Verdict` の見出しがあるもの。\n\n"},{"heading":"## In and Out of Scope","initial":"\n### In scope\n\n- 完成したレポートが保存手段または自動保存で書かれ、その run が中断されずに終わったら、深い検証を閉じる（保存手段を外す、対象を外す、印を下ろして記録する）。\n- 印の引き取りを reason で分けず、現在の枝の最新の印が待っている場合に引き取る。引き取り後の動きは今の `/reload` と同じにする。\n- 検証ステップが閉じた後の run では、完成したレポートの本文だけを自動保存し、そうでなければ保存せず印を残す。中断・エラーで終わった続きの run にも同じ条件を使う。\n- 引き取りの通知の文言を、完成したレポートが保存される意味に直す。\n- `SKILL.md` の保存と印の説明を新しい動きに合わせる。\n- `verification-report-saving` の 3 要件（保存手段の有効化のあいだ、終わらなかった run の印、印のセッション記録）だけを変える。\n\n### Out of scope\n\n- 開始コマンドの認識のしかた（先頭の改行や `~~~text` の扱いを含む）、修正指示の書式の変更。\n- `/tree` で移動したとき、別のワークフローを始めたときに検証を閉じる動きの変更。\n- 再開後に使うロールやモデル、`spirits_verify_target` の節を出す条件の変更。\n- 検証を途中から再開する仕組み、印の有効期限、新しい設定項目。\n- 既定の `/opsx-verify`、`/spirits-apply`、保存先の決め方、代替保存先の変更。\n- 既に保存された `d-verify` ファイルの整理。\n- 検証ステップが開いている run の自動保存、保存手段が書き込みに失敗した本文の自動保存の条件付け。\n- 完成していない本文を保存したときの検証の閉じ方（閉じない）。\n\n"},{"heading":"## Completion Criteria","initial":"\n- deep verify を中断し、同じ画面、または開き直した会話（reload、startup、resume、fork）で続けると、保存手段での保存も、画面に出した完成レポートの自動保存も、元の変更の次の番号に入る。\n- 続きを待つ間に無関係な質問をしても `d-verify` は増えず、その後に完成したレポートは保存される。\n- 完成したレポートを保存した後、開始コマンドとして認識されない形で修正指示を送っても、保存手段は見えず、`d-verify` は増えない。\n- その後に deep verify を開き直すと、次の番号に保存できる。\n- `openspec validate fix-deep-verify-report-window --strict` が exit 0 になる。\n\n"},{"heading":"## Open Questions","initial":"\nなし。\n\n"}],"originalRequest":"\n````markdown\n## 意図\ndeep verify(`sprt-opsx-verify-deep`)のレポート保存を、次の 2 点で正しくする。\n- 中断やエラーで止まった検証は、会話を開き直しても、追加の操作なしで完成したレポートを保存できる。\n- 検証が完成した後は、修正の報告や無関係な回答が `d-verify\u003cN>.md` として保存されない。\n\n## 背景(確認済み。既存テストの fake host で再現)\n1. 続きを待つ印(`spirits_verify_continuation`)はセッションに残るが、`verify/register.ts` の `adoptContinuationRecord` は reason が `reload` のときしか読まない。`spirits --continue` / `--session`(startup)、`/resume`、`/fork` では保存手段が出ず、保存は拒否され、通知も出ない。\n2. 続きの run の応答は、内容を問わず完成版として保存される。「どの続きですか?」のような返答でも印が下り、次の run が画面に出した本当のレポートは自動保存されない。\n3. レポートを保存した後も検証は開いたままで、保存手段が見え続ける。修正指示の 1 行目 `/skill:openspec-apply-change …` が開始コマンドとして認識されれば閉じるが、先頭に改行や `~~~text` が付いた、1 行目が落ちた、そのスキルが登録されていない、のどれかなら閉じず、修正の報告が次の `d-verify\u003cN>.md` になる。\n4. 続きの run が保存手段で保存しても、印が下りない。その後 `/reload` して質問すると、その回答が `d-verify\u003cN>.md` になる。\n5. 実例: `openspec/changes/archive/2026-12-22-run-launcher-on-bundled-bun/` の `d-verify2.md`、`4`、`5`、`8`、`10` は修正の報告で、`d-verify6.md` は修正報告の `d-verify4.md` を前回レポートとして再検証している。\n6. 今のスキルが出すレポートには必ず `### Verdict` の見出しがある。定数は `VERIFY_REPORT_HEADING_VERDICT`。\n\n## 用語\n「完成したレポート」は、本文のコードフェンスの外に `### Verdict` の見出しがあるものとする。\n\n## やること\n1. **完成したら閉じる**: 完成したレポートが保存手段または自動保存で書かれ、その run が中断されずに終わったら、深い検証を閉じる。閉じる処理は、別のワークフローを始めたときと同じもの(保存手段を外す、対象を外す、印を下ろして記録する)を使う。run 終端の表示、保存先の通知、失敗の型の記録が済んだ後に閉じる。もう一度保存するには検証を開き直す。\n2. **印の引き取り**: reason で分けず、現在の枝の最新の印が「待っている」なら引き取る。引き取った後の動きは今の `/reload` と同じにする。\n3. **続きの応答の自動保存**: 検証ステップが閉じた後の run では、本文が完成したレポートのときだけ自動保存する。そうでなければ保存せず、印も残す。中断・エラーで終わった続きの run にも同じ条件を使う。\n4. **条件を付けないもの**: 検証ステップが開いている run の自動保存と、保存手段が書き込みに失敗した本文の自動保存は、今のまま変えない。完成していない本文を保存した場合は、検証を閉じない。\n5. **文言**: 引き取りの通知(対話用と stderr 用)を、完成したレポートが保存されるという意味に直す。`SKILL.md` の保存と印の説明も、新しい動きに合わせる。\n\n## 変える既存要件(verification-report-saving)\n- 「検証のコンテキストのあいだ保存手段を有効にする」\n- 「終わらなかった run は続きを待つ印を残す」\n- 「続きを待つ印はセッションに残り /reload をまたぐ」(要件名はそのまま使う。シナリオ「reload 以外の開始では印を引き取らない」は、引き取るシナリオに置き換える)\nこれ以外の要件は、文言が矛盾する場合だけ変える。\n\n## やらないこと\n- 開始コマンドの認識のしかた(先頭の改行や `~~~text` の扱いを含む)、修正指示の書式の変更\n- `/tree` で移動したとき、別のワークフローを始めたときに検証を閉じる動きの変更\n- 再開後に使うロールやモデル、`spirits_verify_target` の節を出す条件の変更\n- 検証を途中から再開する仕組み、印の有効期限、新しい設定項目\n- 既定の `/opsx-verify`、`/spirits-apply`、保存先の決め方、代替保存先の変更\n- 既に保存された `d-verify` ファイルの整理\n\n## 完了条件\n- deep verify を中断し、同じ画面、または開き直した会話(reload、startup、resume、fork)で続けると、保存手段での保存も、画面に出した完成レポートの自動保存も、元の変更の次の番号に入る。\n- 続きを待つ間に無関係な質問をしても `d-verify` は増えず、その後に完成したレポートは保存される。\n- 完成したレポートを保存した後、開始コマンドとして認識されない形で修正指示を送っても、保存手段は見えず、`d-verify` は増えない。\n- その後に deep verify を開き直すと、次の番号に保存できる。\n- `openspec validate fix-deep-verify-report-window --strict` が exit 0 になる。\n\n## タスクの置き方\n- テストは `verify-report-register.test.ts` の既存の形に足すか置き換える。続きの応答に見出しの無い本文を使っている既存テストは、見出し付きの本文に直す。\n- 実機確認は、fake provider と隔離 HOME で、中断 → 終了 → `spirits --continue` → 続けて保存 → 修正指示を送る、の 1 回だけにする。\n- ブランチ管理、git 操作、archive、sync のタスクは置かない。\n````\n","preamble":"# 意図\n\n"}</script>
+    <script type="module">
+/**
+ * The browser side of an intent edit page: the pure functions that turn what the person edited into the
+ * text `/spirits-intent-apply` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a paste text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over strings and gets strings and
+ * numbers back, which is what keeps the whole form of the wire readable from a test.
+ *
+ * The words and numbers of the wire form — the command's own name, the revision marker's prefix, the line
+ * ceiling, the shortest fence, and the label of the extra-request field — belong to `src/constants.ts`. This
+ * file holds none of them: the page carries them in its embedded data and hands them in, so a rename on the
+ * product side cannot leave a page calling a command nobody registers or writing a marker its command would
+ * not read (d-verify2 W-3). A call that names none of them is a wiring mistake, and it fails here rather
+ * than as a payload nobody can parse.
+ */
+
+/** The caller's wiring, read once: the four words and numbers the payload's form is made of. */
+function wireForm(input) {
+	const command = input.command;
+	const shaPrefix = input.shaPrefix;
+	const fenceMin = input.fenceMin;
+	const extraLabel = input.extraLabel;
+	const missing =
+		typeof command !== "string" || command === "" || typeof shaPrefix !== "string" || shaPrefix === "" || !Number.isFinite(fenceMin) ||
+		typeof extraLabel !== "string" || extraLabel === "";
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal, so say which wiring is
+		// missing instead of leaving a payload that no command reads.
+		throw new TypeError("buildPasteText needs the command name, the marker prefix, the fence floor, and the extra-request label from the caller");
+	}
+	return { command, shaPrefix, fenceMin, extraLabel };
+}
+
+/**
+ * The body of one section, out of whatever the caller holds.
+ *
+ * A section arrives either as its text or as an entry of the page's `{ initial, value }` list, which is
+ * the pair the "has anything changed at all" reading needs. Both readers want the text, and both call
+ * sites read the same shape, so a plain string is accepted too.
+ */
+function bodyOf(section) {
+	if (typeof section === "string") return section;
+	if (section === null || section === undefined) return "";
+	const value = section.value;
+	return typeof value === "string" ? value : "";
+}
+
+/** The text a field holds, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * What a browser hands back for text it was given: the same characters, with every line ending turned into LF.
+ *
+ * A textarea normalises its value the moment one is set, so the field of a page made from a CRLF file
+ * holds LF where the file holds CRLF. `initial` keeps the file's own bytes, and this is what the field
+ * can hold without anyone typing anything (d-verify2 C-3).
+ */
+function fieldForm(value) {
+	return String(value).replace(/\r\n?/gu, "\n");
+}
+
+/**
+ * Count the intent body's lines, the way the intent skill and the review count them.
+ *
+ * A blank line is spacing rather than content, and the request section is not one of the four, so the
+ * caller hands over the four fields only. The ceiling arrives as an argument so the page reads the
+ * product's `INTENT_LINE_LIMIT` rather than a number of its own (design Decision 10).
+ *
+ * Everything else in a field is counted, whatever the line starts with. A field never holds the heading its
+ * section was cut under, so there is no structure left inside a field to leave out — and that is what keeps
+ * this the same count as the intent skill's own ceiling rather than a second rule: the heading that ceiling
+ * excludes is exactly the one a field does not contain. A line that starts with a hash is body: `#123` is an issue reference
+ * somebody wrote, and a shell comment inside a quoted command block is body too, wherever the fence around
+ * it starts and stops. Treating a leading `#` as structure counted a 61-line intent as 60 and then stayed
+ * quiet at the ceiling (d-verify1 C-2, d-verify2 C-2).
+ *
+ * @param {readonly unknown[]} sections the four sections, as text or as `{ value }`
+ * @param {number} limit the ceiling counted against
+ * @returns {{ lines: number, over: boolean }} the total and whether it is over the ceiling
+ */
+export function intentLineCount(sections, limit) {
+	let lines = 0;
+	for (const section of sections ?? []) {
+		for (const line of bodyOf(section).split("\n")) {
+			if (line.trim() === "") continue;
+			lines += 1;
+		}
+	}
+	return { lines, over: lines > limit };
+}
+
+/**
+ * A fence long enough to hold `content`, at least `min` backticks.
+ *
+ * An intent can carry a code fence of its own — a command block, or this file's own form quoted in an
+ * example — and a fence of the same length closes on the line it was meant to protect. So the fence is
+ * one longer than the longest backtick run inside it and never shorter than the floor.
+ *
+ * @param {string} content the text to be enclosed
+ * @param {number} min the shortest fence allowed — the product's `INTENT_FENCE_MIN`, handed in
+ * @returns {string} the backticks of one fence line
+ */
+export function fenceFor(content, min) {
+	if (!Number.isFinite(min)) throw new TypeError("fenceFor needs the shortest fence from the caller");
+	let longest = 0;
+	const runs = String(content ?? "").match(/`+/g);
+	if (runs !== null) {
+		for (const run of runs) longest = run.length > longest ? run.length : longest;
+	}
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/**
+ * One editable section as it stands in a file: the template's heading, then that section's own text.
+ *
+ * Nothing is trimmed. The whitespace around a body belongs to the Markdown it came from — an indented
+ * block is a code block, the spaces at a line's end are part of the line — and a write is meant to change
+ * the fields the person edited and nothing else (d-verify1 C-3). What the section still needs is the line
+ * break under its heading, which {@link breakBefore} supplies for the heading that follows.
+ */
+function sectionText(heading, text) {
+	return `${heading}\n${text}`;
+}
+
+/**
+ * What one field of the page contributes: the text to write, and whether the person touched it.
+ *
+ * A field is untouched when it holds what the page put there, either byte for byte or as the browser
+ * rewrites it on assignment (`{@link fieldForm}`): a page made from a CRLF intent had every field differ
+ * from its own generated body and built a write-back of a file nobody edited, with its line endings
+ * changed (d-verify2 C-3). An untouched field writes `initial`, the disk's bytes, so the normalisation a
+ * browser does for display never reaches the file through a field nobody edited.
+ */
+function readField(section) {
+	const initial = String(section === null || section === undefined ? "" : section.initial ?? "");
+	const value = bodyOf(section);
+	if (value === initial || value === fieldForm(initial)) return { text: initial, edited: false };
+	return { text: value, edited: true };
+}
+
+/** The break a heading needs before it: the newline the text before it did not leave, and no other. */
+function breakBefore(text) {
+	return text === "" || text.endsWith("\n") ? text : `${text}\n`;
+}
+
+/**
+ * The one block a wider scope arrives as: the label, then the extra request inside its own fence.
+ *
+ * The request itself is never edited in the page, so an addition is written *after* it, and the apply
+ * side reads it as the only thing that may follow the section as it stands on disk (design Decision 8).
+ * This fence is sized to the addition alone; the fence around the whole text is sized to everything and
+ * comes out longer, which is what keeps an addition carrying a fence from closing the outer one.
+ */
+function extraRequestBlock(extraRequest, extraLabel, fenceMin) {
+	const extra = String(extraRequest ?? "").replace(/\s+$/u, "");
+	if (extra === "") return "";
+	const fence = fenceFor(extra, fenceMin);
+	return `\n${extraLabel}\n${fence}\n${extra}\n${fence}\n`;
+}
+
+/**
+ * Build the text that carries an edited intent back to `intent.md`.
+ *
+ * With nothing edited there is nothing to write, and saying so is the answer: no text, no command, no
+ * change. Otherwise the text is the command's own payload — the change name on the first line, because
+ * the host cuts the command name off a command line and hands the rest over; the revision marker on the
+ * second, so a page made from an older `intent.md` is refused; then the whole intent of all five
+ * sections inside one fence.
+ *
+ * The headings come from the template the page was generated with, never from the edited values: what a
+ * person edits is a section's body, and the shape of the file is not theirs to change. Everything before
+ * the first heading — the `# Intent` title and whatever the person put under it — is not a field either,
+ * so it comes back as {@link preamble} and is written as the page read it (d-verify1 C-3). A field nobody
+ * touched is written the same way, from its own {@link IntentPasteSection.initial}: the only bytes that
+ * reach the file are the ones a field actually holds after somebody typed in it (d-verify2 C-3).
+ *
+ * @param {{
+ *   changeName: string,
+ *   sha256: string,
+ *   command: string,
+ *   shaPrefix: string,
+ *   sections: readonly { initial: string, value: string }[],
+ *   originalRequest: string,
+ *   extraRequest: string,
+ *   headings: readonly string[],
+ *   limit: number,
+ *   fenceMin: number,
+ *   extraLabel: string,
+ *   preamble?: string,
+ * }} input the page's data and what its fields hold now
+ * @returns {{ kind: "unchanged" } | { kind: "text", text: string }} the payload, or the fact that there is nothing to send
+ */
+export function buildPasteText(input) {
+	const { command, shaPrefix, fenceMin, extraLabel } = wireForm(input);
+	const headings = input.headings ?? [];
+	const extra = trimmed(input.extraRequest ?? "");
+	const fields = (input.sections ?? []).map(readField);
+	if (extra === "" && fields.every((field) => !field.edited)) return { kind: "unchanged" };
+
+	// The document is rebuilt as preamble + (heading, body) × 5, so every byte that is not an edited field
+	// or an addition is the byte the page was generated from. `breakBefore` supplies only the newline a
+	// heading needs when the text before it stopped without one.
+	let whole = typeof input.preamble === "string" ? input.preamble : "";
+	for (let index = 0; index < fields.length; index += 1) {
+		whole = breakBefore(whole) + sectionText(headings[index], fields[index].text);
+	}
+	// The request section keeps the disk's bytes: the heading is the template's, the body is what the page
+	// was generated from, and an addition is appended after it rather than written into it.
+	whole = breakBefore(whole) + `${headings[fields.length]}\n${String(input.originalRequest ?? "")}${extraRequestBlock(extra, extraLabel, fenceMin)}`;
+	const fence = fenceFor(whole, fenceMin);
+	return { kind: "text", text: `/${command} ${input.changeName}\n${shaPrefix}${input.sha256}\n${fence}\n${whole}\n${fence}\n` };
+}
+
+
+const data = JSON.parse(document.getElementById("intent-data").textContent);
+const sections = data.sections.map((_section, index) => document.getElementById("field-" + index));
+const extra = document.getElementById("extra");
+const output = document.getElementById("output");
+
+document.getElementById("request").textContent = data.originalRequest;
+
+// The fields start from the intent the page was made from, so what a person sees is the file they are
+// about to replace, and the "nothing changed" reading has something to compare against (spec
+// 意図編集 HTML の編集欄). The two are not the same text as soon as the intent was written with CRLF:
+// a textarea hands back LF for whatever line ending it is given, so the generated body is kept beside the
+// field and buildPasteText treats the browser's own normalisation as no edit at all (d-verify2 C-3).
+data.sections.forEach((section, index) => {
+	sections[index].value = section.initial;
+});
+
+/** The four editable sections as they stand in the fields now, beside the bodies this page was built from. */
+function current() {
+	return data.sections.map((section, index) => ({ initial: section.initial, value: sections[index].value }));
+}
+
+/** The count line, refreshed on every keystroke: a warning, never a brake (spec 行数の警告). */
+function refresh() {
+	const count = intentLineCount(current(), data.limit);
+	const counter = document.getElementById("counter");
+	counter.textContent = count.lines + " / " + data.limit + " 行" + (count.over ? "（上限を超えています）" : "");
+	counter.className = count.over ? "warn" : "";
+}
+
+for (const field of sections.concat(extra)) field.addEventListener("input", refresh);
+refresh();
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		document.getElementById("status").textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		document.getElementById("status").textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const result = buildPasteText({
+		changeName: data.changeName,
+		command: data.command,
+		shaPrefix: data.shaPrefix,
+		sha256: data.sha256,
+		sections: current(),
+		originalRequest: data.originalRequest,
+		extraRequest: extra.value,
+		headings: data.headings,
+		preamble: data.preamble,
+		limit: data.limit,
+		fenceMin: data.fenceMin,
+		extraLabel: data.extraLabel,
+	});
+	if (result.kind === "unchanged") {
+		output.value = "";
+		document.getElementById("status").textContent = "変更はありません。";
+		return;
+	}
+	output.value = result.text;
+	void copy();
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

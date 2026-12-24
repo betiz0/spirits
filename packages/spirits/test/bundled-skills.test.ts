@@ -555,7 +555,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.18"');
+	expect(content).toContain('version: "1.19"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -602,14 +602,22 @@ test("sprt-opsx-verify-deep body carries the save-always rule, the unverified ve
 	expect(save).toContain("\"Did not finish\" is decided by the host's verdict");
 	expect(save).toContain("`agent_settled` does not read as interrupted");
 	expect(save).toContain("a later run's failure does not raise the mark");
-	// d-verify3 S-1 / S-2: the accepted cost and `/reload` are said in the skill in the same words the
-	// spec, the design, and the README use, so the model reading the skill cannot conclude otherwise.
-	expect(save).toContain("As the price, the answers of unrelated inputs after the mark are saved too");
-	expect(save).toContain("The mark crosses `/reload`");
+	// fix-deep-verify-report-window: the continuation auto-save carries the completed-report condition
+	// (a `### Verdict` heading outside code fences), a completed save closes the deep verification, and
+	// the mark is taken over by any start whose branch's newest record is waiting, not `/reload` only.
+	expect(save).toContain("only when it is a **completed report**");
+	expect(save).toContain("`### Verdict` heading outside code fences");
+	expect(save).toContain("the deep verification closes");
+	expect(save).toContain("Saving again means reopening the verification");
+	expect(save).toContain("The mark is not tied to `/reload`");
+	expect(save).toContain("whatever started the session");
+	expect(save).toContain("only a completed report will be saved");
 	// The announcement of a restored mark rides the input that continues: a notify spoken while the TUI
 	// rebuilds its chat at session start is never drawn (`evidence/tmux/ctrlc3.json` s2).
 	expect(save).toContain("comes out at the continuation input");
-	expect(save).toContain("on the start of a session, on a tree move");
+	// C-1: the mark is lowered and recorded by another workflow and a tree move only. What a session start
+	// discards is the window's memory, and the branch's record carries the waiting across it.
+	expect(save).toContain("The mark is lowered and recorded on an input that starts another workflow and on a tree move");
 	expect(save).toContain("Only when the process dies in the middle of the write does no report remain");
 	expect(save).toContain("Only when neither destination cannot be written");
 	// A failed save is not retried by the model, because spirits files that body at the run's end.

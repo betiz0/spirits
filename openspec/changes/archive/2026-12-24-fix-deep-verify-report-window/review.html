@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — fix-deep-verify-report-window</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — fix-deep-verify-report-window</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># 意図
+
+## Anchor
+
+1. 中断やエラーで止まった深い検証は、会話を開き直しても追加の操作なしで完成したレポートを保存できる。
+2. 完成したレポートが保存されたら深い検証を閉じ、修正の報告や無関係な回答が `d-verify&lt;N&gt;.md` にならない。
+3. 続きの応答は、完成したレポートのときだけ自動保存され、それ以外では印を残す。
+4. 続きを待つ印は、セッション開始の理由で分けず、現在の枝の最新の印で引き取る。
+5. 完成したレポートとは、本文のコードフェンスの外に `### Verdict` の見出しがあるもの。
+
+## In and Out of Scope
+
+### In scope
+
+- 完成したレポートが保存手段または自動保存で書かれ、その run が中断されずに終わったら、深い検証を閉じる（保存手段を外す、対象を外す、印を下ろして記録する）。
+- 印の引き取りを reason で分けず、現在の枝の最新の印が待っている場合に引き取る。引き取り後の動きは今の `/reload` と同じにする。
+- 検証ステップが閉じた後の run では、完成したレポートの本文だけを自動保存し、そうでなければ保存せず印を残す。中断・エラーで終わった続きの run にも同じ条件を使う。
+- 引き取りの通知の文言を、完成したレポートが保存される意味に直す。
+- `SKILL.md` の保存と印の説明を新しい動きに合わせる。
+- `verification-report-saving` の 3 要件（保存手段の有効化のあいだ、終わらなかった run の印、印のセッション記録）だけを変える。
+
+### Out of scope
+
+- 開始コマンドの認識のしかた（先頭の改行や `~~~text` の扱いを含む）、修正指示の書式の変更。
+- `/tree` で移動したとき、別のワークフローを始めたときに検証を閉じる動きの変更。
+- 再開後に使うロールやモデル、`spirits_verify_target` の節を出す条件の変更。
+- 検証を途中から再開する仕組み、印の有効期限、新しい設定項目。
+- 既定の `/opsx-verify`、`/spirits-apply`、保存先の決め方、代替保存先の変更。
+- 既に保存された `d-verify` ファイルの整理。
+- 検証ステップが開いている run の自動保存、保存手段が書き込みに失敗した本文の自動保存の条件付け。
+- 完成していない本文を保存したときの検証の閉じ方（閉じない）。
+
+## Completion Criteria
+
+- deep verify を中断し、同じ画面、または開き直した会話（reload、startup、resume、fork）で続けると、保存手段での保存も、画面に出した完成レポートの自動保存も、元の変更の次の番号に入る。
+- 続きを待つ間に無関係な質問をしても `d-verify` は増えず、その後に完成したレポートは保存される。
+- 完成したレポートを保存した後、開始コマンドとして認識されない形で修正指示を送っても、保存手段は見えず、`d-verify` は増えない。
+- その後に deep verify を開き直すと、次の番号に保存できる。
+- `openspec validate fix-deep-verify-report-window --strict` が exit 0 になる。
+
+## Open Questions
+
+なし。
+
+## Original Request
+
+````markdown
+## 意図
+deep verify(`sprt-opsx-verify-deep`)のレポート保存を、次の 2 点で正しくする。
+- 中断やエラーで止まった検証は、会話を開き直しても、追加の操作なしで完成したレポートを保存できる。
+- 検証が完成した後は、修正の報告や無関係な回答が `d-verify&lt;N&gt;.md` として保存されない。
+
+## 背景(確認済み。既存テストの fake host で再現)
+1. 続きを待つ印(`spirits_verify_continuation`)はセッションに残るが、`verify/register.ts` の `adoptContinuationRecord` は reason が `reload` のときしか読まない。`spirits --continue` / `--session`(startup)、`/resume`、`/fork` では保存手段が出ず、保存は拒否され、通知も出ない。
+2. 続きの run の応答は、内容を問わず完成版として保存される。「どの続きですか?」のような返答でも印が下り、次の run が画面に出した本当のレポートは自動保存されない。
+3. レポートを保存した後も検証は開いたままで、保存手段が見え続ける。修正指示の 1 行目 `/skill:openspec-apply-change …` が開始コマンドとして認識されれば閉じるが、先頭に改行や `~~~text` が付いた、1 行目が落ちた、そのスキルが登録されていない、のどれかなら閉じず、修正の報告が次の `d-verify&lt;N&gt;.md` になる。
+4. 続きの run が保存手段で保存しても、印が下りない。その後 `/reload` して質問すると、その回答が `d-verify&lt;N&gt;.md` になる。
+5. 実例: `openspec/changes/archive/2026-12-22-run-launcher-on-bundled-bun/` の `d-verify2.md`、`4`、`5`、`8`、`10` は修正の報告で、`d-verify6.md` は修正報告の `d-verify4.md` を前回レポートとして再検証している。
+6. 今のスキルが出すレポートには必ず `### Verdict` の見出しがある。定数は `VERIFY_REPORT_HEADING_VERDICT`。
+
+## 用語
+「完成したレポート」は、本文のコードフェンスの外に `### Verdict` の見出しがあるものとする。
+
+## やること
+1. **完成したら閉じる**: 完成したレポートが保存手段または自動保存で書かれ、その run が中断されずに終わったら、深い検証を閉じる。閉じる処理は、別のワークフローを始めたときと同じもの(保存手段を外す、対象を外す、印を下ろして記録する)を使う。run 終端の表示、保存先の通知、失敗の型の記録が済んだ後に閉じる。もう一度保存するには検証を開き直す。
+2. **印の引き取り**: reason で分けず、現在の枝の最新の印が「待っている」なら引き取る。引き取った後の動きは今の `/reload` と同じにする。
+3. **続きの応答の自動保存**: 検証ステップが閉じた後の run では、本文が完成したレポートのときだけ自動保存する。そうでなければ保存せず、印も残す。中断・エラーで終わった続きの run にも同じ条件を使う。
+4. **条件を付けないもの**: 検証ステップが開いている run の自動保存と、保存手段が書き込みに失敗した本文の自動保存は、今のまま変えない。完成していない本文を保存した場合は、検証を閉じない。
+5. **文言**: 引き取りの通知(対話用と stderr 用)を、完成したレポートが保存されるという意味に直す。`SKILL.md` の保存と印の説明も、新しい動きに合わせる。
+
+## 変える既存要件(verification-report-saving)
+- 「検証のコンテキストのあいだ保存手段を有効にする」
+- 「終わらなかった run は続きを待つ印を残す」
+- 「続きを待つ印はセッションに残り /reload をまたぐ」(要件名はそのまま使う。シナリオ「reload 以外の開始では印を引き取らない」は、引き取るシナリオに置き換える)
+これ以外の要件は、文言が矛盾する場合だけ変える。
+
+## やらないこと
+- 開始コマンドの認識のしかた(先頭の改行や `~~~text` の扱いを含む)、修正指示の書式の変更
+- `/tree` で移動したとき、別のワークフローを始めたときに検証を閉じる動きの変更
+- 再開後に使うロールやモデル、`spirits_verify_target` の節を出す条件の変更
+- 検証を途中から再開する仕組み、印の有効期限、新しい設定項目
+- 既定の `/opsx-verify`、`/spirits-apply`、保存先の決め方、代替保存先の変更
+- 既に保存された `d-verify` ファイルの整理
+
+## 完了条件
+- deep verify を中断し、同じ画面、または開き直した会話(reload、startup、resume、fork)で続けると、保存手段での保存も、画面に出した完成レポートの自動保存も、元の変更の次の番号に入る。
+- 続きを待つ間に無関係な質問をしても `d-verify` は増えず、その後に完成したレポートは保存される。
+- 完成したレポートを保存した後、開始コマンドとして認識されない形で修正指示を送っても、保存手段は見えず、`d-verify` は増えない。
+- その後に deep verify を開き直すと、次の番号に保存できる。
+- `openspec validate fix-deep-verify-report-window --strict` が exit 0 になる。
+
+## タスクの置き方
+- テストは `verify-report-register.test.ts` の既存の形に足すか置き換える。続きの応答に見出しの無い本文を使っている既存テストは、見出し付きの本文に直す。
+- 実機確認は、fake provider と隔離 HOME で、中断 → 終了 → `spirits --continue` → 続けて保存 → 修正指示を送る、の 1 回だけにする。
+- ブランチ管理、git 操作、archive、sync のタスクは置かない。
+````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`design.md` Decision 3・Risks、`tasks.md` 2.1</div><div class="fix">既存の host verdict と中断判定を使い、保存した run 自身が正常完了した場合だけ閉じる。保存後に中断・エラーになった場合は完成フラグを持ち越さず、印と次の保存機会を維持する設計・検証に直す。(rule 2)</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`design.md` Decision 2・3、`tasks.md` 1.1・2.1</div><div class="fix">未完成本文の保存成功と検証の完成を区別し、待機中の未完成保存では印と後続の完成版の自動保存機会を消費しないようにする。同一本文の重複防止は維持する。(rule 1)</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`proposal.md` Impact、`tasks.md` 4.1</div><div class="fix">Impact と 4.1 に `bundled-skills.test.ts` の更新を含め、旧挙動の肯定検査を新しい完成条件・印の引き取り・終了条件の肯定検査に置き換える。既存検査を削除するだけにしない。(rule 3)</div></li>
+      <li><code>R-4</code> — Major<div class="where">`specs/verification-report-saving/spec.md` の MODIFIED 3要件</div><div class="fix">各旧規則に適用範囲を明記し、完成済みの正常終了、セッション記録からの再取得、ステップ終了後の応答をそれぞれ区別する。(rule 1)</div></li>
+      <li><code>R-5</code> — Major<div class="where">`proposal.md` Capabilities、`specs/verification-report-saving/spec.md`</div><div class="fix">Original Request が許可した矛盾箇所の修正に限定し、該当2要件を完全な MODIFIED ブロックとして含め、該当 Scenario の本文を完成レポートに限定する。(rule 1)</div></li>
+      <li><code>R-6</code> — Major<div class="where">`tasks.md` 1.2・2.2・3.2・5.3</div><div class="fix">既存の fake host テストに、各開始理由での両保存経路と元の変更の連番、最新の解除記録、フェンス内だけの見出し、無関係な応答後の完成、非コマンドの修正指示、再度開いた後の連番を含める。5.3 は指定どおり実機確認1回にとどめる。(rule 4)</div></li>
+      <li><code>R-7</code> — Major<div class="where">`tasks.md` 1.1・1.2、2.1・2.2、3.1・3.2</div><div class="fix">依存する実装・成功確認タスクを対応するテスト更新タスクの後ろへ移し、各グループ内の番号を振り直す。(rule 4)</div></li>
+      <li><code>R-8</code> — Major<div class="where">`tasks.md` 4.1</div><div class="fix">新しい引き取り・完成条件・閉じの説明が本文に存在することを確認し、R-3 の既存テスト更新と指定済み実機確認で検証する。(rule 4)</div></li>
+      <li><code>R-9</code> — Minor<div class="where">`proposal.md` What Changes</div><div class="fix">完成後の再保存には検証の開き直しが必要になることと、続きの無条件保存を終了することを **BREAKING** と明記する。変更自体は Original Request で承認済み。(rule 1)</div></li>
+      <li><code>R-10</code> — Minor<div class="where">`proposal.md` Impact、`design.md` Context</div><div class="fix">版・依存・設定の変更なしと、通知文言・同梱スキル内容の変更を区別し、該当する既存設計書を参照する。(rule 2)</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- OpenSpec: `2.4.1`
+- Change: `fix-deep-verify-report-window`
+- Schema: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/fix-deep-verify-report-window/`
+- `skip_specs` / `retire_capabilities`: ともに未指定。
+- `openspec/config.yaml`: rules あり。
+- `status --json`: proposal・specs・design・tasks はすべて done。実装タスクは 0/13。
+- `instructions --json`: 4 成果物すべて取得。CLI の instruction・rules を審査基準に使用。
+- `validate --strict`: **exit 1**。
+- `list --json`: アクティブな変更は対象の 1 件のみ。競合する変更なし。
+- 規約正本: `docs/architecture/convention-registry.md`。全9規約と依存許可表を確認。すべて SHALL。
+- 読み取り対象:
+  - change 配下の `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、`specs/verification-report-saving/spec.md`
+  - `openspec/config.yaml`、`openspec/specs/verification-report-saving/spec.md`
+  - `packages/spirits/src/` の `verify/{register,pin,prompt,save,change-root,digest}.ts`、`routing/phase.ts`、`shared/markdown-sections.ts`、`constants.ts`、対象の `SKILL.md`
+  - `packages/spirits/test/verify-report-register.test.ts`、`bundled-skills.test.ts` の関連検査
+  - インストール済み Pi のセッション開始・分岐処理
+- 不在の現行 spec: なし。
+- 既存実装検索: `packages/spirits/src/` で `VERIFY_REPORT_HEADING_VERDICT`、`sections`、`closeWindow`、`adoptContinuationRecord`、`continuationRecordOf`、`modelSaved`、`owesContinuation`、通知関数を検索。テスト配下で既存の保存・印・スキル文言の検査を検索。
+- 更新順: Git 履歴なし。ファイル更新日時では intent → proposal → intent.html → specs・design・tasks（同時刻）。
+
+## validate Result
+
+- **V-1 [WARNING]** `verification-report-saving/spec.md`: MODIFIED「終わらなかった run は続きを待つ印を残す」の要件本文が500文字を超過。実測539文字。
+- **V-2 [ERROR]** MODIFIED「続きを待つ印はセッションに残り /reload をまたぐ」が既存 Scenario「reload 以外の開始では印を引き取らない」を欠落させ、「reload 以外の開始でも印を引き取る」を追加している。現行・変更後とも5 Scenarioだが、既存見出しの欠落により archive が拒否される。
+
+## Intent Comparison
+
+| 比較対象 | 判定 |
+|---|---|
+| Original Request → Anchor | 5項目すべて追跡可能 |
+| Original Request → In scope | 6項目すべて追跡可能 |
+| Original Request → Completion Criteria | 5項目すべて追跡可能 |
+| intent → proposal の What Changes | 4項目すべて追跡可能 |
+| Out of scope との矛盾 | なし |
+
+- needs decision: なし。既存挙動の変更は Original Request が明示的に要求している。
+- Next candidates: なし。
+- Lines: **25/60行**。上限内。
+
+## Seams
+
+None
+
+`SaveWindow` の非公開フィールド追加、既存の `sections`・`closeWindow` の利用、既存イベントハンドラの条件変更は新しい継ぎ目ではない。`verify` → `shared` は `ARCH-SPIRITS-LAYER` の許可方向である。
+
+## Findings
+
+### [R-1] Blocker | C5・D3・E3
+
+- Target: `design.md` Decision 3・Risks、`tasks.md` 2.1
+- Problem: 保存手段で完成版を書いた後に provider エラーで終了すると、未完了の検証を閉じてしまう。
+- Evidence: 「非中断の `agent_settled` では、失敗の型の記録の後にフラグを見て `closeWindow()` を呼ぶ」
+- Compared with: 現行 spec「終わらなかった run を host の verdict で決める」、`verify/register.ts:778-779,830-837,1198,1284`。エラーでも `aborted: false` になり、保存成功済みの `modelSaved` は印の設定も妨げる。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の host verdict と中断判定を使い、保存した run 自身が正常完了した場合だけ閉じる。保存後に中断・エラーになった場合は完成フラグを持ち越さず、印と次の保存機会を維持する設計・検証に直す。(rule 2)
+
+### [R-2] Blocker | C5・D3・E3
+
+- Target: `design.md` Decision 2・3、`tasks.md` 1.1・2.1
+- Problem: 完成していない本文を保存手段で書いた後、窓が開いていても次の完成レポートを自動保存できない。
+- Evidence: 「完成していない本文を保存した場合は閉じない」に対応する保存済み状態の扱いが absent (searched: `modelSaved`, `autoSaved`, `setMark`, `writtenBodies`)。
+- Compared with: `verify/register.ts:747,761,769,1284`。`modelSaved` は窓全体の自動保存を拒否し、正常終了した自動保存は完成判定なしに印を下ろす。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 未完成本文の保存成功と検証の完成を区別し、待機中の未完成保存では印と後続の完成版の自動保存機会を消費しないようにする。同一本文の重複防止は維持する。(rule 1)
+
+### [R-3] Blocker | A5・D3・E3
+
+- Target: `proposal.md` Impact、`tasks.md` 4.1
+- Problem: スキルの旧挙動を要求する既存テストが残り、新しい説明に直すとテストスイートが失敗する。
+- Evidence: `packages/spirits/test/bundled-skills.test.ts:607` の `As the price, the answers of unrelated inputs after the mark are saved too`。
+- Compared with: `design.md` Decision 5、`tasks.md` 4.1。テスト変更対象は `verify-report-register.test.ts` だけになっている。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Impact と 4.1 に `bundled-skills.test.ts` の更新を含め、旧挙動の肯定検査を新しい完成条件・印の引き取り・終了条件の肯定検査に置き換える。既存検査を削除するだけにしない。(rule 3)
+
+### [R-4] Major | B5・E3
+
+- Target: `specs/verification-report-saving/spec.md` の MODIFIED 3要件
+- Problem: 旧規則を無条件で残したため、新しい終了条件・引き取り条件と要件本文が矛盾する。
+- Evidence: 「run の settle・空応答・中断・検証ステップの終了は有効な状態を閉じない」「セッションの開始……で失われる」「run 終端に記録した応答は保存しなければならない」
+- Compared with: 同じ delta の完成時の閉じ、開始理由に依存しない引き取り、再中断時の完成条件。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 各旧規則に適用範囲を明記し、完成済みの正常終了、セッション記録からの再取得、ステップ終了後の応答をそれぞれ区別する。(rule 1)
+
+### [R-5] Major | B5・B6・E3
+
+- Target: `proposal.md` Capabilities、`specs/verification-report-saving/spec.md`
+- Problem: 現行 spec の変更対象外の Scenario に、続きの応答を無条件で保存する約束が残る。
+- Evidence: 「同じ検証の次の run が本文を返して settle した」「別のワークフローを開始しない入力に対する run が本文を返して終わった」
+- Compared with: 現行 spec「自動保存する本数を run と検証の窓で数える」「終わらなかった run を host の verdict で決める」の完成版保存 Scenario。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Original Request が許可した矛盾箇所の修正に限定し、該当2要件を完全な MODIFIED ブロックとして含め、該当 Scenario の本文を完成レポートに限定する。(rule 1)
+
+### [R-6] Major | B5・D3
+
+- Target: `tasks.md` 1.2・2.2・3.2・5.3
+- Problem: 完了条件を実際の保存経路で確認するタスクが不足している。
+- Evidence: 3.2 は「印が引き取られ保存手段が有効になる」まで。以下の確認が absent (searched: フェンス内、最新記録、再度開く、次の番号、認識されない修正指示)。
+- Compared with: `intent.md` Completion Criteria、`design.md` Decisions 1〜4。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の fake host テストに、各開始理由での両保存経路と元の変更の連番、最新の解除記録、フェンス内だけの見出し、無関係な応答後の完成、非コマンドの修正指示、再度開いた後の連番を含める。5.3 は指定どおり実機確認1回にとどめる。(rule 4)
+
+### [R-7] Major | D2・D6
+
+- Target: `tasks.md` 1.1・1.2、2.1・2.2、3.1・3.2
+- Problem: 実装タスクの完了判定が、後続タスクで更新する旧仕様のテストに依存している。
+- Evidence: 1.1 は `-t "continuation"`、3.1 は `-t "reload"` の成功を要求する。既存テストは再中断時の見出しなし本文の保存と、resume での引き取り拒否を要求する。
+- Compared with: `verify-report-register.test.ts:1304-1326,1549-1575`。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 依存する実装・成功確認タスクを対応するテスト更新タスクの後ろへ移し、各グループ内の番号を振り直す。(rule 4)
+
+### [R-8] Major | D2
+
+- Target: `tasks.md` 4.1
+- Problem: 旧文言が消えたことだけでは、新しい保存規則がモデルに伝わることを確認できない。
+- Evidence: `rg -n "not taken over on a start other than" ...` がヒットしない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 新しい引き取り・完成条件・閉じの説明が本文に存在することを確認し、R-3 の既存テスト更新と指定済み実機確認で検証する。(rule 4)
+
+### [R-9] Minor | A3
+
+- Target: `proposal.md` What Changes
+- Problem: 既存の保存可能期間と自動保存対象を変更するが、互換性変更の表示がない。
+- Evidence: absent (searched: `BREAKING`)。
+- Compared with: 現行 spec の保存手段の継続と、無条件の続きの保存。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 完成後の再保存には検証の開き直しが必要になることと、続きの無条件保存を終了することを **BREAKING** と明記する。変更自体は Original Request で承認済み。(rule 1)
+
+### [R-10] Minor | A5・C2
+
+- Target: `proposal.md` Impact、`design.md` Context
+- Problem: 変更対象の通知文言と同梱スキルがあるのに配布物への影響を「なし」とし、config が求める設計の一次根拠も示していない。
+- Evidence: 「固定値・配布物への影響: なし」、absent (searched: `docs/spirits-design.md`, `docs/spirits-m`)。
+- Compared with: `openspec/config.yaml` の proposal・design rules。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 版・依存・設定の変更なしと、通知文言・同梱スキル内容の変更を区別し、該当する既存設計書を参照する。(rule 2)
+
+## Findings Not Counted
+
+なし。
+
+## User Decisions
+
+None
+
+## Viewpoint Check
+
+指摘なしの観点:
+
+- **A:** A1、A2、A4、A6
+- **B:** B1、B2、B3、B4、B7、B8、B9、B10、B11、B12、B13
+- **C:** C1、C3、C4
+- **D:** D1、D4、D5、D7
+- **E:** E1、E2
+- **F:** F1、F2、F3、F4、F5、F6
+
+B6 の既存 Scenario 見出し欠落は V-2 に記録した。新しい継ぎ目、計画された処理の重複、規約違反はない。
+
+## Summary
+
+- Blocker: **3件 — R-1、R-2、R-3**
+- Major: 5件
+- Minor: 2件
+- Findings Not Counted: 0件
+- needs decision: なし
+- Seams: 0件
+- validate: **exit 1**（ERROR 1件、WARNING 1件）
+- **Implementation start: NO**
+- Unconfirmed items: 実装・テスト・実機確認は読み取り専用レビューのため未実施。CLI 基準の取得漏れ、競合未確認の INFO はない。
+
+特に、完成判定の追加だけでは不十分である。既存の `modelSaved` と `autoSaved` が窓全体の保存可否を決めているため、未完成保存や保存後エラーからの継続を設計で解決する必要がある。
+
+## Fix Instructions
+
+~~~text
+/opsx-update fix-deep-verify-report-window
+レビュー指摘のうち以下だけを変更成果物に反映する。記載のない変更は行わない。intent.md は変更しない。
+
+## Fix artifacts
+
+- [R-1] design.md Decision 3・Risks、tasks.md 2.1: 保存後の provider エラーでも aborted:false になる。既存の host verdict と中断判定を使い、保存した run 自身が正常完了した場合だけ閉じる。保存後の中断・エラーでは完成フラグを持ち越さず、印と次の保存機会を維持する設計・検証にする。(rule 2)
+- [R-2] design.md Decisions 2・3、tasks.md 1.1・2.1: modelSaved・autoSaved・setMark の既存条件を考慮し、未完成本文の保存成功と検証の完成を区別する。待機中の未完成保存では印と後続の完成版の自動保存機会を消費しない。同一本文の重複防止は維持する。(rule 1)
+- [R-3] proposal.md Impact、tasks.md 4.1: packages/spirits/test/bundled-skills.test.ts の旧挙動を要求する検査を、新しい完成条件・印の引き取り・終了条件の肯定検査へ置き換える作業を含める。検査を削除するだけにしない。(rule 3)
+- [R-4] specs/verification-report-saving/spec.md: settle では閉じない、セッション開始で印が消える、中断応答を保存するという旧規則の適用範囲を明記し、新しい完成条件・再取得・再中断時の条件と整合させる。(rule 1)
+- [R-5] proposal.md Capabilities、specs/verification-report-saving/spec.md: Original Request が許可した矛盾箇所だけを修正する。「自動保存する本数を run と検証の窓で数える」「終わらなかった run を host の verdict で決める」を既存 Scenario を欠落させない完全な MODIFIED とし、続きの保存を期待する該当 Scenario の本文を完成レポートに限定する。(rule 1)
+- [R-6] tasks.md 1.2・2.2・3.2・5.3: 既存 fake host テストで、各開始理由での保存手段と自動保存の両経路、元の変更の連番、最新の解除記録、フェンス内だけの見出し、無関係な応答後の完成、非コマンドの修正指示、検証を再度開いた後の連番を確認する。実機確認は指定の1回だけにする。(rule 4)
+- [R-7] tasks.md 1.1・1.2、2.1・2.2、3.1・3.2: 依存する実装・成功確認タスクを対応するテスト更新タスクの後ろへ移し、各グループ内の番号を振り直す。(rule 4)
+- [R-8] tasks.md 4.1: 旧文言の不在だけでなく、新しい引き取り・完成条件・閉じの説明が本文にあることを確認する。R-3 の既存テスト更新と指定済み実機確認で検証する。(rule 4)
+- [R-9] proposal.md What Changes: 完成後の再保存に検証の開き直しが必要になることと、続きの無条件保存を終了することを **BREAKING** と明記する。(rule 1)
+- [R-10] proposal.md Impact、design.md Context: 版・依存・設定の変更なしと通知文言・同梱スキル内容の変更を区別する。該当する既存設計書を参照する。(rule 2)
+- [V-1] 「終わらなかった run は続きを待つ印を残す」の要件本文が539文字。既存の意味と Scenario を保ち、重複説明を整理して500文字以内にする。
+- [V-2] 「続きを待つ印はセッションに残り /reload をまたぐ」の既存 Scenario 見出し「reload 以外の開始では印を引き取らない」が欠落している。既存見出しを保持し、現在の枝に待機記録がない場合は引き取らない Scenario に限定する。待機記録がある場合の新しい引き取り Scenario も残す。旧来の reason による拒否は復活させない。
+
+## When done
+
+- スコープ基準は intent.md とする。基準から届かない機能を加えず、次候補として報告する。
+- openspec validate fix-deep-verify-report-window --strict を実行し、指摘ごとの変更ファイルと結果を報告する。
+- git 操作、openspec archive、openspec sync は実行しない。
+~~~</pre>
+    <script type="application/json" id="review-data">{"changeName":"fix-deep-verify-report-window","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`design.md` Decision 3・Risks、`tasks.md` 2.1","direction":"既存の host verdict と中断判定を使い、保存した run 自身が正常完了した場合だけ閉じる。保存後に中断・エラーになった場合は完成フラグを持ち越さず、印と次の保存機会を維持する設計・検証に直す。(rule 2)"},{"id":"R-2","severity":"Blocker","target":"`design.md` Decision 2・3、`tasks.md` 1.1・2.1","direction":"未完成本文の保存成功と検証の完成を区別し、待機中の未完成保存では印と後続の完成版の自動保存機会を消費しないようにする。同一本文の重複防止は維持する。(rule 1)"},{"id":"R-3","severity":"Blocker","target":"`proposal.md` Impact、`tasks.md` 4.1","direction":"Impact と 4.1 に `bundled-skills.test.ts` の更新を含め、旧挙動の肯定検査を新しい完成条件・印の引き取り・終了条件の肯定検査に置き換える。既存検査を削除するだけにしない。(rule 3)"},{"id":"R-4","severity":"Major","target":"`specs/verification-report-saving/spec.md` の MODIFIED 3要件","direction":"各旧規則に適用範囲を明記し、完成済みの正常終了、セッション記録からの再取得、ステップ終了後の応答をそれぞれ区別する。(rule 1)"},{"id":"R-5","severity":"Major","target":"`proposal.md` Capabilities、`specs/verification-report-saving/spec.md`","direction":"Original Request が許可した矛盾箇所の修正に限定し、該当2要件を完全な MODIFIED ブロックとして含め、該当 Scenario の本文を完成レポートに限定する。(rule 1)"},{"id":"R-6","severity":"Major","target":"`tasks.md` 1.2・2.2・3.2・5.3","direction":"既存の fake host テストに、各開始理由での両保存経路と元の変更の連番、最新の解除記録、フェンス内だけの見出し、無関係な応答後の完成、非コマンドの修正指示、再度開いた後の連番を含める。5.3 は指定どおり実機確認1回にとどめる。(rule 4)"},{"id":"R-7","severity":"Major","target":"`tasks.md` 1.1・1.2、2.1・2.2、3.1・3.2","direction":"依存する実装・成功確認タスクを対応するテスト更新タスクの後ろへ移し、各グループ内の番号を振り直す。(rule 4)"},{"id":"R-8","severity":"Major","target":"`tasks.md` 4.1","direction":"新しい引き取り・完成条件・閉じの説明が本文に存在することを確認し、R-3 の既存テスト更新と指定済み実機確認で検証する。(rule 4)"},{"id":"R-9","severity":"Minor","target":"`proposal.md` What Changes","direction":"完成後の再保存には検証の開き直しが必要になることと、続きの無条件保存を終了することを **BREAKING** と明記する。変更自体は Original Request で承認済み。(rule 1)"},{"id":"R-10","severity":"Minor","target":"`proposal.md` Impact、`design.md` Context","direction":"版・依存・設定の変更なしと、通知文言・同梱スキル内容の変更を区別し、該当する既存設計書を参照する。(rule 2)"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

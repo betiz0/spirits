@@ -4,11 +4,12 @@
  * The routing layer owns the step; this file registers after it, so the assertions here are exactly
  * the ordering the verify header claims: the `input` handler reads the step the routing just updated,
  * and `agent_settled` sees a closed step for the non-continuing deep verification (abort included).
- * The window is no longer that step: it is opened by a verification's starting input and closed only
- * by an input that starts another workflow, a session start, or a tree move, so the deep
- * verification's settle, abort, and empty answer all leave the save tool visible and callable, while
- * the pin still moves only while its step is open (spec `verification-report-saving` /
- * 検証のコンテキストのあいだ保存手段を有効にする, 検証対象は入力から固定し).
+ * The window is no longer that step: it is opened by a verification's starting input and closed by an
+ * input that starts another workflow, a session start, a tree move, and the settle of a run the host called
+ * completed that wrote a finished report. The deep verification's ordinary settle, abort, exhausted retry,
+ * and empty answer therefore leave the save tool visible and callable — as does a save that landed in such
+ * a run, whose mark keeps the continuation owed — while the pin still moves only while its step is open
+ * (spec `verification-report-saving` / 検証のコンテキストのあいだ保存手段を有効にする, 検証対象は入力から固定し).
  */
 
 import { expect, test } from "bun:test";
@@ -29,7 +30,7 @@ import {
 import { parseCommandInput } from "../src/routing/phase.ts";
 import { registerDualModelRouting } from "../src/routing/register.ts";
 import { registerVerifyReportSaving } from "../src/verify/register.ts";
-import type { ChangeNameList, ChangeRootResolver } from "../src/verify/change-root.ts";
+import type { ChangeNameList, ChangeRootResolver, ProjectRootReader } from "../src/verify/change-root.ts";
 import {
 	assistantMessage,
 	asExtensionApi,
@@ -71,6 +72,8 @@ async function setup(
 		reportFallbackRoot?: () => string;
 		/** The entries `ctx.sessionManager.getBranch()` reports, for a runtime that came back into a session. */
 		branch?: readonly SessionEntry[];
+		/** Where the project root is, for the failure-pattern record of a closing settle. */
+		projectRoot?: ProjectRootReader;
 	} = {},
 ): Promise<Setup & { dispose(): Promise<void> }> {
 	const dir = await mkdtemp(join(tmpdir(), "spirits-verify-register-"));
@@ -84,6 +87,7 @@ async function setup(
 		listChangeNames: overrides.listChangeNames ?? (async () => ({ kind: "ok", names: ["alpha", "beta"] })),
 		resolveChangeRoot: overrides.resolveChangeRoot ?? (async () => ({ kind: "ok", changeRoot: dir })),
 		reportFallbackRoot: overrides.reportFallbackRoot,
+		...(overrides.projectRoot === undefined ? {} : { projectRoot: overrides.projectRoot }),
 		writeStderr: (line) => void stderrLines.push(line),
 	});
 	// The starters have to be commands pi would really expand (routing phase, design Decision 9).
@@ -1263,11 +1267,11 @@ test("the run that continues an interrupted deep verification files its complete
 		// A plain input, starting no workflow: the window is still the deep verification's, and its
 		// answer is the report the interrupted run never finished.
 		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "# Completed\n\n- verdict: PASS" })]);
+		await runEnded(s, [answer({ type: "text", text: "# Completed\n\n### Verdict\n\n- verdict: PASS" })]);
 		const boundary = await settleBoundary(s);
 
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
-		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe("# Completed\n\n- verdict: PASS");
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe("# Completed\n\n### Verdict\n\n- verdict: PASS");
 		// The continuation is a save like any other: its destination is said, it buys no nudge, and the
 		// verification is never called unsaved afterwards.
 		expect(s.notices.filter((line) => line.includes(join(s.dir, "d-verify2.md")))).toHaveLength(1);
@@ -1289,18 +1293,21 @@ test("a deep verification interrupted with no answer is filed by the run that co
 		expect((await readdir(s.dir)).sort()).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "# Completed after an empty stop" })]);
+		await runEnded(s, [answer({ type: "text", text: "# Completed after an empty stop\n\n### Verdict\n\n- verdict: PASS" })]);
 		await settleBoundary(s);
 
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
-		expect(await Bun.file(join(s.dir, "d-verify1.md")).text()).toBe("# Completed after an empty stop");
+		expect(await Bun.file(join(s.dir, "d-verify1.md")).text()).toBe(
+			"# Completed after an empty stop\n\n### Verdict\n\n- verdict: PASS",
+		);
 	} finally {
 		await s.dispose();
 	}
 });
 
 // A continuation the user stops again is still a stopped deep run: its own answer is filed and the mark
-// stays up, so a third run is expected as well.
+// stays up, so a third run is expected as well. Both continuation bodies carry the verdict heading, which
+// is what a closed-step write now demands (fix-deep-verify-report-window task 1.2).
 test("a continuation that is itself interrupted keeps the window waiting for the next run", async () => {
 	const s = await setup();
 	try {
@@ -1309,18 +1316,622 @@ test("a continuation that is itself interrupted keeps the window waiting for the
 		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
 
 		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "second partial" })]);
+		await runEnded(s, [
+			answer({ type: "text", text: "# Second partial\n\n### Verdict\n\n- verdict: unknown (stopped)" }),
+		]);
 		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
 
 		await s.pi.fire("input", makeInputEvent("そして完了させて"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "the finished report" })]);
+		await runEnded(s, [answer({ type: "text", text: "# The finished report\n\n### Verdict\n\n- verdict: PASS" })]);
 		await settleBoundary(s);
 
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md", "d-verify3.md"]);
-		expect(await Bun.file(join(s.dir, "d-verify3.md")).text()).toBe("the finished report");
+		expect(await Bun.file(join(s.dir, "d-verify3.md")).text()).toBe(
+			"# The finished report\n\n### Verdict\n\n- verdict: PASS",
+		);
 	} finally {
 		await s.dispose();
+	}
+});
+
+// Spec `verification-report-saving` / 終わらなかった run は続きを待つ印を残す, シナリオ
+// 「印の立ったあとの無関係な回答は保存しない」 (fix-deep-verify-report-window task 1.2): the continuation's
+// auto-save is conditioned on the body being a finished report — the `### Verdict` heading **outside** a
+// fenced block. An answer without it is nobody's report: nothing is written, and the mark keeps waiting.
+test("continuation: an unrelated answer is not filed and the mark keeps waiting", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		// The step is closed and the mark is up. This answer quotes a verdict heading inside a fence only:
+		// a finished report carries the heading outside a fence, so this stays an unrelated answer.
+		await s.pi.fire("input", makeInputEvent("register.ts って何をしますか？"), s.ctx);
+		await runEnded(s, [
+			answer({
+				type: "text",
+				text: "レポートはこういう形ですね。\n\n```md\n### Verdict\n\n- verdict: PASS\n```\n\n以上です。",
+			}),
+		]);
+		const boundary = await settleBoundary(s);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		// The mark stands: the newest continuation record still waits, so a later finished report filed as
+		// the next number is not yet refused, and nothing about this answer was announced.
+		const records = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((records.at(-1)?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+		expect(s.notices.filter((line) => line.includes("d-verify2.md"))).toEqual([]);
+		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNSAVED_NOTICE))).toEqual([]);
+		expect(boundary.filter((result) => result !== undefined)).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The other half of the same condition (task 1.2): the finished report **is** filed, as the next number,
+// and filing it answers the mark — recorded, so no later runtime takes an answered mark back.
+test("continuation: a finished report is filed next and lowers the mark", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		const finished = "# Completed\n\n### Verdict\n\n- verdict: PASS";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		const records = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((records.at(-1)?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(false);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// Task 1.3: the completion condition is a gate on the closed-step **answer** only. A body the model's own
+// save refused is filed whatever its shape — here after the step closed and with the mark up, where the
+// answer alone would have been refused — because the verification is owed that report either way
+// (design Decision 2 of fix-deep-verify-report-window, design Decision 15 of the saving change).
+test("the auto-save of a refused body is not conditioned on the verdict heading", async () => {
+	const fallback = await mkdtemp(join(tmpdir(), "spirits-verify-refused-body-heading-"));
+	// The interrupted run's auto-save lands in the change; every later write through the change is refused.
+	let resolutions = 0;
+	const s = await setup("tui", {
+		resolveChangeRoot: async () =>
+			++resolutions === 1 ? { kind: "ok", changeRoot: s.dir } : { kind: "error", reason: "the change went away" },
+		reportFallbackRoot: () => fallback,
+	});
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		// The step is closed and the mark is up. The model tries its own save and loses it: the refused
+		// body carries no `### Verdict`, and it is filed anyway.
+		await s.pi.fire("input", makeInputEvent("そのレポートを保存して"), s.ctx);
+		expect((await saveThrough(s, "the report body the model could not save")).isError).toBe(true);
+		await runEnded(s, [answer({ type: "text", text: "保存に失敗しました。" })]);
+		await settleBoundary(s);
+
+		expect(await Bun.file(join(fallback, "beta", "d-verify1.md")).text()).toBe(
+			"the report body the model could not save",
+		);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		// fix-deep-verify-report-window C-2: that unfinished filing spent neither the mark nor the
+		// continuation's write. The finished report that follows still takes its number — the fallback's here,
+		// the change still refusing — and answers the mark.
+		await s.pi.fire("input", makeInputEvent("完成版を続けて"), s.ctx);
+		const finished = "# Completed\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect(await Bun.file(join(fallback, "beta", "d-verify2.md")).text()).toBe(finished);
+		const answered = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((answered.at(-1)?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(false);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+		await rm(fallback, { recursive: true, force: true });
+	}
+});
+
+// The other unfinished route (C-2): a draft the model saved **successfully** while the mark stands. It
+// takes a number and leaves the mark, the open window, and the finished report's own write intact — the
+// save tool's success answers only the save, never the verification.
+test("completed: an unfinished save while the mark stands keeps the continuation's write", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		await s.pi.fire("input", makeInputEvent("まず草稿を保存して"), s.ctx);
+		expect((await saveThrough(s, "draft: still working")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "草稿を保存しました。" })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		const standing = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((standing.at(-1)?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+
+		await s.pi.fire("input", makeInputEvent("完成版を続けて"), s.ctx);
+		const finished = "# Completed\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md", "d-verify3.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify3.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// fix-deep-verify-report-window C-2 (d-verify2): while the mark stands, the run that saved its own
+// finished report through the tool must not file that same text again from its answer — the explicit
+// save's suppression of the answer's auto-save is that run's own, so the same-text answer grows the
+// series by exactly the tool's file.
+test("completed: a run's own tool save is not filed again from its answer while the mark stands", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		const finished = "# Completed through the tool\n\n### Verdict\n\n- verdict: PASS\n";
+		await s.pi.fire("input", makeInputEvent("完成版を保存して"), s.ctx);
+		expect((await saveThrough(s, finished)).isError).toBeUndefined();
+		// The run answers with the same text it just saved: no second file, and the completed verdict
+		// closes the verification.
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// fix-deep-verify-report-window d-verify3 C-2: the host ends each automatic retry with its own
+// `agent_end` before the run settles, so a save the run made must keep suppressing the answer's auto-save
+// across those ends. The suppression ends with the run, not with its first end event: after the run settles
+// the next run's same-text answer still takes its number.
+test("completed: an automatic retry does not file the run's own tool save, and the next run saves", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		const finished = "# Completed through the tool\n\n### Verdict\n\n- verdict: PASS\n";
+		await s.pi.fire("input", makeInputEvent("完成版を保存して"), s.ctx);
+		expect((await saveThrough(s, finished)).isError).toBeUndefined();
+
+		// The run's attempt ends on a retryable error and the host retries it before the run settles. Both
+		// `agent_end`s belong to the run that saved, so neither files the answer again.
+		await runEnded(s, [answerEnding("error", { type: "text", text: finished })]);
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+
+		// The run is stopped before its settle, so the mark stands and the window stays open. The next run
+		// does not carry this run's suppression: its same-text answer takes the next number.
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md", "d-verify3.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify3.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The suppression does not carry over (C-2): an interrupted run's own save leaves the mark standing, and
+// the next run's answer — even the **same text** — files exactly one more report, because the earlier
+// save belongs to the run that made it. Later runs' saves are never blocked.
+test("completed: a later run files the same finished text once more while the mark stands", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Partial\n\n- verdict: unknown (stopped)" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		const finished = "# Completed through the tool, stopped after\n\n### Verdict\n\n- verdict: PASS\n";
+		await s.pi.fire("input", makeInputEvent("完成版を保存して"), s.ctx);
+		expect((await saveThrough(s, finished)).isError).toBeUndefined();
+		// The same-text answer is not filed a second time in this run, and the stop keeps the mark up.
+		await runEnded(s, [answerEnding("aborted", { type: "text", text: finished })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+		// A later run answers with the same text: the earlier run's save does not suppress it, and the
+		// series grows by exactly one more report.
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md", "d-verify3.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify3.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// fix-deep-verify-report-window task 2.2, spec `verification-report-saving` /
+// 検証のコンテキストのあいだ保存手段を有効にする, シナリオ「完成したレポートが保存されると閉じる」: a finished
+// report written through the save tool closes the verification at the settle of the run that saved it.
+// A correction the model cannot read as a starting command then finds no save tool, files nothing, and
+// grows no `d-verify` series.
+test("completed: a report saved through the tool closes the verification at the run's settle", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "# Report\n\n### Verdict\n\n- verdict: PASS\n")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "検証を報告します。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+		// The correction is no starting command: the tool is gone, its answer files nothing, and a save
+		// attempt refuses.
+		await s.pi.fire("input", makeInputEvent("C-1 を直しました。再検証してください。"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Re-report\n\n### Verdict\n\n- verdict: PASS\n" })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect((await saveThrough(s, "a correction report")).isError).toBe(true);
+		expect(s.notices.filter((line) => line.includes("d-verify2.md"))).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The auto-save's finished write closes the same way (task 2.2): the unrelated answers that follow save
+// nothing, and reopening the deep verification is a fresh context whose report takes the next number
+// (完了条件「その後に deep verify を開き直すと、次の番号に保存できる」).
+test("completed: an auto-saved report closes the verification and later answers add no file", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		const finished = "# Completed\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify1.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+		// An unrelated question about the report: nothing is filed.
+		await s.pi.fire("input", makeInputEvent("d-verify1 の C-1 は？"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "register.ts の閉じ順の件です。" })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		// Reopening the verification is a new context: its report takes the next number and closes again.
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# Re-verification\n\n### Verdict\n\n- verdict: PASS\n" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The other half of シナリオ「完成していない本文の保存では閉じない」: a body without the verdict heading
+// leaves the window open, and the finished report that follows still takes the series' next number and
+// then closes it.
+test("completed: saving an unfinished body leaves the verification open", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "a draft with no verdict heading")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "まだ途中です。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		await s.pi.fire("input", makeInputEvent("完成版を保存して"), s.ctx);
+		expect((await saveThrough(s, "# Completed\n\n### Verdict\n\n- verdict: PASS\n")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "保存しました。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// A saved report does not close a run the host stopped (spec WHEN「その run が中断されずに終わる」): the
+// window stays open and its tool stays visible, so the continuation still has its save route.
+test("completed: an interrupted run does not close the verification on a saved report", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "# Report\n\n### Verdict\n\n- verdict: PASS\n")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("aborted", { type: "text", text: "途中まで。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// fix-deep-verify-report-window C-1: a save that landed is not the verification finishing. The stopped run
+// leaves its version **and** the mark, so the same screen still owes the report to the run that finishes —
+// the save tool's success does not spend the continuation's auto-save (spec 終わらなかった run は続きを待つ
+// 印を残す, 完了条件「同じ画面で続けると次の番号に入る」).
+test("completed: an interrupted run's save raises the mark and its continuation is still filed", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "# Report\n\n### Verdict\n\n- verdict: FAIL\n")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("aborted", { type: "text", text: "途中で止まりました。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+
+		// The save succeeded and the mark still went up: the run did not finish, so its file is a version.
+		const raised = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect(raised).toHaveLength(1);
+		expect((raised[0]?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+
+		// The same screen: the continuation's finished report takes the next number, and the run the host
+		// completed closes the verification.
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		const finished = "# Completed after the stop\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// fix-deep-verify-report-window C-1 (d-verify2): the mark follows the run's unfinished verdict, not the
+// window's save history. When the **first** save was an unfinished draft and the run was then stopped,
+// the waiting mark still goes up, and the same screen files the finished continuation as the next number.
+test("completed: an interrupted draft save raises the mark and its continuation is filed", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "draft: still working")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("aborted", { type: "text", text: "途中で止まりました。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+
+		// The draft on disk did not stop the waiting from starting: the run did not finish, so it owes
+		// its finished successor, and the draft's own answer is not filed a second time.
+		const raised = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect(raised).toHaveLength(1);
+		expect((raised[0]?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+		// The same screen: the finished continuation takes the next number, and the completed run closes.
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		const finished = "# Completed after the draft stop\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The same fact across a restart: the record the interrupted save left is what the new runtime takes back,
+// so the report the user finishes reaches the same change's next number (C-1, 完了条件「開き直した会話で
+// 続けると次の番号に入る」).
+test("completed: a restarted runtime files the continuation of an interrupted save", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "# Report\n\n### Verdict\n\n- verdict: FAIL\n")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("aborted", { type: "text", text: "止まりました。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		const record = s.pi.entries.find((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((record?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+
+		const s2 = await setup("tui", {
+			branch: [customEntry(VERIFY_CONTINUATION_ENTRY_TYPE, record?.data, nextEntryId())],
+			resolveChangeRoot: async () => ({ kind: "ok", changeRoot: s.dir }),
+		});
+		try {
+			await s2.pi.fire("session_start", { type: "session_start", reason: "startup" }, s2.ctx);
+			expect(s2.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+			await s2.pi.fire("input", makeInputEvent("続けて"), s2.ctx);
+			const finished = "# Completed after the restart\n\n### Verdict\n\n- verdict: PASS\n";
+			await runEnded(s2, [answer({ type: "text", text: finished })]);
+			await settleBoundary(s2);
+			await s2.pi.fire("agent_settled", makeSettledEvent(false), s2.ctx);
+
+			expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+			expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		} finally {
+			await s2.dispose();
+		}
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The same first draft across a restart: the record the interrupted draft run left is what the new
+// runtime takes back, so the finished continuation reaches the same change's next number
+// (fix-deep-verify-report-window C-1, 完了条件「開き直した会話で続けると次の番号に入る」).
+test("completed: a restarted runtime files the continuation of an interrupted draft save", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "draft: partial work")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("aborted", { type: "text", text: "止まりました。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+		const record = s.pi.entries.find((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((record?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+
+		const s2 = await setup("tui", {
+			branch: [customEntry(VERIFY_CONTINUATION_ENTRY_TYPE, record?.data, nextEntryId())],
+			resolveChangeRoot: async () => ({ kind: "ok", changeRoot: s.dir }),
+		});
+		try {
+			await s2.pi.fire("session_start", { type: "session_start", reason: "startup" }, s2.ctx);
+			expect(s2.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+			await s2.pi.fire("input", makeInputEvent("続けて"), s2.ctx);
+			const finished = "# Completed after the restarted draft\n\n### Verdict\n\n- verdict: PASS\n";
+			await runEnded(s2, [answer({ type: "text", text: finished })]);
+			await settleBoundary(s2);
+			await s2.pi.fire("agent_settled", makeSettledEvent(false), s2.ctx);
+
+			expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+			expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		} finally {
+			await s2.dispose();
+		}
+	} finally {
+		await s.dispose();
+	}
+});
+
+// A run the host left on an exhausted provider retry is a second way to end without finishing: its save
+// does not close the window either, and the mark it raises carries the continuation (C-1, spec
+// 終わらなかった run を host の verdict で決める).
+test("completed: a run that ended on an error keeps a saved report's continuation waiting", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "# Report\n\n### Verdict\n\n- verdict: FAIL\n")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("error", { type: "text", text: "自動リトライが尽きました。" })]);
+		await settleBoundary(s, "error");
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		const records = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((records.at(-1)?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		const finished = "# Completed after the failed retry\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The same draft behind the other unfinished ending: an errored run raises the mark whatever the draft
+// save landed, and the continuation after it takes the next number (fix-deep-verify-report-window C-1,
+// spec 終わらなかった run は続きを待つ印を残す).
+test("completed: a draft-saved run that ended on an error raises the mark and continues next", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		expect((await saveThrough(s, "draft: before the failure")).isError).toBeUndefined();
+		await runEnded(s, [answerEnding("error", { type: "text", text: "自動リトライが尽きました。" })]);
+		await settleBoundary(s, "error");
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(s.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		const records = s.pi.entries.filter((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+		expect((records.at(-1)?.data as { awaitingContinuation?: boolean }).awaitingContinuation).toBe(true);
+
+		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
+		const finished = "# Completed after the draft's failed retry\n\n### Verdict\n\n- verdict: PASS\n";
+		await runEnded(s, [answer({ type: "text", text: finished })]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(finished);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The close runs **after** the failure-pattern record (task 2.1, spec「閉じるのは…失敗の型の記録が済んだ
+// 後」): the record reads the pinned target, so a close that ran first would clear it and silently lose
+// the row.
+test("completed: the closing settle records the report's failure patterns before it closes", async () => {
+	const project = await mkdtemp(join(tmpdir(), "spirits-verify-close-record-"));
+	await mkdir(join(project, "openspec"));
+	const store = join(project, "openspec", "failure-patterns.md");
+	const s = await setup("tui", { projectRoot: async () => project });
+	try {
+		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+		await runEnded(s, [
+			answer({
+				type: "text",
+				text: [
+					"## Deep Verification Report: beta",
+					"",
+					"- Mode: reverification (previous report: d-verify1.md)",
+					"",
+					"### Verdict",
+					"PASS",
+					"",
+					"### Failure Patterns",
+					"- 閉じの順序 | apply | 失敗の型の記録を済ませてから検証の窓を閉じる | d-verify1.md",
+				].join("\n"),
+			}),
+		]);
+		await settleBoundary(s);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
+
+		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		// The row landed, and the same settle closed the window.
+		expect(await Bun.file(store).text()).toContain(
+			"閉じの順序 | apply | 失敗の型の記録を済ませてから検証の窓を閉じる | beta |",
+		);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+	} finally {
+		await s.dispose();
+		await rm(project, { recursive: true, force: true });
 	}
 });
 
@@ -1404,11 +2015,15 @@ test("a deep verification whose run ended in an error is filed by the run that c
 		expect(boundary.filter((result) => result !== undefined)).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "# Completed after the failed retry" })]);
+		await runEnded(s, [
+			answer({ type: "text", text: "# Completed after the failed retry\n\n### Verdict\n\n- verdict: PASS" }),
+		]);
 		await settleBoundary(s);
 
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
-		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe("# Completed after the failed retry");
+		expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(
+			"# Completed after the failed retry\n\n### Verdict\n\n- verdict: PASS",
+		);
 		expect(s.notices.filter((line) => line.includes(join(s.dir, "d-verify2.md")))).toHaveLength(1);
 	} finally {
 		await s.dispose();
@@ -1428,11 +2043,13 @@ test("a deep verification that ended in error with no answer still files the run
 		expect(boundary.filter((result) => result !== undefined)).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "# The finished version" })]);
+		await runEnded(s, [answer({ type: "text", text: "# The finished version\n\n### Verdict\n\n- verdict: PASS" })]);
 		await settleBoundary(s);
 
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
-		expect(await Bun.file(join(s.dir, "d-verify1.md")).text()).toBe("# The finished version");
+		expect(await Bun.file(join(s.dir, "d-verify1.md")).text()).toBe(
+			"# The finished version\n\n### Verdict\n\n- verdict: PASS",
+		);
 	} finally {
 		await s.dispose();
 	}
@@ -1463,21 +2080,24 @@ test("a run that errored after the verification already had its report files not
 	}
 });
 
-// follow-ups F-2: the finished report on disk is what closes the verification's debt, and the model's own
-// save puts it there just like the auto-save does. The write gate read `modelSaved` but the mark did not,
-// so after a model-saved verification a later failed run still raised the waiting mark.
+// follow-ups F-2, from a **closed** window (fix-deep-verify-report-window C-1): the model saved a
+// finished report (`### Verdict` outside a fence) and the run the host completed settled, so the
+// verification closed and the failed run that follows has no window left to mark. The old shape of
+// this case held the opposite: an unfinished body in a window that had not closed, where the mark is
+// owed now.
 test("a run that errored after the model saved the report marks nothing", async () => {
 	const s = await setup();
 	try {
 		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
-		// The model files its own report through the save tool, and the run ends calmly.
-		expect((await saveThrough(s, "model's own report")).isError).toBeUndefined();
-		await runEnded(s, [answer({ type: "text", text: "# The finished answer" })]);
-		await settleBoundary(s);
+		// The model files its own finished report through the save tool, and the completed run closes.
+		expect((await saveThrough(s, "# Report\n\n### Verdict\n\n- verdict: PASS\n")).isError).toBeUndefined();
+		await runEnded(s, [answer({ type: "text", text: "検証を報告します。" })]);
+		await s.pi.fire("agent_settled", makeSettledEvent(false), s.ctx);
 		expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
 
-		// An unrelated question in the still-open window ends in the retry-exhausted shape. It owes nothing:
-		// the verification already has its report, so no waiting mark is recorded.
+		// An unrelated question after the close ends in the retry-exhausted shape. It owes nothing: the
+		// verification is closed, so no waiting mark is recorded.
 		await s.pi.fire("input", makeInputEvent("無関係な質問"), s.ctx);
 		await runEnded(s, [answerEnding("error", { type: "text", text: "# A failed answer to something else" })]);
 		await settleBoundary(s, "error");
@@ -1488,10 +2108,12 @@ test("a run that errored after the model saved the report marks nothing", async 
 	}
 });
 
-// d-verify3 W-1: `/reload` replaces the runtime while the conversation stays, and the waiting mark lived
-// only in that runtime — the continuation after a reload was neither saved nor announced. The mark and
-// what it needs (the target and the series) now ride a session record the next runtime reads back on a
-// `session_start` whose reason is `reload` (design Decision 17).
+// d-verify3 W-1: a start replaces the runtime while the conversation stays, and the waiting mark lived
+// only in that runtime — the continuation after it was neither saved nor announced. The mark and what it
+// needs (the target and the series) ride a session record, and the next runtime reads the **newest record
+// of its own branch** back at `session_start`, whatever started it (design Decision 17,
+// fix-deep-verify-report-window Decision 4: the start reason splits the ways back without separating the
+// conversations that continue).
 test("a reload puts the waiting mark back and the continuation after it is filed", async () => {
 	const s = await setup();
 	try {
@@ -1523,11 +2145,13 @@ test("a reload puts the waiting mark back and the continuation after it is filed
 			const restored = s2.notices.filter((line) => line.includes("waiting for its continuation"));
 			expect(restored).toHaveLength(1);
 			expect(restored[0]).toContain("beta");
-			await runEnded(s2, [answer({ type: "text", text: "# Completed after the reload" })]);
+			await runEnded(s2, [answer({ type: "text", text: "# Completed after the reload\n\n### Verdict\n\n- verdict: PASS" })]);
 			await settleBoundary(s2);
 
 			expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
-			expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe("# Completed after the reload");
+			expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(
+				"# Completed after the reload\n\n### Verdict\n\n- verdict: PASS",
+			);
 			// The answered mark is recorded, so a later reload cannot put it back.
 			expect(
 				s2.pi.entries.some(
@@ -1544,28 +2168,105 @@ test("a reload puts the waiting mark back and the continuation after it is filed
 	}
 });
 
-// The record belongs to the conversation that was running. Any other start opens a conversation that
-// never had the mark, and restoring it there would file an unrelated session's answers as reports.
-test("a session start that is not a reload does not put the waiting mark back", async () => {
+// fix-deep-verify-report-window: the branch's own record, not `SessionStartEvent.reason`, says this
+// runtime came back into the conversation that was verifying. A `--continue`/`--session` startup, a
+// `/resume`, and a `/fork` take the waiting mark back the way `/reload` did; the completion condition,
+// not the start reason, is what keeps an unrelated answer out of the series.
+for (const reason of ["startup", "resume", "fork"] as const) {
+	test(`a ${reason} start takes the waiting mark back and files the continuation`, async () => {
+		const s = await setup();
+		try {
+			await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
+			await runEnded(s, [answer({ type: "text", text: "# Partial before the restart" })]);
+			await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
+			expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+			const record = s.pi.entries.find((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
+			expect(record).toBeDefined();
+			const branch = [customEntry(VERIFY_CONTINUATION_ENTRY_TYPE, record?.data, nextEntryId())];
+			const s2 = await setup("tui", { branch, resolveChangeRoot: async () => ({ kind: "ok", changeRoot: s.dir }) });
+			try {
+				await s2.pi.fire("session_start", { type: "session_start", reason }, s2.ctx);
+				// The verification context came back with the mark, so its save means are visible again.
+				expect(s2.pi.getActiveTools()).toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+
+				await s2.pi.fire("input", makeInputEvent("続けて"), s2.ctx);
+				expect(s2.notices.filter((line) => line.includes("waiting for its continuation"))).toHaveLength(1);
+				// An unrelated answer is not saved; the mark keeps waiting.
+				await runEnded(s2, [answer({ type: "text", text: "# An unrelated answer" })]);
+				await settleBoundary(s2);
+				expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+
+				await s2.pi.fire("input", makeInputEvent("検証を続ける"), s2.ctx);
+				await runEnded(s2, [answer({ type: "text", text: "# Completed after the restart\n\n### Verdict\n\n- verdict: PASS" })]);
+				await settleBoundary(s2);
+
+				expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md", "d-verify2.md"]);
+				expect(await Bun.file(join(s.dir, "d-verify2.md")).text()).toBe(
+					"# Completed after the restart\n\n### Verdict\n\n- verdict: PASS",
+				);
+			} finally {
+				await s2.dispose();
+			}
+		} finally {
+			await s.dispose();
+		}
+	});
+}
+
+// `new` opens a fresh file, and a fresh file carries no record of any verification. The takeover reads
+// only the branch, so on a new session it is a no-op without needing a reason check of its own.
+test("a new session has no waiting mark to take back", async () => {
+	const s = await setup();
+	try {
+		await s.pi.fire("session_start", { type: "session_start", reason: "new" }, s.ctx);
+		expect(s.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
+		expect(s.notices.filter((line) => line.includes("continuation"))).toHaveLength(0);
+
+		await s.pi.fire("input", makeInputEvent("無関係な質問"), s.ctx);
+		await runEnded(s, [answer({ type: "text", text: "# An answer" })]);
+		await settleBoundary(s);
+		expect((await readdir(s.dir)).sort()).toEqual([]);
+	} finally {
+		await s.dispose();
+	}
+});
+
+// The takeover notice promised "the next answer will be saved" while the auto-save saved it unconditionally;
+// with the completion condition in place the notice says what actually happens: only a completed report
+// is saved (fix-deep-verify-report-window, design Decision 5).
+test("the restored notices say only a completed report will be saved", async () => {
 	const s = await setup();
 	try {
 		await s.pi.fire("input", makeInputEvent("/skill:sprt-opsx-verify-deep beta"), s.ctx);
-		await runEnded(s, [answer({ type: "text", text: "# Partial before the reload" })]);
+		await runEnded(s, [answer({ type: "text", text: "# Partial before the restart" })]);
 		await s.pi.fire("agent_settled", makeSettledEvent(true), s.ctx);
 		const record = s.pi.entries.find((entry) => entry.customType === VERIFY_CONTINUATION_ENTRY_TYPE);
 		const branch = [customEntry(VERIFY_CONTINUATION_ENTRY_TYPE, record?.data, nextEntryId())];
-		const s2 = await setup("tui", { branch, resolveChangeRoot: async () => ({ kind: "ok", changeRoot: s.dir }) });
+
+		// Interactive: the deferred notify the next input carries.
+		const tui = await setup("tui", { branch, resolveChangeRoot: async () => ({ kind: "ok", changeRoot: s.dir }) });
 		try {
-			await s2.pi.fire("session_start", { type: "session_start", reason: "resume" }, s2.ctx);
-			expect(s2.pi.getActiveTools()).not.toContain(TOOL_NAME_VERIFY_REPORT_SAVE);
-
-			await s2.pi.fire("input", makeInputEvent("続けて"), s2.ctx);
-			await runEnded(s2, [answer({ type: "text", text: "# An unrelated session's answer" })]);
-			await settleBoundary(s2);
-
-			expect((await readdir(s.dir)).sort()).toEqual(["d-verify1.md"]);
+			await tui.pi.fire("session_start", { type: "session_start", reason: "resume" }, tui.ctx);
+			await tui.pi.fire("input", makeInputEvent("続けて"), tui.ctx);
+			const notice = tui.notices.filter((line) => line.includes("waiting for its continuation"));
+			expect(notice).toHaveLength(1);
+			expect(notice[0]).toContain("only a completed report will be saved");
+			expect(notice[0]).not.toContain("the next answer");
 		} finally {
-			await s2.dispose();
+			await tui.dispose();
+		}
+
+		// print: the same fact on stderr, spoken while the session starts.
+		const print = await setup("print", { branch, resolveChangeRoot: async () => ({ kind: "ok", changeRoot: s.dir }) });
+		try {
+			await print.pi.fire("session_start", { type: "session_start", reason: "startup" }, print.ctx);
+			const lines = print.stderrLines.filter((line) => line.includes("waiting for its continuation"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("only a completed report will be saved");
+			expect(lines[0]).not.toContain("the next answer");
+		} finally {
+			await print.dispose();
 		}
 	} finally {
 		await s.dispose();

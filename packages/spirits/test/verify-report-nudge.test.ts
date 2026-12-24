@@ -218,7 +218,7 @@ test("a deep verification continued after a stop neither nudges nor claims a rep
 		expect(s.notices.filter((line) => line.includes(VERIFY_REPORT_UNSAVED_NOTICE))).toEqual([]);
 
 		await s.pi.fire("input", makeInputEvent("続けて"), s.ctx);
-		await endedRun(s, "# completed report");
+		await endedRun(s, "# completed report\n\n### Verdict\n\n- verdict: PASS");
 		const results = await s.settle();
 
 		expect(results.filter(isNudge)).toHaveLength(0);
