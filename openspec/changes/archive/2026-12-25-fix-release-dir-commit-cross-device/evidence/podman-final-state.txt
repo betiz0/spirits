@@ -1,0 +1,4 @@
+final current -> releases/pi-npm-1.10.0
+final current resolves to /root/.spirits/managed-pi/releases/pi-npm-1.10.0
+old marker: absent
+manifest.json: present

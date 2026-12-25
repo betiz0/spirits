@@ -1,0 +1,3 @@
+Installed managed Pi 1.10.0 with spirits extension 0.10.1-check.
+Managed root: /root/.spirits/managed-pi
+exit=0

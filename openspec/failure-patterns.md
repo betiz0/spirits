@@ -20,3 +20,5 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 保存成功と処理完了の混同 | review, apply | 書き込み成功後も中断とエラーの両方で次の実行が復元できることを確認する。 | fix-deep-verify-report-window | 2026-12-24
 途中版による完成枠の消費 | review, apply | 草稿を明示保存または代替保存した後に完成版が届くところまで追う。 | fix-deep-verify-report-window | 2026-12-24
 明示保存と自動保存の抑止期間のずれ | review, apply | 同じ処理の複数の終端通知と次の処理を分けて明示保存済みの応答が重複しないことを確認する。 | fix-deep-verify-report-window | 2026-12-24
+入口別の失敗検証の欠落 | review, apply | 共通処理の単体確認だけで済ませず各入口の失敗段階ごとに表示と終了値と復元後の状態を照合する。 | fix-release-dir-commit-cross-device | 2026-12-25
+指定環境と代替実測の混同 | review, apply | 指定環境と実測環境を照合し代替環境での成功だけでは実測タスクを完了にしない。 | fix-release-dir-commit-cross-device | 2026-12-25

@@ -1,0 +1,5 @@
+set id: pi-npm-1.10.0
+release asset: /betiz0/spirits/releases/download/spirits-v0.10.3-xdev.2/spirits-managed-pi-manifest.json
+initial current -> releases/pi-npm-1.10.0
+initial current resolves to /root/.spirits/managed-pi/releases/pi-npm-1.10.0
+initial old marker: present (lower layer)

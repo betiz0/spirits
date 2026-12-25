@@ -1,0 +1,122 @@
+# 指定環境 (新しい rootless Podman の spirits-sandbox) での実測 (tasks 2.2 / C-2)
+
+実行日時: 2026-12-25T03:36:45Z (証拠ファイルの mtime、UTC)
+実行場所: ホスト側 (このセッションのコンテナを起動した rootless Podman のあるマシン)
+実行スクリプト: `.artifacts/xdev-env/run-podman.sh` (リポジトリのバインドマウント上、`.gitignore` 済み)
+再現定義: `.artifacts/xdev-env/{Dockerfile,run-podman.sh,verify-podman.sh}`
+
+## 実行したコマンド
+
+ホスト側 (リポジトリルートから):
+
+```sh
+sh .artifacts/xdev-env/run-podman.sh
+sh .artifacts/xdev-env/verify-podman.sh
+```
+
+`run-podman.sh` が実行するコマンド:
+
+```sh
+podman build -t spirits-xdev-c2:0.10.3-xdev.2 -f .artifacts/xdev-env/Dockerfile .artifacts/xdev-env
+podman run --rm -v "$EVIDENCE:/evidence" spirits-xdev-c2:0.10.3-xdev.2 sh -c '<strace -f 付きで spirits managed-pi update>'
+```
+
+コンテナ内で実行した更新コマンド:
+
+```sh
+HOME=/root SPIRITS_RELEASE_BASE_URL=http://127.0.0.1:18731 \
+  strace -f -y -e trace=rename,renameat,renameat2,unlink,unlinkat,rmdir,mkdir,mkdirat \
+    -o /evidence/strace-update.log \
+    /usr/local/bin/spirits managed-pi update
+```
+
+## 実行物の識別子 (`podman-identity.txt`)
+
+```
+spirits version: spirits 0.10.3-xdev.2 (Bun 1.5.0)
+launcher sha256: 7aceb1425b26912466196c94992223231fbc788cdbbb539650b14168a2ad840f
+bootstrap sha256: 0805f814451019827e29b933cc4221bbe404d41b4febf0867452df01eadf13b5
+```
+
+ビルドしたイメージ: `localhost/spirits-xdev-c2:0.10.3-xdev.2`
+(image id `0a5133679be47b5108dfb0cf3a71162a201f758bb3904a65d7734a03dc7ea2db`)
+
+イメージのビルド時に修正済み launcher を 1 回走らせてセットをイメージ層 (実行時の下位層) に焼き、
+同じ層で `old-marker.txt` を追加している。Bootstrap helper も修正を含む実行物を配置済み
+(`Dockerfile` STEP 7)。
+
+## イメージの下位層に置いた初期状態 (`podman-initial-state.txt`)
+
+```
+set id: pi-npm-1.10.0
+release asset: /betiz0/spirits/releases/download/spirits-v0.10.3-xdev.2/spirits-managed-pi-manifest.json
+initial current -> releases/pi-npm-1.10.0
+initial current resolves to /root/.spirits/managed-pi/releases/pi-npm-1.10.0
+initial old marker: present (lower layer)
+```
+
+同じ set id `pi-npm-1.10.0` が下位層に在り、`current` がそれを指す状態から始めている。
+
+## 退避 rename の EXDEV / 旧セットの削除 / 新セットの配置 / `current` の切替
+
+`podman-strace-update-excerpt.txt` より。コンテナのルートは rootless Podman の overlayfs
+(`lowerdir=/home/betiz/.local/share/containers/storage/overlay/l/...`, `redirect_dir=nofollow`,
+`uuid=on`, `fsync=volatile`, `userxattr`)。
+
+```
+# 退避 rename (下位層のディレクトリは動かせない)
+55    rename(".../releases/pi-npm-1.10.0", ".../managed-pi/.previous-49") = -1 EXDEV (Invalid cross-device link)
+# 旧セットの削除 (下位層ディレクトリの再帰削除)
+55    unlinkat(AT_FDCWD</opt/spirits>, ".../releases/pi-npm-1.10.0", AT_REMOVEDIR) = 0
+# 新セットの配置 (準備済みセット -> releases/<set id>)
+74    rename(".../managed-pi/.spirits-tmp-49", ".../releases/pi-npm-1.10.0") = 0
+# current の切替 (古い current は下位層のシンボリックリンク)
+57    rename(".../managed-pi/.current-49", ".../managed-pi/current") = 0
+```
+
+失敗点がディレクトリ rename だけであることは、全文 strace に現れる rename が 4 本だけであること
+で確認できる:
+
+| 全文 strace の行 | 内容 | 結果 |
+| --- | --- | --- |
+| 1500 | `rename(".spirits-tmp-49/bun-npm/package/bin/bun", ".spirits-tmp-49/bun")` (ファイル) | `= 0` |
+| 1510 | `rename("releases/pi-npm-1.10.0", ".previous-49")` (下位層のディレクトリ) | `= -1 EXDEV` |
+| 20454 | `rename(".spirits-tmp-49", "releases/pi-npm-1.10.0")` (上層のディレクトリ) | `= 0` |
+| 37945 | `rename(".current-49", "current")` (`switchCurrent`、古い `current` は下位層) | `= 0` |
+
+つまり EXDEV になるのは下位層の非空ディレクトリの rename だけで、`switchCurrent` のファイル
+rename は通る (`fsync=volatile` のこの overlay でも同じ)。
+
+## `current` 経由で読んだ内容と exit 0 (`podman-final-state.txt` / `podman-update-run.txt` / `podman-exit-code.txt`)
+
+```
+final current -> releases/pi-npm-1.10.0
+final current resolves to /root/.spirits/managed-pi/releases/pi-npm-1.10.0
+old marker: absent
+manifest.json: present
+```
+
+```
+Installed managed Pi 1.10.0 with spirits extension 0.10.1-check.
+Managed root: /root/.spirits/managed-pi
+exit=0
+```
+
+`podman run exit=0`、`sh .artifacts/xdev-env/verify-podman.sh` は 12 項目すべて `ok` で exit 0。
+
+## 全文 strace
+
+`.artifacts/xdev-env/evidence-podman/strace-update.log` (5,309,286 bytes、変更ディレクトリには
+ excerpt のみ保存)。
+
+```
+sha256sum strace-update.log
+8ad59fabbaddf73c1b54c25e9965aa732c68321d1090ad1de6a83c25e8639aa5
+```
+
+## この実行の範囲
+
+- 入口は `spirits managed-pi update` のみ (C-2 の要求どおり)。`repair` は使っていないため、
+  Bootstrap helper 経由の実測は代替 overlayfs 環境の `summary.txt` / `repair-run.log` が担当する。
+- 代替マウント (`unshare -rm`) の実測は `repro-overlayfs.sh` / `summary.txt` に別途あり、
+  指定環境のこの実測とは別物として残す。

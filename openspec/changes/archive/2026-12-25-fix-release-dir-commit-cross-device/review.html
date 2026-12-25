@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — fix-release-dir-commit-cross-device</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — fix-release-dir-commit-cross-device</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent"># 意図
+
+## Anchor
+
+1. `commitReleaseDir`(packages/spirits/src/managed-pi/layout.ts)は旧セット退避の `rename(target, backup)` の失敗を空の `catch {}` で「旧セットが無い」と誤解釈して握り潰す。
+2. 旧セットがイメージの下位層に焼き込まれた overlayfs(rootless Podman、userxattr)では、非空の下位層ディレクトリの別名への rename が EXDEV で失敗する(`renameat2` の実測済み)。上記の握り潰しが実際の理由を失くす。
+3. その後の `rename(preparedDir, target)` が、依然存在する非空の旧ディレクトリに当たって ENOTEMPTY になる。これが利用者のエラー。
+4. set id は `managedSetId()` = `pi-npm-&lt;PINNED_PI.version&gt;` でイメージ内の旧セットと同一 id のため、このファイルシステム上では同じ id の再インストールが必ず失敗する。初回インストールは旧ディレクト不在(ENOENT)で成功する。
+5. update / repair / install / bootstrap / 自動再導入のすべてが `commitReleaseDir` を通るため、この関数の修正が全経路をカバーする。
+6. 依頼はコード修正を本命とする。環境側の回避(イメージのスナップショット前に `releases/` を消す、wrapper の `rm -rf`)は本命ではない。
+
+## In and Out of Scope
+
+### In scope
+
+- `commitReleaseDir` の最初の catch を ENOENT と非 ENOENT に分解する。ENOENT(旧セット無し)は従来どおり続行、非 ENOENT は握り潰さず実際の理由を報告する。
+- 旧セットが退避できない場合のフォールバック: 旧セットディレクトリを `rm -rf` してから新セットを rename する。既存の「パスが `releases/` 配下」の検査はそのまま使う。rm/unlink は overlay の下位層ディレクトリでも(copy-up + whiteout で)動作する。
+- 上をカバーするテスト: 退避 rename が非 ENOENT エラーで失敗するクロスデバイス想定 → 同じ set id の再インストールが成功し、`current` が新セットを指し、旧の内容が残らない。ENOENT 経路は不変。フォールバックの削除も失敗する場合に退避の実際の理由で投げる。
+- 再現環境(依頼の rootless Podman overlayfs)で、失敗点がディレクトリ rename だけであることを確認する。`current` のシンボリックリンク差し替え(`switchCurrent`)はファイル rename として copy-up で通る前提の実測確認を含む。
+- managed-pi capability の spec delta: 「明示的な更新と復旧」に、クロスデバイスファイルシステムでの再インストール成功と、退避削除後に配置が失敗した場合の挙動のシナリオを追加する。
+
+### Out of scope
+
+- 環境側の回避: イメージのスナップショット前に `releases/` を消すこと、wrapper での事前 `rm -rf`。
+- リリースレイアウト自体の変更(set id の命名、`current` の間接化、退避先用ディレクトリの場所)。
+- 起動役の自己更新(`spirits update`、self-update capability)。ファイル rename は copy-up で通るためこの失敗は発生しない。
+- spirits-sandbox のイメージ・コンテナ設定そのもの。
+- コンテナ起動時の agent dir バックアップ(依頼で update と無関係と確認済み)。
+- チェックサム検証など `installManagedSet` の他の失敗経路の変更。
+
+## Completion Criteria
+
+- 旧セットが rename できないファイルシステム(EXDEV 等の非 ENOENT)で、同じ set id の再インストール(update / repair / install)が成功し、`current` が新セットを指して旧の内容が残らない。
+- 退避が非 ENOENT で失敗しフォールバックの削除も失敗する場合、終了コードは非ゼロで、報告される理由は ENOTEMPTY ではなく退避の実際の理由になる。
+- 既存の挙動は保たれる: ENOENT(旧セット無し)は従来どおりコミットされる。チェックサム不一致などの失敗では旧セットが変更されず起動可能なまま残る。
+- 新規テストが `cd packages/spirits &amp;&amp; bun test` で通り、`bun run check` が exit 0、`bash scripts/test-clean-env.sh check test install` が exit 0。
+- `openspec validate fix-release-dir-commit-cross-device --strict` が exit 0。
+
+## Open Questions
+
+- フォールバックで旧セットを削除した後に配置(2 番目の rename)が失敗すると、旧セットは失われ `current` が dangling になる。依頼は危険窓を「既存の 2 つの rename の間」と同等で悪化しないとしているが、厳密には現行コードは 2 番目の rename 失敗時に旧セットを復元するのに対し、フォールバック経路では復元しない。「更新に失敗した場合、更新前の検証済み成果物を起動可能なまま残さなければならない」という要件文言を、この例外を明示したシナリオとして記録する形でよいか。コードを読んで決まらない境界であり、判断は利用者に残す。
+
+## Original Request
+
+````markdown
+調査完了。結論から:
+## 結論
+`spirits-sandbox` の overlay ファイルシステムで**イメージの下位層にある既存セットを別名へ rename できない（EXDEV）** ため、`commitReleaseDir` の「旧セットを退避する」ステップが失敗する。だがこの失敗は `catch {}` で「旧セットが無い」と誤解釈され握り潰され、次の rename が依然として存在する非空の旧ディレクトリに当たって **ENOTEMPTY** になっている。
+
+## 失敗の経路（コードと実測）
+`packages/spirits/src/managed-pi/layout.ts` の `commitReleaseDir`:
+```ts
+try {
+  await rename(target, backup); // releases/pi-npm-1.10.0 → .previous-&lt;pid&gt;
+  movedPrevious = true;
+} catch {
+  // No previous set with this id. ← EXDEV をここで握り潰す
+}
+try {
+  await rename(preparedDir, target); // .spirits-tmp-105 → releases/pi-npm-1.10.0
+  // 旧ディレクトリまだ存在・非空 → ENOTEMPTY（利用者のエラー）
+}
+```
+実測（このコンテナ内で strace）:
+```
+renameat2(".../releases/pi-npm-1.10.0", .../.previous-probe, RENAME_NOREPLACE) = -1 EXDEV (Invalid cross-device link)
+```
+- コンテナは rootless Podman（overlayfs root、`userxattr`、uid map `1000→0`）。`/home/spirits/.spirits` はバインドマウントではなく、**0.10.1 のセットがイメージの下位層に焼き込まれている**（birth は Dec 23 14:09 = イメージのスナップショット時、`bin/spirits` はまだ 0.10.1）。
+- overlay は「非空の下位層ディレクトリを別名へ rename」を扱えない（rootless/userxattr の既知の限界）。一方**ファイル**の rename は copy-up で通るため、バイナリ置換は成功し `Updated spirits from 0.10.1 to 0.10.2` が出た（その 0.10.2 バイナリはそのコンテナの upper 層にあり、コンテナ終了で消えた）。ディレクトリ rename だけ故に失敗する。
+- セット id は `managedSetId()` = `pi-npm-1.10.0`（`PINNED_PI.version` 由来）で 0.10.1 と同一なので、update は同じ id の再インストールになる。初回インストール（Dec 23）は旧ディレクト不在で ENOENT → 成功。下位層のセットを跨ぐ「再インストール」が occurred 今回が初めてで、必ず失敗する。
+
+## 現状の影響
+- 失敗した update コンテナは破棄済みで、イメージは 0.10.1 のまま。**同じ `spirits-sandbox update` は再現する**。
+- 提案されている `spirits managed-pi repair` も保存済み manifest からの再インストールなので、同じ EXDEV→ENOTEMPTY で直せない。
+- コンテナ内の `backups/agent-2026-12-24T06-54-23Z` と `agent-backup.json` は update ではなく、このコンテナ起動時（06:54:23）の launcher が agent ディレクトリ（`/agent`、310MB）をバックアップしたもので、update とは無関係。
+
+## 調査中の副作用（報告）
+EXDEV を実測するためセットディレクトリの rename 往復を行った。GNU mv は EXDEV を copy+delete にフォールバックしたため、セットは upper 層の同一コピーになり（中身は無傷: `spirits-extension.js` の sha256 が manifest と一致、全ファイル在る、`current` は有効、`.previous-probe` は消去済み）。このコンテナ instance では以后 rename が通るが、**新しいコンテナ instance はイメージの下位層から始まり同じく失敗する**。
+
+## 修正提案
+コード側（本来の修正箇所）:
+1. `commitReleaseDir` の最初の `catch` を ENOENT と.other エラーに分解し、other は握り潰さない（少なくとも実際の理由を報告する）。
+2. 旧セットが退避できない場合（EXDEV 等）のフォールバックとして `rm -rf target` を追加してから rename する。rm/unlink は overlay の下位層ディレクトリで(copy-up + whiteout で)動作する。新セットは commit 前に全て DL・検証済みなので、危険窓は既存の「2 つの rename の間」と同等で悪化しない。
+環境側の回避（コード非変更）: イメージのスナップショット前に `releases/` を消す、または wrapper が update 前に `rm -rf ~/.spirits/managed-pi/releases/pi-npm-1.10.0` を実行する。ただし spirits のテスト環境がコンテナ（spirits-sandbox）である以上、コード修正が本命だ。
+
+この修正（layout.ts の `commitReleaseDir` + テスト）を実装しますか?
+````</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`specs/managed-pi/spec.md:48–53`「クロスデバイス再導入の配置成功後の切替失敗」、`design.md` D5、`tasks.md` 1.6(c)</div><div class="fix">同一 id の場合に保証するのは既存リンクが配置済みセットを解決することとし、次回起動は既存の形式判定・検証・再導入規則に従うとする。D5 と 1.6(c) も同じ条件に揃える。(rule 2)</div></li>
+      <li><code>R-2</code> — Major<div class="where">`specs/managed-pi/spec.md:5–9`「明示的な更新と復旧」</div><div class="fix">既存の維持義務に「同じ set id への配置成功後に `current` 切替だけが失敗した場合を除き」という条件を明記する。既存4シナリオは保持する。(rule 2)</div></li>
+      <li><code>R-3</code> — Major<div class="where">`tasks.md` 1.5(d)、1.6、`design.md` D4</div><div class="fix">1.5(d) と 1.6 の自動再導入は、同一 set id の Bun digest がない旧形式を既存 fixture で作成し、実際の既定起動入口から再導入させると明記する。D4 とケース名も揃える。(rule 4)</div></li>
+      <li><code>R-4</code> — Major<div class="where">`design.md` D4、`tasks.md` 1.5(c)(d)・1.6</div><div class="fix">明示 install は `runManagedCommand` の install 分岐、自動再導入は `runDefaultManagedStartup` を検証の開始点として D4・1.5・1.6 に明記する。既存の入出力・spawn 差し替えを利用して表示と終了コードを確認する。(rule 4)</div></li>
+      <li><code>R-5</code> — Minor<div class="where">`proposal.md` What Changes 第2項</div><div class="fix">proposal でも今回の再帰削除の成功は見込みであり、2.2 で実測する前提に揃える。(rule 2)</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `fix-release-dir-commit-cross-device`
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/fix-release-dir-commit-cross-device/`
+- `skip_specs` / `retire_capabilities`: いずれも未設定
+- `openspec/config.yaml`: rules あり
+- `openspec status`: proposal・specs・design・tasks はすべて done。実装タスクは 0/8。
+- `openspec instructions`: 全4成果物の取得成功。
+- `openspec validate --strict`: exit 0。
+- 他の active change: なし。競合なし。
+
+**確認したファイル**
+
+- 変更ディレクトリ内の `.openspec.yaml`、`intent.md`、`proposal.md`、`specs/managed-pi/spec.md`、`design.md`、`tasks.md`、`intent.html`、`review.html`
+- `openspec/config.yaml`
+- `openspec/specs/managed-pi/spec.md`。存在しない現行 spec はなし。
+- `docs/architecture/convention-registry.md`
+- `packages/spirits/src/managed-pi/` の `layout.ts`、`install.ts`、`prepare.ts`、`command.ts`、`default-route.ts`、`repair.ts`、`update.ts`、`bootstrap.ts`、`release-assets.ts`、`verify.ts`、`agent-backup.ts` の関連実装・依存関係
+- `packages/spirits/test/managed-pi-{layout,install,repair,default-route}.test.ts` の関連ケース
+
+**既存実装の検索**
+
+`packages/spirits/{src,test,bin}` で `commitReleaseDir`、`switchCurrent`、`EXDEV`、`cp`、`copyEntry`、`copyTree`、`lstat`、`isMissing`、`prepareManagedSet`、`runInstallManagedSet`、`repairManagedSet`、`updateManagedSet`、`stripBunFromInstalledSet` などを検索。
+
+**更新順序**
+
+対象の git 履歴がないため `ls -l --full-time` で確認。
+
+`intent.md` → `proposal.md` → `spec.md` → `design.md` → `tasks.md`
+
+前回の `review.html` は直近の spec・design・tasks 更新より前に生成されている。
+
+## validate Result
+
+no report
+
+```text
+Change 'fix-release-dir-commit-cross-device' is valid
+```
+
+ERROR 0 / WARNING 0 / INFO 0。exit 0。
+
+## Intent Comparison
+
+- **traceable from the original request**: EXDEV の握り潰し解消、削除後の再配置、同一 set id の再導入、ENOENT 経路の維持、実環境確認、テスト。
+- **traceable from the intent**: proposal の変更項目は意図した修正とその安全性確保に対応している。削除前のコピーと復元、配置成功後の確定点については D5 に利用者の決定が記録されている。
+- **needs decision**: なし。既決事項の再確認は不要。
+- **out of scope**: 環境側の回避、自己更新、レイアウト変更、agent dir バックアップ変更の混入なし。
+- **Next candidates**: なし。
+- **Lines**: 23/60 行。上限内。
+
+## Seams
+
+None（0件）。
+
+既存の `commitReleaseDir` 内で処理を変更する。公開 API、依存方向、外部依存、本番用の失敗注入機構は追加しない。D4 の隔離テストプロセス内の差し替えも、本番コードに新しい継ぎ目を設けない。
+
+## Findings
+
+### [R-1] Blocker | B4・B5・C5・E3
+
+- Target: `specs/managed-pi/spec.md:48–53`「クロスデバイス再導入の配置成功後の切替失敗」、`design.md` D5、`tasks.md` 1.6(c)
+- Problem: 同一 set id のリンクが新セットを解決することと、次回起動がその新セットを使えることを同一視している。
+- Evidence: 「次回の起動は新セットを使い、dangling は生じない」
+- Compared with:
+  - `packages/spirits/src/managed-pi/repair.ts:24–34` は保存済み manifest をそのまま再導入する。
+  - `packages/spirits/src/managed-pi/verify.ts:238–242,267–272` は Bun digest のない旧形式を現行セットとして受け付けない。
+  - `packages/spirits/test/managed-pi-repair.test.ts:75–93,119–141` は旧形式の repair 後も Bun がなく、起動を拒否することを明示的に検証している。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 同一 id の場合に保証するのは既存リンクが配置済みセットを解決することとし、次回起動は既存の形式判定・検証・再導入規則に従うとする。D5 と 1.6(c) も同じ条件に揃える。(rule 2)
+
+具体例として、Bun のない旧形式を repair し、配置成功後にリンク切替だけ失敗した場合、リンクは新しい配置先を解決する。しかし、そのセットは通常起動の検証を通らない。
+
+既存テストが明示的に保証している挙動と新しいシナリオが衝突するため、Blocker とした。
+
+### [R-2] Major | B4・E3
+
+- Target: `specs/managed-pi/spec.md:5–9`「明示的な更新と復旧」
+- Problem: 旧セットの維持義務と、維持しない例外が独立した無条件の規定として並んでいる。
+- Evidence: 「更新に失敗した場合、更新前の検証済み成果物を起動可能なまま残さなければならない」と「更新前の成果物を維持しない」。
+- Compared with: `proposal.md` What Changes、`design.md` D5 は配置成功後の切替失敗を明示的に例外とする利用者の決定を記録している。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の維持義務に「同じ set id への配置成功後に `current` 切替だけが失敗した場合を除き」という条件を明記する。既存4シナリオは保持する。(rule 2)
+
+例外の意図は読み取れ、後続シナリオにも記載されているため、実装方針が未決の Blocker ではなく Major とした。
+
+### [R-3] Major | D3・E3
+
+- Target: `tasks.md` 1.5(d)、1.6、`design.md` D4
+- Problem: 自動再導入のテストケース名が別 set id からの移行を示しており、今回必要な同一 set id の退避失敗を発生させる前提が不明確。
+- Evidence: 「既定経路の自動再導入は古い set id のセットをクロスデバイスで新しいセットに置き換え」
+- Compared with:
+  - `packages/spirits/test/managed-pi-default-route.test.ts:310–316` は同一 id の旧形式を `stripBunFromInstalledSet` で作っている。
+  - 同ファイル 365–374 行では別 id の移行後も旧ディレクトリが残る。
+  - `layout.ts:149,164` の退避対象は新しい manifest の set id から決まる。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.5(d) と 1.6 の自動再導入は、同一 set id の Bun digest がない旧形式を既存 fixture で作成し、実際の既定起動入口から再導入させると明記する。D4 とケース名も揃える。(rule 4)
+
+別 id の旧セットしかない場合、新しい id のターゲットは存在せず、本来は ENOENT 経路になる。そこで EXDEV を強制しても、実際の同一 id 再導入の検証にはならない。
+
+### [R-4] Major | C5・D3
+
+- Target: `design.md` D4、`tasks.md` 1.5(c)(d)・1.6
+- Problem: 記載された呼び出し経路の開始点だけでは、明示 install の失敗時の表示・終了コードと、自動再導入後の host 終了コードを検証できない。
+- Evidence: 「明示 install は `installManagedSet`」「自動再導入は `prepareManagedSet` → `installManagedSetFromRelease` → `installManagedSet`」
+- Compared with:
+  - `install.ts:224–231` は失敗時に例外を再送出する。明示 install のエラー表示と終了コードへの変換は `command.ts:136–143` が行う。
+  - `prepare.ts:58–76` が返すのは検証済みセットであり、host を起動しない。
+  - `default-route.ts:163–223` の `runDefaultManagedStartup` が起動と終了コードの伝播を担当する。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 明示 install は `runManagedCommand` の install 分岐、自動再導入は `runDefaultManagedStartup` を検証の開始点として D4・1.5・1.6 に明記する。既存の入出力・spawn 差し替えを利用して表示と終了コードを確認する。(rule 4)
+
+### [R-5] Minor | E1・E3
+
+- Target: `proposal.md` What Changes 第2項
+- Problem: 下位層ディレクトリの削除について、直近の design で未確認とした前提が proposal では断定されたままになっている。
+- Evidence: 「rm/unlink は overlay の下位層ディレクトリでも (copy-up + whiteout で) 動作する」
+- Compared with: `design.md` Context・D2・Risks、`tasks.md` 2.2 は GNU mv の成功と今回の再帰削除の成功を区別している。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: proposal でも今回の再帰削除の成功は見込みであり、2.2 で実測する前提に揃える。(rule 2)
+
+## Findings Not Counted
+
+なし。
+
+復元処理自体の二重障害、クラッシュ後の自動復旧機構追加は、今回の変更に要求しない。
+
+## User Decisions
+
+None（0件）。
+
+旧セットの復元と配置成功後の確定点については既決事項として扱う。
+
+## Viewpoint Check
+
+| 分類 | 問題なし | 指摘あり |
+|---|---|---|
+| A | A1–A6 | なし |
+| B | B1–B3、B6–B13 | B4、B5 |
+| C | C1–C4 | C5 |
+| D | D1、D2、D4–D7 | D3 |
+| E | E2 | E1、E3 |
+| F | F1–F6 | なし |
+
+**archive の安全性**
+
+- MODIFIED の要件名は現行 spec と一致。既存4シナリオをすべて保持。
+- ADDED の要件名は現行 spec に存在しない。
+- Scenario 見出しはすべて `#### Scenario:`。
+- 不要な Purpose、REMOVED、RENAMED、他 change との競合なし。
+
+**規約と重複**
+
+`ARCH-LAYER`、`ARCH-LAYER-UNKNOWN`、`ARCH-REPL`、`ARCH-SPIRITS-LAYER`、`ARCH-PI-BOUNDARY`、`ARCH-SRC-DEV`、`ARCH-RESOLVE`、`ARCH-CYCLE`、`ARCH-DUP` はすべて SHALL。今回の計画に違反なし。
+
+`agent-backup.ts` の `copyEntry` はリンク・権限の保持に加え、agent dir 固有の集計や報告を担う。今回の計画はその処理の複製を指定しておらず、共通化のための新しい境界も不要。
+
+**前回レビューの反映確認**
+
+| 前回の指摘 | 今回の確認 |
+|---|---|
+| R-1 自動再導入の終了コード | 解消 |
+| R-2 成功・失敗条件の混在 | 解消 |
+| R-3 入口別の呼び出し経路 | 一部解消。今回の R-3・R-4 が残る |
+| R-4 保全失敗シナリオ | 解消 |
+| R-5 検証タスクの分割 | 解消 |
+| R-6 実測範囲の区別 | design は解消。proposal に今回の R-5 が残る |
+
+## Summary
+
+- **Blocker:** 1件（R-1）
+- **Major:** 3件（R-2、R-3、R-4）
+- **Minor:** 1件（R-5）
+- **Findings Not Counted:** 0件
+- **needs decision:** なし
+- **Seams:** 0件
+- **Implementation start: NO**
+- **Unconfirmed items:** 修正後の実装テスト、隔離プロセスでの fs 差し替えの動作、rootless Podman overlayfs での再帰削除・配置・リンク切替は未実測。実装前の読み取り専用レビューのため実行していない。
+
+strict validation は通過しているが、旧形式の repair 後の起動保証が既存仕様・テストと衝突している。利用者の追加判断は不要で、すべて機械的に修正できる。
+
+## Fix Instructions
+
+```text
+/opsx-update fix-release-dir-commit-cross-device
+レビュー指摘のうち、以下だけを変更の成果物に反映する。記載のない変更は行わない。intent.md は変更しない。
+
+## Fix artifacts
+- [R-1] specs/managed-pi/spec.md の「クロスデバイス再導入の配置成功後の切替失敗」、design.md D5、tasks.md 1.6(c): 同一 set id のリンクが配置済みセットを解決することと、次回起動できることを区別する。リンクの解決と配置成功を確定点とする既決事項は維持し、次回起動は既存の形式判定・検証・再導入規則に従うとする。Bun のない旧形式を repair した後の既存の起動拒否を変更しない。(rule 2)
+- [R-2] specs/managed-pi/spec.md「明示的な更新と復旧」: 更新失敗時の旧セット維持義務に、同じ set id への配置成功後に current 切替だけが失敗した場合を除くと明記する。既存4シナリオは保持する。(rule 2)
+- [R-3] design.md D4、tasks.md 1.5(d)・1.6: 自動再導入の検証条件を別 set id からの移行ではなく、同じ set id で Bun digest を記録しない旧形式に統一する。既存の stripBunFromInstalledSet 等の fixture を使い、退避対象の旧セットが実在する状態で EXDEV を発生させる。ケース名も揃える。(rule 4)
+- [R-4] design.md D4、tasks.md 1.5(c)(d)・1.6: 明示 install の検証は runManagedCommand の install 分岐、自動再導入の検証は runDefaultManagedStartup から開始する。既存の入出力・spawn 差し替えを利用し、失敗時の実際の表示・非ゼロ終了と成功後の host 終了コード伝播を検証する。内部関数の直接呼び出しだけで代替しない。(rule 4)
+- [R-5] proposal.md What Changes 第2項: 下位層ディレクトリの再帰削除の成功は未確認の見込みであり、tasks 2.2 で実測する前提に design.md と揃える。(rule 2)
+
+## When done
+- 範囲の基準は intent.md とする。基準から到達できない変更は追加せず、次の候補として報告する。
+- openspec validate fix-release-dir-commit-cross-device --strict を実行し、指摘ごとの変更ファイルと検証結果を報告する。
+- git 操作、openspec archive、openspec sync は行わない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"fix-release-dir-commit-cross-device","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`specs/managed-pi/spec.md:48–53`「クロスデバイス再導入の配置成功後の切替失敗」、`design.md` D5、`tasks.md` 1.6(c)","direction":"同一 id の場合に保証するのは既存リンクが配置済みセットを解決することとし、次回起動は既存の形式判定・検証・再導入規則に従うとする。D5 と 1.6(c) も同じ条件に揃える。(rule 2)"},{"id":"R-2","severity":"Major","target":"`specs/managed-pi/spec.md:5–9`「明示的な更新と復旧」","direction":"既存の維持義務に「同じ set id への配置成功後に `current` 切替だけが失敗した場合を除き」という条件を明記する。既存4シナリオは保持する。(rule 2)"},{"id":"R-3","severity":"Major","target":"`tasks.md` 1.5(d)、1.6、`design.md` D4","direction":"1.5(d) と 1.6 の自動再導入は、同一 set id の Bun digest がない旧形式を既存 fixture で作成し、実際の既定起動入口から再導入させると明記する。D4 とケース名も揃える。(rule 4)"},{"id":"R-4","severity":"Major","target":"`design.md` D4、`tasks.md` 1.5(c)(d)・1.6","direction":"明示 install は `runManagedCommand` の install 分岐、自動再導入は `runDefaultManagedStartup` を検証の開始点として D4・1.5・1.6 に明記する。既存の入出力・spawn 差し替えを利用して表示と終了コードを確認する。(rule 4)"},{"id":"R-5","severity":"Minor","target":"`proposal.md` What Changes 第2項","direction":"proposal でも今回の再帰削除の成功は見込みであり、2.2 で実測する前提に揃える。(rule 2)"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

@@ -16,7 +16,7 @@
  * rename of a symlink is atomic on Linux, which is the only supported platform.
  */
 
-import { access, mkdir, readlink, rename, rm, symlink } from "node:fs/promises";
+import { access, cp, lstat, mkdir, readlink, rename, rm, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import {
@@ -143,6 +143,76 @@ export function assertSafeSetId(setId: string): void {
 	}
 }
 
+/** True when the error reports that a path does not exist. */
+function isMissingPath(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+/** True when the path is a directory that is not a symbolic link. */
+async function isRealDirectory(path: string): Promise<boolean> {
+	try {
+		const stats = await lstat(path);
+		return stats.isDirectory() && !stats.isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Copy the preserved old set back over `target`, then drop the copy.
+ *
+ * `fs.cp` merges into an existing directory, so this restores the missing parts after a partial
+ * delete as well as recreating a target that was deleted entirely. A failure here is swallowed: the
+ * caller reports the retreat or placement reason, which is the failure the user can act on.
+ */
+async function restoreFromBackup(backup: string, target: string): Promise<void> {
+	await cp(backup, target, { recursive: true }).catch(() => {});
+	await rm(backup, { recursive: true, force: true }).catch(() => {});
+}
+
+/**
+ * Place `preparedDir` over `target` when the old set cannot be renamed aside.
+ *
+ * Some filesystems refuse to rename a non-empty directory (overlayfs lower layers return EXDEV), so
+ * the old set is copied to `backup` and deleted before the new one is placed. A failure at any point
+ * restores the old set from the copy, so the set that was there before is kept.
+ */
+async function commitByCopy(
+	root: string,
+	target: string,
+	preparedDir: string,
+	backup: string,
+	retreatError: unknown,
+): Promise<void> {
+	// `releases/` and the old set must both be real directories. A `releases/` symlink would make the
+	// delete reach outside the managed root, and a symlink or plain file as the old set is never
+	// copied or deleted: it is left alone and the retreat failure is reported instead.
+	if (!(await isRealDirectory(managedReleasesDir(root))) || !(await isRealDirectory(target))) {
+		throw retreatError;
+	}
+	try {
+		await cp(target, backup, { recursive: true });
+	} catch {
+		// The old set is untouched; drop the partial copy and report the retreat reason.
+		await rm(backup, { recursive: true, force: true }).catch(() => {});
+		throw retreatError;
+	}
+	try {
+		await rm(target, { recursive: true, force: true });
+	} catch {
+		// The delete may have removed part of the old set; restore the missing parts from the copy.
+		await restoreFromBackup(backup, target);
+		throw retreatError;
+	}
+	try {
+		await rename(preparedDir, target);
+	} catch (placeError) {
+		await restoreFromBackup(backup, target);
+		throw placeError;
+	}
+	await rm(backup, { recursive: true, force: true }).catch(() => {});
+}
+
 /** Move a completed release directory into `releases/`; returns the installed set path. */
 export async function commitReleaseDir(root: string, setId: string, preparedDir: string): Promise<string> {
 	assertSafeSetId(setId);
@@ -160,11 +230,20 @@ export async function commitReleaseDir(root: string, setId: string, preparedDir:
 	const backup = join(root, `.previous-${process.pid}`);
 	await rm(backup, { recursive: true, force: true });
 	let movedPrevious = false;
+	let retreatError: unknown;
 	try {
 		await rename(target, backup);
 		movedPrevious = true;
-	} catch {
-		// No previous set with this id.
+	} catch (error) {
+		// No previous set with this id: only an absent target continues. Any other failure means the
+		// old set is there but could not be moved, so it is reported and handled by the copy fallback.
+		if (!isMissingPath(error)) {
+			retreatError = error;
+		}
+	}
+	if (retreatError !== undefined) {
+		await commitByCopy(root, target, preparedDir, backup, retreatError);
+		return target;
 	}
 	try {
 		await rename(preparedDir, target);

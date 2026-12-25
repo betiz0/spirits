@@ -1,0 +1,7 @@
+spirits version: 0.10.3-xdev.1 (tag spirits-v0.10.3-xdev.1)
+launcher sha256: 72a000e6e5dc823fb82111e779de3b531cbfeef4672644f6a94d53fea72a9f8f
+bootstrap helper sha256: a52cdb300afeede75e4a947a85d63bf7c352afc41a2daab55da69951d69194e8
+update exit=0
+repair exit=0
+update final: current -> releases/pi-npm-1.10.0 current resolves to /tmp/spirits-xdev-repro/merged-update/.spirits/managed-pi/releases/pi-npm-1.10.0 old marker: absent manifest.json: present 
+repair final: current -> releases/pi-npm-1.10.0 current resolves to /tmp/spirits-xdev-repro/merged-repair/.spirits/managed-pi/releases/pi-npm-1.10.0 old marker: absent manifest.json: present 

@@ -1,0 +1,85 @@
+# 指定環境の再確認 (tasks 2.2 / C-2)
+
+日時: 2026-12-25T01:21:43.248Z
+ホスト: kii
+
+## 結論
+
+新しい rootless Podman の `spirits-sandbox` を起動できる環境ではない。
+tasks 2.2 は未完了 (`- [ ]`) のまま維持する。代替マウント (`unshare -rm`) の実測を
+完了扱いしない (rule 1)。指定環境での同一 set id の `spirits managed-pi update` の
+実測は、この実行でも実施できない。
+
+## この実行の probe (コマンドと終了値)
+
+$ hostname
+kii
+
+$ id
+uid=1000(spirits) gid=1000(spirits) groups=1000(spirits),4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev)
+
+$ grep -E 'Cap(Prm|Eff|Bnd)' /proc/self/status
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	00000000800405fb
+
+$ command -v <runtime>   (存在するものはパス、無いものは MISSING)
+podman: MISSING
+podman-remote: MISSING
+docker: MISSING
+buildah: MISSING
+nerdctl: MISSING
+runc: MISSING
+crun: MISSING
+conmon: MISSING
+youki: MISSING
+spirits-sandbox: MISSING
+sudo: MISSING
+newuidmap: MISSING
+newgidmap: MISSING
+
+$ test -e <path> && echo present || echo absent
+/run/podman: absent
+/run/user/1000/podman.sock: absent
+/var/run/containers: absent
+/home/betiz/.local/share/containers: absent
+/home/betiz/.config/containers: absent
+
+$ find /run /var/run /tmp -maxdepth 4 -name '*.sock'
+(none)
+
+$ cat /etc/subuid /etc/subgid
+ubuntu:100000:65536
+ubuntu:100000:65536
+
+$ cat /proc/sys/kernel/unprivileged_userns_clone
+1
+
+$ cat /proc/sys/user/max_user_namespaces
+2147483647
+
+$ grep ' / / ' /proc/self/mountinfo
+551 494 0:57 / / rw,relatime - overlay overlay rw,lowerdir=/home/betiz/.local/share/containers/storage/overlay/l/Z6M7YWWNLJ22UYM2UWWMPHEKQU:...:upperdir=/home/betiz/.local/share/containers/storage/overlay/7309b5dde05f2072dc22bc30884e96b8c30c5ca17640de75b3a8e7f9ee859db6/diff,workdir=...,redirect_dir=nofollow,uuid=on,userxattr
+
+$ find / -xdev \( -name 'podman*' -o -name 'conmon*' -o -name 'crun*' -o -name 'runc' -o -name 'spirits-sandbox*' \) -type f
+(0 件)
+
+## 補足
+
+- このコンテナ自体が rootless Podman の `spirits-sandbox` である
+  (ルートの overlayfs の lowerdir が `/home/betiz/.local/share/containers/storage/overlay/l/...`)
+  が、そのパスはコンテナ内から見えない。ホスト側のコンテナストレージやランタイムへ
+  到達する経路は無い (`/agent` は agent dir のバインドマウントのみ)。
+- 兄弟コンテナを起動する実行物 (podman / crun / conmon / runc など) が無く、ソケットも無い。
+- `CapBnd=0x00000000800405fb` で CAP_SYS_ADMIN (bit 21) を含まない。`CapEff=0`。
+- `/etc/subuid` / `/etc/subgid` に `spirits` の範囲が無く、`newuidmap` / `newgidmap` も無い。
+- root でも sudo でもなく、パッケージキャッシュにも podman が無い
+  (`/var/cache/apt/archives` は lock と partial のみ)。
+- 以上から、指定環境である「新しい rootless Podman の spirits-sandbox」をこの実行から
+  起動することはできない。
+
+## この変更での扱い
+
+- tasks 2.2 は `- [ ]` のまま。指定環境での実測が完了した時点で初めて完了にする。
+- `evidence/` の既存の代替実測 (`repro-overlayfs.sh` と `summary.txt` など) は
+  指定環境ではないため、2.2 の完了条件には算入しない (rule 1)。

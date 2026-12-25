@@ -1,0 +1,19 @@
+# mount
+546 486 0:57 / / rw,relatime - overlay overlay rw,lowerdir=/home/betiz/.local/share/containers/storage/overlay/l/42FOTELVQL4FLUIYQJNJUNYWLP:/home/betiz/.local/share/containers/storage/overlay/l/4YY6AKV7O27AHKXHBJGV2SMNIP:/home/betiz/.local/share/containers/storage/overlay/l/MKO5WJPF6WOLLIDLKFAO62ITPR:/home/betiz/.local/share/containers/storage/overlay/l/D4IYBURNXMI3EW6M7A75X7XGYF:/home/betiz/.local/share/containers/storage/overlay/l/LWQ5YYUSW2NVRTSFECBGINHPII:/home/betiz/.local/share/containers/storage/overlay/l/HVPAV4EDHJQEF764JAG3HYWNZV:/home/betiz/.local/share/containers/storage/overlay/l/TSMOJLRD55EZE3XBJ743CYHUXW:/home/betiz/.local/share/containers/storage/overlay/l/TEDWWNXFZFZNMNKZYTGKUBRJHP,upperdir=/home/betiz/.local/share/containers/storage/overlay/252b3c006bd91b0afff8e94cff71462723112bd7da46162d9d8fba92a221215c/diff,workdir=/home/betiz/.local/share/containers/storage/overlay/252b3c006bd91b0afff8e94cff71462723112bd7da46162d9d8fba92a221215c/work,redirect_dir=nofollow,uuid=on,fsync=volatile,userxattr
+# syscalls that failed for a reason other than ENOENT
+      1 55    mkdir("/root/.spirits/managed-pi/.spirits-tmp-49", 0777) = -1 EEXIST (File exists)
+      2 55    mkdir("/root/.spirits/managed-pi/releases", 0777) = -1 EEXIST (File exists)
+      1 55    rename("/root/.spirits/managed-pi/releases/pi-npm-1.10.0", "/root/.spirits/managed-pi/.previous-49") = -1 EXDEV (Invalid cross-device link)
+      1 55    unlinkat(AT_FDCWD</opt/spirits>, "/root/.spirits/managed-pi/releases/pi-npm-1.10.0", 0) = -1 EISDIR (Is a directory)
+      2 56    mkdir("/root/.spirits/managed-pi/.spirits-tmp-49", 0777) = -1 EEXIST (File exists)
+      1 56    unlinkat(AT_FDCWD</opt/spirits>, "/root/.spirits/managed-pi/.previous-49", 0) = -1 EISDIR (Is a directory)
+      1 56    unlinkat(AT_FDCWD</opt/spirits>, "/root/.spirits/managed-pi/.spirits-tmp-49/bun-npm", 0) = -1 EISDIR (Is a directory)
+      1 57    mkdir("/root/.spirits/managed-pi/.spirits-tmp-49", 0777) = -1 EEXIST (File exists)
+# retreat rename (the lower-layer directory cannot be renamed aside)
+55    rename("/root/.spirits/managed-pi/releases/pi-npm-1.10.0", "/root/.spirits/managed-pi/.previous-49") = -1 EXDEV (Invalid cross-device link)
+# old-set delete (recursive delete of the lower-layer directory)
+55    unlinkat(AT_FDCWD</opt/spirits>, "/root/.spirits/managed-pi/releases/pi-npm-1.10.0", AT_REMOVEDIR) = 0
+# placement rename (prepared set -> releases/<set id>)
+74    rename("/root/.spirits/managed-pi/.spirits-tmp-49", "/root/.spirits/managed-pi/releases/pi-npm-1.10.0") = 0
+# current switch (the old current is a lower-layer symlink)
+57    rename("/root/.spirits/managed-pi/.current-49", "/root/.spirits/managed-pi/current") = 0

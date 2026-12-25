@@ -1,0 +1,54 @@
+# 指定環境の確認 (tasks 2.2 / C-2)
+
+日時: 2026-12-25T00:24:59.755Z
+ホスト: kii
+uid: uid=1000(spirits) gid=1000(spirits) groups=1000(spirits),4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev)
+
+## コマンドと終了値
+$ podman --version
+/bin/bash: line 1: podman: command not found
+
+exit=127
+
+$ spirits-sandbox --help
+/bin/bash: line 1: spirits-sandbox: command not found
+
+exit=127
+
+$ docker --version
+/bin/bash: line 1: docker: command not found
+
+exit=127
+
+$ buildah --version
+/bin/bash: line 1: buildah: command not found
+
+exit=127
+
+$ nerdctl --version
+/bin/bash: line 1: nerdctl: command not found
+
+exit=127
+
+## コンテナランタイムの痕迹
+/run/podman: absent
+/run/user/1000/podman.sock: absent
+/var/run/containers: absent
+/home/betiz/.local/share/containers: absent
+/home/betiz/.config/containers: absent
+
+## このコンテナの能力
+CapEff:	0000000000000000
+CapBnd:	00000000800405fb
+
+## このコンテナのルート
+551 494 0:57 / / rw,relatime - overlay overlay rw,lowerdir=/home/betiz/.local/share/containers/storage/overlay/l/Z6M7YWWNLJ22UYM2UWWMPHEKQU:/home/betiz/.local/share/containers/storage/overlay/l/Z6M7YWWNLJ22UYM2UWWMPHEKQU/../diff1:/home/beti
+## 補足
+このコンテナ自体が rootless Podman の spirits-sandbox (overlayfs の lowerdir が
+/home/betiz/.local/share/containers/storage/overlay/...) であるが、C-2 が求めるのは
+「新しい」rootless Podman spirits-sandbox で、イメージの下位層に焼いたセットを起点にすること。
+兄弟コンテナを起動する実行物・ソケット・権限が無いため、新しいインスタンスでは実測できない。
+
+## 結論
+新しい rootless Podman spirits-sandbox を起動できる環境ではない (podman 実行物・ソケット・兄弟コンテナ起動権限が無い)。
+tasks 2.2 は未完了のままとし、代替マウント (unshare -rm) の実測を完了扱いにしない (rule 1)。

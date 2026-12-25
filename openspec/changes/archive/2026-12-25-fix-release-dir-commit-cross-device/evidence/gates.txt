@@ -1,0 +1,19 @@
+# tasks 2.1 のフルゲート (2026-12-24、この変更の作業ツリー上で実行)
+
+| コマンド | exit |
+| --- | --- |
+| `bun run check` (root) | 0 |
+| `cd packages/spirits && bun test` | 0 (2702 pass / 0 fail) |
+| `bash scripts/test-clean-env.sh check test install` | 0 (171 passed / 0 failed) |
+| `bunx openspec validate fix-release-dir-commit-cross-device --strict` | 0 (valid) |
+
+`bun run check` は biome (`Checked 32 files ... No fixes applied`)、`tsc -p tsconfig.scripts.json --noEmit`、
+`packages/spirits` の `tsc --noEmit` をすべて通した。`bun test` は 169 ファイル、`expect()` 12082 件。
+
+## アーキテクチャ規約の baseline
+
+この変更で追加したファイルは `packages/spirits/test/fixtures/managed-pi-cross-device-child.ts` と
+`openspec/changes/fix-release-dir-commit-cross-device/evidence/` 配下である。
+`docs/architecture/convention-registry.md` の baseline が管理するのは循環の許可リストと重複の基数で、
+`bun test` の `architecture-conventions.test.ts` (real repo: no violations / cycles and duplication match
+the registry) が新規ファイルを含めて通過したため、baseline の再記録は不要と確認済みである。

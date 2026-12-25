@@ -1,0 +1,4 @@
+current -> releases/pi-npm-1.10.0
+current resolves to /tmp/spirits-xdev-repro/merged-update/.spirits/managed-pi/releases/pi-npm-1.10.0
+old marker: absent
+manifest.json: present

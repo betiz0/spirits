@@ -1,0 +1,3 @@
+spirits version: spirits 0.10.3-xdev.2 (Bun 1.5.0)
+launcher sha256: 7aceb1425b26912466196c94992223231fbc788cdbbb539650b14168a2ad840f
+bootstrap sha256: 0805f814451019827e29b933cc4221bbe404d41b4febf0867452df01eadf13b5
