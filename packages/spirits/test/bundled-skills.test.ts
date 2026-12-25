@@ -425,7 +425,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.8"');
+	expect(content).toContain('version: "1.9"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## User Decisions", "## Viewpoint Check");
 	// The shape the parser splits on, named in full.
@@ -526,6 +526,42 @@ test("the two review skills decide with one shared rule list and ask only in its
 	expect(classes).toContain("from the `Deciding Rules`");
 	expect(classes).not.toContain("decide the baseless numbers");
 	expect(body).not.toContain("human design judgment");
+});
+
+// spec `sprt-opsx-review-change` / 前回レビュー結果の受け取り, 前回指摘の確認, 前回結果の有無でレビューを
+// 2 相に分ける (add-numbered-review-reports, design D5・D7・D8・D9): the @file argument and its change-dir
+// regular-file limit, the Phase 2 range, and the Previous Findings table with the three confirmation values.
+test("sprt-opsx-review-change carries the previous-report argument, the two phases, and Previous Findings", () => {
+	const body = skillBody("sprt-opsx-review-change");
+	// The argument form names @file and the instruction next to the change name.
+	expect(body).toContain("<change> [@<file>] [<instruction>]");
+	// 前回レビュー結果の受け取り / D5: only a readable regular file inside the target change's directory,
+	// an expanded body only with the original path identified, and every failed check means no previous result.
+	const previous = section(body, "## Previous Review Result", "\n## ");
+	expect(previous).toContain("readable regular file inside the target change's directory");
+	expect(previous).toContain("expand");
+	expect(previous).toContain("cannot be identified");
+	expect(previous).toContain("treat the previous review result as absent");
+	// 2 相 / D9: Phase 2 is the three items, the changed artifacts are the planning artifacts newer than the
+	// previous report with an all-planning-artifacts fallback, and Phase 1 keeps the full-file reading.
+	const phases = section(body, "## Review Phases", "\n## ");
+	expect(phases).toContain('openspec validate "<name>" --strict');
+	expect(phases).toContain("newer than the previous `reviewN.md`");
+	expect(phases).toContain("never changed artifacts");
+	expect(phases).toContain("take every planning artifact instead");
+	expect(phases).toContain('every file under the change" reading is Phase 1\'s');
+	expect(phases).toContain("never move a found defect into that column");
+	// 前回指摘の確認 / D7・D8: the table, the three confirmation values, the no-previous-result refusal,
+	// and the carry-over of an unresolved finding with its previous ruling and Q.
+	const template = section(body, "## 3. Output Format", "\n## 4. Constraints");
+	const findings = section(template, "## Previous Findings", "## Seams");
+	expect(findings).toContain("解消");
+	expect(findings).toContain("一部解消");
+	expect(findings).toContain("未解消");
+	expect(findings).toContain("| ID | One-line summary | Confirmation |");
+	expect(findings).toContain("Never place it when there is none");
+	expect(findings).toContain("do not open a new R-n");
+	expect(findings).toContain("`- Ruling:`");
 });
 
 // spec `sprt-opsx-verify-deep` / 検証レポートの出力, 検証レポートを証拠の読み取りに含めない.

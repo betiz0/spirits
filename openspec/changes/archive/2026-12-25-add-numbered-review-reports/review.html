@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — add-numbered-review-reports</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — add-numbered-review-reports</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent">## Anchor
+
+1. 前回 review の結果を `reviewN.md` とし、1 から連番で change dir に残す。
+2. 書く主体は harness のままで、skill は読み取り専用を保つ。
+3. skill は前回の `reviewN.md` を引数 `@path` で受け取って読む。
+4. 引数に前回ファイルがあれば Phase 2 (前回指摘の解消確認と変更成果物)、なければ Phase 1 (A1-F6 全体) にする。
+5. report には `## Previous Findings` 節を置き、前回の各 R-n と今回の確認を載せる。
+6. 前回ファイルは change dir 内の通常ファイルに限定する。
+7. 入力は `&lt;change&gt; @&lt;file&gt; &lt;instruction&gt;` を許し、`--store` が付いた入力では従来どおり書かない。
+8. reviewN.md の要求は新規 capability `opsx-review-report` に置く。
+
+## In and Out of Scope
+
+- `reviewN.md` を harness が 1 から連番で書き、上書きしない。
+- `review.html` は従来どおり毎回上書きする。
+- skill が前回ファイルを読み、`## Previous Findings` を report に載せる。
+- 前回ファイルの有無で 2 相を切り替える。
+- `@file` と instruction を受け付ける引数解析。
+- 前回ファイルを change dir 内に限定する。
+- 新規 capability `opsx-review-report`。
+
+Out of scope:
+- skill を書き込み可能な側に変えること。
+- `review.html` の UI と上書き規則を変えること。
+- `@path` を pi のどちらが展開するかに固定すること (どちらでもよい)。
+- 既存 change に残った `review.html` を `reviewN.md` に移行すること。
+- review 以外の step の報告を連番にすること。
+
+## Completion Criteria
+
+- 1 回目の review で `review1.md` ができ、2 回目で `review2.md` ができるテスト。
+- 前回ファイルを `@path` で渡した review の report に `## Previous Findings` が出るテスト。
+- `@file` なしの review が Phase 1 (全体) になるテスト。
+- `--store` 付きの入力で `reviewN.md` が増えないテスト。
+- `bun test` の該当ケースが通り、`bun run check` が exit 0。
+
+## Open Questions
+
+- `@path` のファイルが無い、読めない、change dir 外にあるときに report へ何を書くか。
+- Phase 2 で「変更成果物」を mtimes / git diff / 全部のどれで決めるか。
+- instruction 文 (`指摘解消の確認`) を範囲の基準として使うか、表示だけにするか。
+- `## Previous Findings` を表にするか箇条書きにするか、status 値を何にするか。
+
+## Original Request
+
+````
+skill:sprt-opsx-review-change が指摘をファイルに残さないため、前回指摘の解消確認が取れない。
+直す方法を検討したい
+
+(ブレインストーミングの結果)
+- 出力は reviewN.md (review1.md から連番)。skill に前回ファイルを @path で渡す。
+- reviewN.md を書くのは harness のまま。
+- review.html は従来どおり。
+- `## Previous Findings` は report に残す。
+- @path は pi が展開しても skill が読んでもよい。
+- 前回ファイルは change dir 内に限定。
+- @file と instruction は許し、--store は従来どおり書かない。
+- spec は新規 opsx-review-report。
+````</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-2</code> — Blocker<div class="where">`design.md` / D7、`specs/sprt-opsx-review-change/spec.md` / 前回指摘の確認、`tasks.md` / 3.1</div><div class="fix">未解消・一部解消の指摘は同じ ID のまま今回の `## Findings` にも残し、重大度・Ruling・修正方向・必要な Q を維持する。解消済みだけを `## Previous Findings` に限定する（rule 1、2）。</div></li>
+      <li><code>R-3</code> — Blocker<div class="where">`design.md` / D5、`specs/sprt-opsx-review-change/spec.md` / 前回レビュー結果の受け取り、`tasks.md` / 3.1</div><div class="fix">展開済みでも元のパスと対象 change 内の通常ファイルであることを確認できた場合だけ受理し、確認不能・読取不能の場合は前回結果なしとする。対象版ホストでの観測を 3.1 に含める（rule 1）。</div></li>
+      <li><code>R-4</code> — Blocker<div class="where">`specs/sprt-opsx-review-change/spec.md` / 前回結果の有無でレビューを 2 相に分ける</div><div class="fix">Phase 2 の調査対象と intent のスコープを区別し、対象外の再調査は行わない一方、確認過程で判明した欠陥の分類と停止条件には現行の重大度規則を適用する（rule 2）。</div></li>
+      <li><code>R-5</code> — Major<div class="where">`design.md` / D9、`tasks.md` / 3.1</div><div class="fix">D9 の比較対象を計画成果物に限定し、時刻の精度不足・比較不能時は全計画成果物を対象とする規定を 3.1 に追加する。従来の全面審査指示との適用区分も明記する（rule 2、4）。</div></li>
+      <li><code>R-6</code> — Major<div class="where">`design.md` / D2、`tasks.md` / 1.1・1.2</div><div class="fix">D2 に兄弟層の依存制約から採番部分だけを局所実装する理由を記録し、ファイル作成は既存の `shared/regular-file.ts` の排他的作成処理を使うと 1.2 に明記する（rule 2、4）。</div></li>
+      <li><code>R-7</code> — Major<div class="where">`tasks.md` / 1.2・1.3・2.2</div><div class="fix">既存の run 境界・対象不成立・非対話・失敗テストに Markdown の確認を加え、正常時の最終回答との一致、通知 1 回、Markdown 保存失敗時も HTML の処理が継続することを検証する（rule 4）。</div></li>
+      <li><code>R-8</code> — Major<div class="where">`tasks.md` / 3.1</div><div class="fix">3.1 に前回ファイルなし、有効な `@file` と instruction、対象外・不在・非通常ファイル、未解消指摘を引き継ぐ連続レビューの入力と期待結果を記載し、実機観測を記録する（rule 4）。</div></li>
+      <li><code>R-9</code> — Minor<div class="where">`proposal.md` / What Changes・Impact、`tasks.md` / 2</div><div class="fix">What Changes に追加引数付き入力の保存条件変更を **BREAKING** と明記し、Impact のテストパスを訂正する。既存設計文書とテスト名の旧条件を更新する作業をグループ 2 に含める（rule 1、2）。</div></li>
+      <li><code>R-10</code> — Minor<div class="where">`specs/opsx-review-html/spec.md` / レビュー結果 HTML の対象の一致</div><div class="fix">MODIFIED の既存シナリオ見出しは維持し、本文でこのシナリオの「ほかの引数」は保存対象外となる `--store` 指定を指すことを明示する（rule 2）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <fieldset data-question="Q-1">
+      <legend>Q-1 — R-1</legend>
+    <p>有効な前回ファイルを渡したとき、全面レビューをやめて前回指摘と変更成果物の確認だけに限定しますか？</p>
+    <p class="muted">Original Request は前回指摘の確認を要求するが、全面レビューの省略は明記していない。`.pi/skills/openspec-review-rounds.md` には 2 相方針が既に存在する。</p>
+    <p class="muted">推奨: 2 相レビューを採用。前回指摘の解消確認という目的と、プロジェクトの既存運用に合う。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-0" name="question-0" value="0">
+      <label for="q-0-o-0">2 相レビューを採用</label>
+    </div>
+      <p>現在の intent の方針を承認し、`@file` ありでは修正確認に限定する。なしでは従来どおり全面レビューする。</p>
+    <div class="option">
+      <input type="radio" id="q-0-o-1" name="question-0" value="1">
+      <label for="q-0-o-1">Out of scope</label>
+    </div>
+      <p>審査範囲の切替を今回から外し、毎回全面レビューした上で前回指摘の確認を追加する。既存の審査範囲は維持されるが、修正ラウンドでも全面調査が繰り返される。</p>
+    <div class="option">
+      <input type="radio" id="q-0-own-radio" name="question-0" value="own">
+      <label for="q-0-own-radio">自分の案</label>
+    </div>
+    <textarea id="q-0-own" spellcheck="false" disabled></textarea>
+    <label for="q-0-supplement">補足</label>
+    <textarea id="q-0-supplement" spellcheck="false"></textarea>
+    </fieldset>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `add-numbered-review-reports`（初回レビュー、Phase 1）
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/add-numbered-review-reports/`
+- `skip_specs` / `retire_capabilities`: ともに未指定
+- `openspec/config.yaml`: rules あり。4 成果物の規則を適用。
+- `openspec status`: 全成果物 `done`。依存順は proposal → specs・design → tasks。
+- `openspec instructions`: proposal・specs・design・tasks の全件取得。各 instruction と config の rules を審査基準に使用。
+- `openspec validate --strict`: exit 0。
+- `openspec list --json`: active change は対象の 1 件だけ。競合なし。
+
+**読み取り対象**
+
+- change 配下の `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、delta spec 3 件。
+- 現行 `openspec/specs/{opsx-review-html,sprt-opsx-review-change}/spec.md`。
+- `openspec/specs/opsx-review-report/spec.md` は存在しない。新規 capability と一致。
+- `docs/architecture/convention-registry.md`、`.pi/skills/openspec-review-rounds.md`、`docs/spirits-design.md` の関連箇所。
+- `packages/spirits/src/` の `constants.ts`、`harness/review/html.ts`、同梱レビュー SKILL.md、`verify/report-name.ts`、`shared/regular-file.ts` などの関連実装と依存関係。
+- `packages/spirits/test/{harness-review-html,bundled-skills}.test.ts` の関連箇所。
+
+**既存実装の検索**
+
+`packages/spirits/src/{harness,shared,verify}` を中心に、`O_EXCL`、`nextReport`、`numbered`、`Previous Findings`、`--store`、`reviewN`、`writeReviewPage`、`d-verify` を検索。既存の連番保存処理と排他的ファイル作成処理を確認した。
+
+**規約**
+
+`docs/architecture/convention-registry.md` の全 9 規約は SHALL。所属・依存方向・ホスト境界・内部解決・循環・重複の判定方法と許可表を確認した。特に `harness → verify` は許可されず、`harness → shared` は許可される。
+
+**更新順**
+
+git log に対象成果物の履歴がなく、`ls -l` で確認した。
+
+| 時刻（12/25） | 成果物 |
+|---|---|
+| 05:02 | intent.md、proposal.md、opsx-review-report |
+| 05:03 | sprt-opsx-review-change |
+| 05:04 | design.md、tasks.md |
+| 05:05 | opsx-review-html |
+| 05:06 | intent.html |
+
+## validate Result
+
+```text
+Change 'add-numbered-review-reports' is valid
+```
+
+ERROR・WARNING・INFO なし。exit 0。
+
+## Intent Comparison
+
+| 比較対象 | 判定 |
+|---|---|
+| 連番保存、harness による書き込み | 原文から辿れる |
+| `review.html` の維持 | 原文から辿れる |
+| `@file`、instruction、`--store` の扱い | 原文から辿れる |
+| change dir 内への限定 | 原文から辿れる |
+| `## Previous Findings` | 原文から辿れる |
+| 新規 capability | 原文から辿れる |
+| 前回ファイルの有無による審査範囲の切替 | needs decision（R-1） |
+| intent → proposal の変更項目 | 全件辿れる |
+
+- Next candidates: なし。
+- Lines: **30 / 60 行**。上限内。
+- `intent.html` と `intent.md` の内容は一致。
+
+## Seams
+
+None（0 件）。
+
+既存の run 終端処理と同梱スキルを拡張する計画であり、新しい公開 interface、モジュール境界、登録口、外部依存は追加していない。新規 capability 自体は実装上の継ぎ目ではない。
+
+## Findings
+
+### [R-1] Major | E2・Intent Comparison
+
+- Target: `intent.md` / Anchor 4、In and Out of Scope、Completion Criteria
+- Problem: 前回ファイルを渡したとき、全面レビューをやめて修正確認だけに限定する判断が原文にない。
+- Evidence: 「前回ファイルがあれば Phase 2 (前回指摘の解消確認と変更成果物)」
+- Compared with: Original Request は前回指摘の解消確認と `## Previous Findings` を求めているが、審査範囲の縮小までは指定していない。
+- Confidence: confirmed
+- Ruling: needs decision
+- Fix direction: needs the user's decision — Q-1
+
+既存のプロジェクトスキルには 2 相レビューの根拠がある。ただし、今回の intent 照合は Original Request だけを根拠にするため、承認済みとは扱えない。
+
+### [R-2] Blocker | B5・C1・D3
+
+- Target: `design.md` / D7、`specs/sprt-opsx-review-change/spec.md` / 前回指摘の確認、`tasks.md` / 3.1
+- Problem: 未解消の指摘が 3 回目のレビューで確認対象から消える。
+- Evidence: 「前回 report の `## Findings` のみ」「新たな R-n を立てず、`## Previous Findings` で前回の ID を未解消として報告」
+- Compared with: 現行 spec の「YES/NO 判定」「レビュー後の修正指示の文」「推奨と選択肢の形」、既存 `harness/review/html.ts` の `parseMechanicalFindings`。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 未解消・一部解消の指摘は同じ ID のまま今回の `## Findings` にも残し、重大度・Ruling・修正方向・必要な Q を維持する。解消済みだけを `## Previous Findings` に限定する（rule 1、2）。
+
+具体例:
+
+| 回 | Findings | Previous Findings |
+|---|---|---|
+| review1.md | R-1 Blocker | なし |
+| review2.md | なし | R-1 未解消 |
+| review3.md | 確認対象なし | なし |
+
+このままでは未解消の Blocker が判定から消え得る。2 回目の `review.html` の機械的な修正一覧からも外れる。
+
+### [R-3] Blocker | B5・C5・E3
+
+- Target: `design.md` / D5、`specs/sprt-opsx-review-change/spec.md` / 前回レビュー結果の受け取り、`tasks.md` / 3.1
+- Problem: 展開済み本文だけを受け取った場合、対象 change 内の通常ファイルであることを確認できない。
+- Evidence: 「本文が渡されても、パスが渡されても同じ前回結果として扱う」
+- Compared with: intent Anchor 6、同 delta の「change dir 外、不在、または通常ファイルでないときは、前回のレビュー結果が無いものとして扱う」。
+- Confidence: confirmed（契約上の矛盾。実際のホストの展開形式は未確認）
+- Ruling: mechanical
+- Fix direction: 展開済みでも元のパスと対象 change 内の通常ファイルであることを確認できた場合だけ受理し、確認不能・読取不能の場合は前回結果なしとする。対象版ホストでの観測を 3.1 に含める（rule 1）。
+
+展開主体を固定する必要はない。必要なのは、入力の出所を確認できない本文を無条件に信用しないことである。
+
+### [R-4] Blocker | B5・E3
+
+- Target: `specs/sprt-opsx-review-change/spec.md` / 前回結果の有無でレビューを 2 相に分ける
+- Problem: Phase 2 の審査対象外という理由だけで、既存仕様が判定に数える欠陥まで `Findings Not Counted` に送れる。
+- Evidence: 「範囲外のものは `## Findings Not Counted` に次の候補として残さなければならない」
+- Compared with: 現行 spec「範囲の基準と判定に数えない指摘」の「範囲内の指摘はこの欄に載せず」「Blocker として判定に数える」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Phase 2 の調査対象と intent のスコープを区別し、対象外の再調査は行わない一方、確認過程で判明した欠陥の分類と停止条件には現行の重大度規則を適用する（rule 2）。
+
+審査範囲を狭めることと、発見済みの Blocker を判定から外すことは別である。
+
+### [R-5] Major | C1・D3・D4
+
+- Target: `design.md` / D9、`tasks.md` / 3.1
+- Problem: Phase 2 の変更成果物を選ぶ設計が実装タスクに落ちておらず、比較不能時の扱いも不足している。
+- Evidence: D9「前回 review より新しい mtime」、3.1 には該当規定なし（検索: `mtime`、`ls -l`、変更成果物）。
+- Compared with: 現行 SKILL.md の「every file under the change」と全面審査の指示。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D9 の比較対象を計画成果物に限定し、時刻の精度不足・比較不能時は全計画成果物を対象とする規定を 3.1 に追加する。従来の全面審査指示との適用区分も明記する（rule 2、4）。
+
+通常の `ls -l` では同じ分に更新されたファイルの順序を区別できない。また、生成された `review.html` を変更成果物に含めると、計画成果物が未変更でもフォールバック条件が崩れる。
+
+### [R-6] Major | F4・C1
+
+- Target: `design.md` / D2、`tasks.md` / 1.1・1.2
+- Problem: 既存の連番保存処理と同じ責務を新たに実装する計画だが、重複を許容する理由がない。
+- Evidence: 「最大値 + 1」「dir 走査」
+- Compared with: `packages/spirits/src/verify/report-name.ts` の `reportSeriesPattern`、`nextReportNumber`、`createReportFile`。`ARCH-SPIRITS-LAYER` は `harness → verify` を許可していない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D2 に兄弟層の依存制約から採番部分だけを局所実装する理由を記録し、ファイル作成は既存の `shared/regular-file.ts` の排他的作成処理を使うと 1.2 に明記する（rule 2、4）。
+
+既存の `writeRegularFile` は HTML の上書き用であり、連番履歴の保存にそのまま流用するべきではない。今回のために新しい共通層を追加する必要もない。
+
+### [R-7] Major | D2・D3
+
+- Target: `tasks.md` / 1.2・1.3・2.2
+- Problem: Markdown 固有の書き込み失敗、保存内容、run 境界、通知数を確認する検証が不足している。
+- Evidence: 1.3 は「連番」「既存の `reviewN.md` を書き換えない」「シンボリックリンク」を列挙している。
+- Compared with: `specs/opsx-review-report/spec.md` の作成・対象一致要件、`test/harness-review-html.test.ts:694–810` の既存テスト。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 既存の run 境界・対象不成立・非対話・失敗テストに Markdown の確認を加え、正常時の最終回答との一致、通知 1 回、Markdown 保存失敗時も HTML の処理が継続することを検証する（rule 4）。
+
+既存テストの多くは `review.html` の有無しか確認していない。また、既存の `reviewN.md` がリンクなら最大番号が進むため、それだけでは Markdown 作成失敗の検証にならない。
+
+### [R-8] Major | D2・D3・D4
+
+- Target: `tasks.md` / 3.1
+- Problem: 実機観測を要求しているが、どの入力と結果を照合するかが定まっていない。
+- Evidence: 「本文に規定があり、実機で観測できること」
+- Compared with: intent Completion Criteria、`sprt-opsx-review-change` delta の 3 つの ADDED Requirement。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 3.1 に前回ファイルなし、有効な `@file` と instruction、対象外・不在・非通常ファイル、未解消指摘を引き継ぐ連続レビューの入力と期待結果を記載し、実機観測を記録する（rule 4）。
+
+モデルへの指示で実現する部分に自動テストの追加は求めない。
+
+### [R-9] Minor | A3・A5・E1
+
+- Target: `proposal.md` / What Changes・Impact、`tasks.md` / 2
+- Problem: 追加引数付き入力の保存動作が変わることと、その影響先が正確に記録されていない。
+- Evidence: Impact の `packages/spirits/test/harness/review/`。
+- Compared with: 現行 HTML spec は追加引数付き入力で書き込みを禁止。実際のテストは `packages/spirits/test/harness-review-html.test.ts` と `packages/spirits/test/bundled-skills.test.ts`。`docs/spirits-design.md:150` にも旧条件が残る。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: What Changes に追加引数付き入力の保存条件変更を **BREAKING** と明記し、Impact のテストパスを訂正する。既存設計文書とテスト名の旧条件を更新する作業をグループ 2 に含める（rule 1、2）。
+
+`@file` と instruction の許可自体は原文が指定しており、受け入れ判断の再確認は不要。
+
+### [R-10] Minor | B4・E3
+
+- Target: `specs/opsx-review-html/spec.md` / レビュー結果 HTML の対象の一致
+- Problem: 既存シナリオ名が、新しい追加引数の許可条件と反対の意味を持つ。
+- Evidence: `#### Scenario: 第 1 引数の後ろにほかの引数があれば書かず通知する`
+- Compared with: 同じ要件の「`@file` と instruction が続く入力では書く」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: MODIFIED の既存シナリオ見出しは維持し、本文でこのシナリオの「ほかの引数」は保存対象外となる `--store` 指定を指すことを明示する（rule 2）。
+
+既存シナリオを削除して名前だけを変更すると、archive 時の欠落検査に抵触するため、見出し変更は求めない。
+
+## Findings Not Counted
+
+なし。
+
+## User Decisions
+
+### [Q-1] R-1
+
+- Question: 有効な前回ファイルを渡したとき、全面レビューをやめて前回指摘と変更成果物の確認だけに限定しますか？
+- Options:
+  1. 2 相レビューを採用: 現在の intent の方針を承認し、`@file` ありでは修正確認に限定する。なしでは従来どおり全面レビューする。
+  2. Out of scope: 審査範囲の切替を今回から外し、毎回全面レビューした上で前回指摘の確認を追加する。既存の審査範囲は維持されるが、修正ラウンドでも全面調査が繰り返される。
+- Facts: Original Request は前回指摘の確認を要求するが、全面レビューの省略は明記していない。`.pi/skills/openspec-review-rounds.md` には 2 相方針が既に存在する。
+- Recommendation: 2 相レビューを採用。前回指摘の解消確認という目的と、プロジェクトの既存運用に合う。
+
+## Viewpoint Check
+
+問題なしの観点:
+
+| 分類 | 観点 |
+|---|---|
+| Proposal | A1、A2、A4、A6 |
+| Delta specs | B1、B2、B3、B6、B7、B8、B9、B10、B11、B12、B13 |
+| Design | C2、C3、C4 |
+| Tasks | D1、D5、D6、D7 |
+| Generation Path | なし（E1〜E3 は指摘あり） |
+| Abstraction | F1、F2、F3、F5、F6 |
+
+補足:
+
+- MODIFIED の全要件名と既存シナリオの保持を確認した。
+- ADDED の既存要件名との衝突なし。
+- 新規 capability の Purpose は 50 文字以上。
+- REMOVED・RENAMED・capability 廃止なし。
+- 新規依存、規約変更、許可表変更の計画なし。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | **3 件**：R-2、R-3、R-4 |
+| Major | 5 件：R-1、R-5、R-6、R-7、R-8 |
+| Minor | 2 件：R-9、R-10 |
+| Findings Not Counted | 0 件 |
+| needs decision | Q-1 |
+| Seams | 0 件 |
+| validate | PASS |
+| Implementation start | **NO** |
+
+最優先は **R-2 の未解消指摘の引き継ぎ**。今回の目的である前回指摘の解消確認が、3 回目のレビューで機能しなくなる。
+
+- Unconfirmed items: 対象版 Pi における `@file` の実際の展開形式と、展開後に元のパスを確認できるかは未確認。読み取り専用レビューのため実装・実機テストは未実施。
+- 成果物・コードの変更なし。
+
+## Fix Instructions
+
+```text
+/opsx-update add-numbered-review-reports
+
+レビュー指摘のうち以下だけを変更成果物に反映する。
+列挙していない変更は行わない。intent.md は変更しない。
+
+## Fix artifacts
+
+- [R-2] design.md D7、sprt-opsx-review-change delta、tasks.md 3.1: 未解消・一部解消の R-n を同じ ID で今回の Findings にも残す。重大度、Ruling、修正方向、必要な Q を維持する。解消済みだけを Previous Findings に限定する。3 回目でも未解消の Blocker が判定から消えないことを確認する（rule 1、2）。
+
+- [R-3] design.md D5、sprt-opsx-review-change delta、tasks.md 3.1: 展開済み本文でも元のパスと対象 change 内の通常ファイルであることを確認できる場合だけ受理する。確認不能・読取不能は前回結果なしとする。対象版ホストの実際の展開形式を観測する（rule 1）。
+
+- [R-4] sprt-opsx-review-change delta: Phase 2 の調査対象と intent のスコープを区別する。対象外を再調査しない一方、確認過程で判明した欠陥には現行の重大度・停止条件を適用する（rule 2）。
+
+- [R-5] design.md D9、tasks.md 3.1: mtime の比較対象を計画成果物に限定する。時刻精度不足・比較不能時には全計画成果物を対象とする。SKILL.md の全面審査指示との適用区分も明記する（rule 2、4）。
+
+- [R-6] design.md D2、tasks.md 1.1・1.2: verify/report-name.ts と同責務の採番について ARCH-SPIRITS-LAYER による兄弟層の依存制約を記録し、採番だけを局所実装する理由を示す。ファイル作成は既存の shared/regular-file.ts の排他的作成処理を使う（rule 2、4）。
+
+- [R-7] tasks.md 1.2・1.3・2.2: 既存の run 境界、対象不成立、非対話、失敗テストに Markdown の確認を加える。最終回答との一致、通知 1 回、Markdown 保存失敗でも HTML 処理が継続することを実経路で検証する（rule 4）。
+
+- [R-8] tasks.md 3.1: 前回ファイルなし、有効な @file と instruction、対象外・不在・非通常ファイル、未解消指摘を引き継ぐ連続レビューの入力と期待結果を明記し、実機観測を記録する。モデル指示部分に自動テストを追加しない（rule 4）。
+
+- [R-9] proposal.md What Changes・Impact、tasks.md グループ 2: 追加引数付き入力の保存条件変更を BREAKING と明記し、テストパスを実在する harness-review-html.test.ts と bundled-skills.test.ts に訂正する。docs/spirits-design.md の既存記述とテスト名の旧条件を更新する作業を含める（rule 1、2）。
+
+- [R-10] opsx-review-html delta: MODIFIED の既存シナリオ見出しを維持し、「ほかの引数」が保存対象外の --store 指定を指すことを本文で明示する（rule 2）。
+
+## Items needing a user decision
+
+- [Q-1] (R-1) 有効な前回ファイルを渡したとき、全面レビューをやめて前回指摘と変更成果物の確認だけに限定しますか？
+  1. 2 相レビューを採用: 現在の intent の方針を承認し、@file ありでは修正確認に限定する。なしでは全面レビューする。
+  2. Out of scope: 審査範囲の切替を外し、毎回全面レビューと前回指摘の確認を行う。全面調査の繰り返しは残る。
+  推奨: 2 相レビューを採用。
+
+- この文の後に回答があれば利用者の決定として扱う。未回答の項目は反映しない。intent.md の改訂が必要な場合は利用者による改訂を待つ。
+
+## When done
+
+- 範囲の基準は intent.md とする。基準から辿れない変更を追加せず、次の候補として報告する。
+- openspec validate add-numbered-review-reports --strict を実行し、各指摘について変更ファイルと結果を報告する。
+- git 操作、openspec archive、openspec sync は行わない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"add-numbered-review-reports","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[{"id":"Q-1","title":"R-1","ask":"有効な前回ファイルを渡したとき、全面レビューをやめて前回指摘と変更成果物の確認だけに限定しますか？","rationale":"Original Request は前回指摘の確認を要求するが、全面レビューの省略は明記していない。`.pi/skills/openspec-review-rounds.md` には 2 相方針が既に存在する。","recommendation":"2 相レビューを採用。前回指摘の解消確認という目的と、プロジェクトの既存運用に合う。","options":[{"name":"2 相レビューを採用","description":"現在の intent の方針を承認し、`@file` ありでは修正確認に限定する。なしでは従来どおり全面レビューする。"},{"name":"Out of scope","description":"審査範囲の切替を今回から外し、毎回全面レビューした上で前回指摘の確認を追加する。既存の審査範囲は維持されるが、修正ラウンドでも全面調査が繰り返される。"}]}],"mechanicalRs":[{"id":"R-2","severity":"Blocker","target":"`design.md` / D7、`specs/sprt-opsx-review-change/spec.md` / 前回指摘の確認、`tasks.md` / 3.1","direction":"未解消・一部解消の指摘は同じ ID のまま今回の `## Findings` にも残し、重大度・Ruling・修正方向・必要な Q を維持する。解消済みだけを `## Previous Findings` に限定する（rule 1、2）。"},{"id":"R-3","severity":"Blocker","target":"`design.md` / D5、`specs/sprt-opsx-review-change/spec.md` / 前回レビュー結果の受け取り、`tasks.md` / 3.1","direction":"展開済みでも元のパスと対象 change 内の通常ファイルであることを確認できた場合だけ受理し、確認不能・読取不能の場合は前回結果なしとする。対象版ホストでの観測を 3.1 に含める（rule 1）。"},{"id":"R-4","severity":"Blocker","target":"`specs/sprt-opsx-review-change/spec.md` / 前回結果の有無でレビューを 2 相に分ける","direction":"Phase 2 の調査対象と intent のスコープを区別し、対象外の再調査は行わない一方、確認過程で判明した欠陥の分類と停止条件には現行の重大度規則を適用する（rule 2）。"},{"id":"R-5","severity":"Major","target":"`design.md` / D9、`tasks.md` / 3.1","direction":"D9 の比較対象を計画成果物に限定し、時刻の精度不足・比較不能時は全計画成果物を対象とする規定を 3.1 に追加する。従来の全面審査指示との適用区分も明記する（rule 2、4）。"},{"id":"R-6","severity":"Major","target":"`design.md` / D2、`tasks.md` / 1.1・1.2","direction":"D2 に兄弟層の依存制約から採番部分だけを局所実装する理由を記録し、ファイル作成は既存の `shared/regular-file.ts` の排他的作成処理を使うと 1.2 に明記する（rule 2、4）。"},{"id":"R-7","severity":"Major","target":"`tasks.md` / 1.2・1.3・2.2","direction":"既存の run 境界・対象不成立・非対話・失敗テストに Markdown の確認を加え、正常時の最終回答との一致、通知 1 回、Markdown 保存失敗時も HTML の処理が継続することを検証する（rule 4）。"},{"id":"R-8","severity":"Major","target":"`tasks.md` / 3.1","direction":"3.1 に前回ファイルなし、有効な `@file` と instruction、対象外・不在・非通常ファイル、未解消指摘を引き継ぐ連続レビューの入力と期待結果を記載し、実機観測を記録する（rule 4）。"},{"id":"R-9","severity":"Minor","target":"`proposal.md` / What Changes・Impact、`tasks.md` / 2","direction":"What Changes に追加引数付き入力の保存条件変更を **BREAKING** と明記し、Impact のテストパスを訂正する。既存設計文書とテスト名の旧条件を更新する作業をグループ 2 に含める（rule 1、2）。"},{"id":"R-10","severity":"Minor","target":"`specs/opsx-review-html/spec.md` / レビュー結果 HTML の対象の一致","direction":"MODIFIED の既存シナリオ見出しは維持し、本文でこのシナリオの「ほかの引数」は保存対象外となる `--store` 指定を指すことを明示する（rule 2）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

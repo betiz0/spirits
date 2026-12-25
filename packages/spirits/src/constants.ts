@@ -1851,6 +1851,19 @@ export const INTENT_APPLY_NEXT_STEP =
  */
 export const REVIEW_HTML_FILE_NAME = "review.html";
 
+/**
+ * The prefix of a saved review report: `review1.md`, `review2.md`, … beside the page it reviews.
+ *
+ * The review layer scans the change directory with {@link REVIEW_REPORT_FILE_EXTENSION} and builds the
+ * next name from these two constants. The numbering lives there rather than in `verify/report-name.ts`
+ * because the layer rule keeps `harness` and `verify` from importing each other, and one shared layer
+ * for a single series was judged not worth the seam (design D2 of `add-numbered-review-reports`).
+ */
+export const REVIEW_REPORT_FILE_PREFIX = "review";
+
+/** The extension of a saved review report — see {@link REVIEW_REPORT_FILE_PREFIX}. */
+export const REVIEW_REPORT_FILE_EXTENSION = ".md";
+
 /** Sent once after `review.html` is written, with the path of the file in place of `{path}`. */
 export const REVIEW_HTML_NOTICE = "spirits: review page written to {path}";
 

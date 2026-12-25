@@ -13,7 +13,7 @@
  */
 
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExecResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -629,6 +629,11 @@ async function reviewRun(
 
 const reviewPage = (changeRoot: string): string => path.join(changeRoot, "review.html");
 
+/** The saved review reports of a change directory, whatever number they carry. */
+async function savedReports(changeRoot: string): Promise<string[]> {
+	return (await readdir(changeRoot)).filter((name) => /^review\d+\.md$/u.test(name)).sort();
+}
+
 test("a review that ends cleanly writes the page and says so once with its URL", async () => {
 	const { changeRoot } = await makeChange(INTENT_FIXTURE);
 	const harness = await reviewHarness({ cwd: changeRoot, urls: [`http://192.0.2.10:4738/add-one/review.html`] });
@@ -699,6 +704,7 @@ test("a settle boundary alone writes nothing: the write waits for the run to be 
 	await reviewRun(harness, { settled: false });
 
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
+	expect(await savedReports(changeRoot)).toEqual([]);
 });
 
 test("a run recorded as aborted or error writes nothing even when the settle says it was not aborted", async () => {
@@ -710,6 +716,7 @@ test("a run recorded as aborted or error writes nothing even when the settle say
 		await reviewRun(harness, { outcome });
 
 		expect(await Bun.file(reviewPage(changeRoot)).exists(), outcome).toBe(false);
+		expect(await savedReports(changeRoot), outcome).toEqual([]);
 		expect(harness.notices, outcome).toEqual([]);
 		expect(harness.pi.errors, outcome).toEqual([]);
 	}
@@ -723,6 +730,7 @@ test("a settle that reports an abort writes nothing", async () => {
 	await reviewRun(harness, { outcome: "completed", aborted: true });
 
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
+	expect(await savedReports(changeRoot)).toEqual([]);
 });
 
 test("an input with no change name writes nothing and says so once", async () => {
@@ -734,22 +742,48 @@ test("an input with no change name writes nothing and says so once", async () =>
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
 	// No CLI call was made either: there was no name to ask about.
 	expect(harness.pi.execs).toEqual([]);
+	expect(await savedReports(changeRoot)).toEqual([]);
 	expect(harness.notices).toEqual([{ message: REVIEW_TARGET_UNRESOLVED_NOTICE, type: "info" }]);
 });
 
-test("an input whose name is followed by another argument writes nothing and says so once", async () => {
+test("an input whose name is followed by --store writes nothing and says so once", async () => {
 	const { changeRoot } = await makeChange(INTENT_FIXTURE);
 	const harness = await reviewHarness({ cwd: changeRoot });
 	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
 
 	// A store the review was asked to read is not a directory this layer may write into, so no name is held
-	// at all (spec 対象の一致 / 第 1 引数の後ろにほかの引数があれば書かず通知する).
+	// at all — the "other argument" of the spec's scenario is exactly this flag, and neither the page nor a
+	// numbered report is written, and the notice stays the single one (spec 対象の一致).
 	await reviewRun(harness, { input: `/skill:${REVIEW_STEP_NAME} add-one --store other-repo` });
 
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
 	expect(await readdir(changeRoot)).toEqual(["intent.md"]);
 	expect(harness.pi.execs).toEqual([]);
 	expect(harness.notices).toEqual([{ message: REVIEW_TARGET_UNRESOLVED_NOTICE, type: "info" }]);
+});
+
+// A second round names its previous report with `@<file>` and adds an instruction (spec `opsx-review-html` /
+// @file と instruction が続く入力では書く, and `opsx-review-report` / 対象の一致): the extra arguments are the
+// review's own and do not cancel the target, so both writes land — and the report writes without adding a
+// notice of its own (R-7).
+test("an input with @file and an instruction writes the page and the next report", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	await writeFile(path.join(changeRoot, "review1.md"), "first round\n", "utf8");
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness, {
+		input: `/skill:${REVIEW_STEP_NAME} add-one @openspec/changes/add-one/review1.md 指摘解消の確認`,
+	});
+
+	expect(await Bun.file(reviewPage(changeRoot)).text()).toContain("<!doctype html>");
+	expect(await savedReports(changeRoot)).toEqual(["review1.md", "review2.md"]);
+	expect(await Bun.file(path.join(changeRoot, "review2.md")).text()).toBe(REVIEW_FIXTURE);
+	// The previous report the input pointed at keeps its bytes: a review reads it back, never rewrites it.
+	expect(await Bun.file(path.join(changeRoot, "review1.md")).text()).toBe("first round\n");
+	expect(harness.notices).toHaveLength(1);
+	expect(harness.notices[0]?.message).toContain(reviewPage(changeRoot));
+	expect(harness.pi.errors).toEqual([]);
 });
 
 test("a change the CLI cannot resolve writes nothing and says so once", async () => {
@@ -760,6 +794,7 @@ test("a change the CLI cannot resolve writes nothing and says so once", async ()
 	await reviewRun(harness);
 
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
+	expect(await savedReports(changeRoot)).toEqual([]);
 	expect(harness.notices).toEqual([{ message: REVIEW_TARGET_UNRESOLVED_NOTICE, type: "info" }]);
 	expect(harness.pi.errors).toEqual([]);
 });
@@ -773,6 +808,7 @@ test("a session that is not a terminal writes nothing", async () => {
 		await reviewRun(harness);
 
 		expect(await Bun.file(reviewPage(changeRoot)).exists(), mode).toBe(false);
+		expect(await savedReports(changeRoot), mode).toEqual([]);
 		expect(harness.notices, mode).toEqual([]);
 		expect(harness.pi.errors, mode).toEqual([]);
 	}
@@ -790,6 +826,7 @@ test("a directory that will not take the page leaves nothing behind", async () =
 	}
 
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
+	expect(await savedReports(changeRoot)).toEqual([]);
 	expect(harness.notices).toEqual([]);
 	expect(harness.pi.errors).toEqual([]);
 });
@@ -832,6 +869,7 @@ test("a run of another step is none of this layer's business", async () => {
 	await reviewRun(harness);
 
 	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(false);
+	expect(await savedReports(changeRoot)).toEqual([]);
 	expect(harness.notices).toEqual([]);
 });
 
@@ -858,9 +896,95 @@ test("the page is overwritten on the next review of the same change", async () =
 	await reviewRun(harness);
 
 	expect(await Bun.file(reviewPage(changeRoot)).text()).toBe(first);
-	// One file, no numbered twin.
+	// The page stays the one file overwritten in place; the runs stack up beside it as numbered reports,
+	// one per run, and the first page's twin report keeps its bytes (spec `opsx-review-report`).
+	expect(await Bun.file(path.join(changeRoot, "review1.md")).text()).toBe(REVIEW_FIXTURE);
+	expect(await Bun.file(path.join(changeRoot, "review2.md")).text()).toBe(REVIEW_FIXTURE);
 	const names = await readdir(changeRoot);
-	expect(names.sort()).toEqual(["intent.md", "review.html"]);
+	expect(names.sort()).toEqual(["intent.md", "review.html", "review1.md", "review2.md"]);
+});
+
+// spec `opsx-review-report` / レビュー結果 Markdown の作成: the report is the run's answer verbatim, saved
+// at the same settle as the page, and its one write buys no notice of its own — the page's notice stays
+// the single line the terminal sees.
+test("a clean review saves its answer verbatim as review1.md beside the page", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness);
+
+	expect(await Bun.file(path.join(changeRoot, "review1.md")).text()).toBe(REVIEW_FIXTURE);
+	expect(await savedReports(changeRoot)).toEqual(["review1.md"]);
+	expect(await Bun.file(reviewPage(changeRoot)).exists()).toBe(true);
+	// One notice, and it is the page's — the report adds none.
+	expect(harness.notices).toHaveLength(1);
+	expect(harness.notices[0]?.message).toContain(reviewPage(changeRoot));
+	expect(harness.pi.errors).toEqual([]);
+});
+
+// spec `opsx-review-report` / レビュー結果 Markdown は連番で残る: the number is one past the highest,
+// a gap is never repaired, and the earlier reports keep the bytes they had.
+test("a gap in the series is skipped and the earlier reports keep their bytes", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	await writeFile(path.join(changeRoot, "review1.md"), "first round\n", "utf8");
+	await writeFile(path.join(changeRoot, "review3.md"), "third round\n", "utf8");
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness);
+
+	expect(await savedReports(changeRoot)).toEqual(["review1.md", "review3.md", "review4.md"]);
+	expect(await Bun.file(path.join(changeRoot, "review4.md")).text()).toBe(REVIEW_FIXTURE);
+	expect(await Bun.file(path.join(changeRoot, "review1.md")).text()).toBe("first round\n");
+	expect(await Bun.file(path.join(changeRoot, "review3.md")).text()).toBe("third round\n");
+	expect(harness.notices).toHaveLength(1);
+});
+
+// spec `opsx-review-report` / 対象の一致, 書き込み先がシンボリックリンクなら書かない: the series number
+// walks past the link, so the exclusive create lands the report at the next number — and the link itself
+// is never opened for writing (`O_NOFOLLOW`), which is what keeps its target's bytes untouched.
+test("an existing reviewN.md that is a symlink is never written through", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	const outside = path.join(path.dirname(path.dirname(changeRoot)), "outside.md");
+	await writeFile(outside, "not a review\n", "utf8");
+	await symlink(outside, path.join(changeRoot, "review1.md"));
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+
+	await reviewRun(harness);
+
+	expect(await Bun.file(outside).text()).toBe("not a review\n");
+	expect((await lstat(path.join(changeRoot, "review1.md"))).isSymbolicLink()).toBe(true);
+	// The scan counts the link as the highest number and lands the answer at the next one, untouched names aside.
+	expect(await savedReports(changeRoot)).toEqual(["review1.md", "review2.md"]);
+	expect(await Bun.file(path.join(changeRoot, "review2.md")).text()).toBe(REVIEW_FIXTURE);
+	expect(harness.notices).toHaveLength(1);
+	expect(harness.pi.errors).toEqual([]);
+});
+
+// Markdown-specific failure (R-7): the page already exists and is writable, so its in-place rewrite can
+// land while a *new* name cannot — a directory without write permission fails only the exclusive create.
+// The run must lose the report and nothing else: page rewritten, its one notice, no error.
+test("a directory that will not take new files loses only the report: the page is rewritten and said so once", async () => {
+	const { changeRoot } = await makeChange(INTENT_FIXTURE);
+	await writeFile(reviewPage(changeRoot), "<!doctype html><p>stale</p>", "utf8");
+	await chmod(changeRoot, 0o500);
+	const harness = await reviewHarness({ cwd: changeRoot });
+	harness.pi.execAnswers.push(execResult({ stdout: JSON.stringify({ changeRoot }) }));
+	try {
+		await reviewRun(harness);
+	} finally {
+		await chmod(changeRoot, 0o700);
+	}
+
+	const written = await Bun.file(reviewPage(changeRoot)).text();
+	expect(written).toContain("レビュー結果をブラウザで読めるようにする");
+	expect(written).not.toContain("stale");
+	// No report was created, and the failure stayed silent: no notice beside the page's, no error.
+	expect(await savedReports(changeRoot)).toEqual([]);
+	expect(harness.notices).toHaveLength(1);
+	expect(harness.pi.errors).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------

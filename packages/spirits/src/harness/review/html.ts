@@ -1,12 +1,16 @@
 /**
- * The review page: `review.html`, written next to the change it reviewed.
+ * The review page: `review.html`, written next to the change it reviewed, beside the run's own Markdown
+ * saved as `reviewN.md`. A review run ends with a long Markdown report in the terminal. The person
+ * reading it has questions to answer (the `### [Q-n]` items) and findings nobody has to decide on (the
+ * mechanical `### [R-n]` ones), and the answer has to reach `/skill:openspec-update-change` as one text.
+ * This file turns that report into a single page: the intent it was reviewed against at the top, the
+ * questions as radio buttons with a free input of their own and a supplement field each, the mechanical
+ * findings as a list, the whole report below, and a button that builds the update text (spec
+ * `opsx-review-html` / 判断事項の質問形式).
  *
- * A review run ends with a long Markdown report in the terminal. The person reading it has questions to
- * answer (the `### [Q-n]` items) and findings nobody has to decide on (the mechanical `### [R-n]` ones),
- * and the answer has to reach `/skill:openspec-update-change` as one text. This file turns that report into
- * a single page: the intent it was reviewed against at the top, the questions as radio buttons with a free
- * input of their own and a supplement field each, the mechanical findings as a list, the whole report below,
- * and a button that builds the update text (spec `opsx-review-html` / 判断事項の質問形式).
+ * The Markdown itself is saved too, as the next `reviewN.md` of the change, before the page is built: the
+ * numbered report is what the next review round reads back as its previous findings (spec
+ * `opsx-review-report` / レビュー結果 Markdown は連番で残る). The page stays one file overwritten in place.
  *
  * The page makes no write-back call of any kind. There is no form, no submit, no `fetch`: the only way back
  * into spirits is the text the person copies out of it, which is what keeps the review read-only and lets
@@ -28,6 +32,7 @@
  */
 
 import path from "node:path";
+import { readdir } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	EXTENSION_MODE_TUI,
@@ -37,6 +42,8 @@ import {
 	REVIEW_HTML_NOTICE,
 	REVIEW_GLOBAL_INSTRUCTION_LABEL,
 	REVIEW_OWN_IDEA_LABEL,
+	REVIEW_REPORT_FILE_EXTENSION,
+	REVIEW_REPORT_FILE_PREFIX,
 	REVIEW_TEMPLATE_NOTHING,
 	REVIEW_STEP_NAME,
 	REVIEW_SUPPLEMENT_LABEL,
@@ -54,7 +61,7 @@ import {
 	type ReviewQuestion,
 } from "../../shared/markdown-sections.ts";
 import { buildReviewDigest, renderReviewDigestTranscript, type ReviewDigestTranscriptData } from "./digest.ts";
-import { readRegularTextFile, writeRegularFile } from "../../shared/regular-file.ts";
+import { createRegularFileExclusive, readRegularTextFile, writeRegularFile } from "../../shared/regular-file.ts";
 import { lastAssistantText } from "../../shared/run-answer.ts";
 import type { ChangeRootAnswer } from "../../shared/change-root-answer.ts";
 import type { IntentStepPhase } from "../intent/target.ts";
@@ -62,6 +69,15 @@ import pasteSource from "./paste.js" with { type: "text" };
 
 /** The boundary outcome that says a run finished on its own terms rather than being stopped or failing. */
 const AGENT_OUTCOME_COMPLETED = "completed";
+
+/**
+ * A `--store` option in a review's argument text, with or without its id, in either spelling.
+ *
+ * It is the one thing behind the change name that cancels the target: the review would read another
+ * repository and this layer would write into it. An `@<file>` of a previous report and the round's
+ * instruction are the review's own arguments and keep it (spec `opsx-review-html` / 対象の一致).
+ */
+const REVIEW_STORE_FLAG = /(?:^|\s)--store(?:$|[=\s])/u;
 
 /** The one escape a text node needs. */
 function escapeHtml(text: string): string {
@@ -395,10 +411,12 @@ export function registerReviewHtml(pi: ExtensionAPI, options: ReviewHtmlOptions)
 		if (!options.phase.stepStartedByInput()) return undefined;
 		const runId = runningRun();
 		if (runId === undefined) return undefined;
-		// A name with something behind it (`--store <id>`) is not a target: the review would read one repository
-		// and this layer would write another, so the run ends with the "no target" notice instead (spec 対象の一致).
+		// A name followed by a `--store` is not a target: the review would read one repository and this layer
+		// would write another, so the run ends with the "no target" notice instead. The `@<file>` of a previous
+		// report and the instruction that follows it are the review's own arguments — a second round names its
+		// change and its previous findings on the same line — so they keep the target (spec 対象の一致).
 		const line = options.parseCommandInput(event.text);
-		const named = line !== undefined && line.firstArgument !== "" && line.rest === line.firstArgument;
+		const named = line !== undefined && line.firstArgument !== "" && !REVIEW_STORE_FLAG.test(line.rest);
 		slots.set(runId, { changeName: named ? line.firstArgument : undefined, answer: undefined });
 		return undefined;
 	});
@@ -459,6 +477,27 @@ export function registerReviewHtml(pi: ExtensionAPI, options: ReviewHtmlOptions)
 }
 
 /**
+ * The number the next `reviewN.md` of `dir` takes: one past the highest of the series, or 1.
+ *
+ * A gap is left alone — the number counts review rounds, not free names — and only the two name
+ * constants decide what belongs to the series, so `review.html` and any note beside it never advance it.
+ * The scan is harness-local on purpose: `verify/report-name.ts` holds the same duty, but the layer rule
+ * keeps `harness` from importing `verify` for one numbering (design D2 of `add-numbered-review-reports`).
+ * A `readdir` failure is thrown to the caller, which treats it as "no report this round".
+ */
+async function nextReviewReportNumber(dir: string): Promise<number> {
+	let highest = 0;
+	for (const name of await readdir(dir)) {
+		if (!name.startsWith(REVIEW_REPORT_FILE_PREFIX) || !name.endsWith(REVIEW_REPORT_FILE_EXTENSION)) continue;
+		const digits = name.slice(REVIEW_REPORT_FILE_PREFIX.length, name.length - REVIEW_REPORT_FILE_EXTENSION.length);
+		if (!/^\d+$/u.test(digits)) continue;
+		const number = Number.parseInt(digits, 10);
+		if (number > highest) highest = number;
+	}
+	return highest + 1;
+}
+
+/**
  * The one page this settle may write, if everything about it holds.
  *
  * The change name is the first argument of the input that opened the step and nothing else, and it is asked
@@ -482,6 +521,21 @@ async function writeReviewPage(
 	if (answer.kind !== "ok") {
 		notify(REVIEW_TARGET_UNRESOLVED_NOTICE);
 		return;
+	}
+
+	// The run's answer saved verbatim as the next `reviewN.md` before the page: the page is regenerated
+	// over and over from later answers, and this file is what outlives them — the next review round reads
+	// it back as the previous findings (spec `opsx-review-report` / レビュー結果 Markdown の作成). Its own
+	// try: a directory that will not take a new file loses the report only — no notice, no failed run,
+	// and the page below is written as though the report had never been asked for.
+	try {
+		const report = path.join(
+			answer.changeRoot,
+			`${REVIEW_REPORT_FILE_PREFIX}${await nextReviewReportNumber(answer.changeRoot)}${REVIEW_REPORT_FILE_EXTENSION}`,
+		);
+		await createRegularFileExclusive(report, slot.answer ?? "");
+	} catch {
+		// The scan could not read the directory; no file, and the page route continues untouched.
 	}
 
 	const intentContent = await readRegularTextFile(path.join(answer.changeRoot, INTENT_FILE_NAME));

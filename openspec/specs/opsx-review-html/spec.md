@@ -42,13 +42,14 @@ run の途中の境界 (settle 前) だけでは書いてはならない。(MUST
 #### Scenario: 同じ名前で上書きされる
 - **GIVEN** 同じ change で既に `review.html` がある
 - **WHEN** もう一度レビューが走ってその run が正常に終わる
-- **THEN** 同じ `review.html` が新しいレビュー結果の内容で上書きされ、連番のファイルは作られない
+- **THEN** 同じ `review.html` が新しいレビュー結果の内容で上書きされ、`review.html` が連番になることはない
 
 ### Requirement: レビュー結果 HTML の対象の一致
 
 システムは、レビューを開いた入力 `/skill:sprt-opsx-review-change <change>` の第 1 引数の change 名を `openspec` CLI が返すディレクトリを対象として `review.html` を書かなければならない。(MUST)
 CLI の答えを run をまたいで保持してはならない。(MUST NOT)
-第 1 引数が無いとき、第 1 引数の後ろにほかの引数 (store の指定など) が続くとき、および CLI がその change 名を解決できないときには、何も書かず、その旨を 1 回通知しなければならない。(MUST)
+第 1 引数が無いとき、`--store` が付いたとき、および CLI がその change 名を解決できないときには、何も書かず、その旨を 1 回通知しなければならない。(MUST)
+`@file` と instruction が続く入力では書く。(MUST)
 書き込みと読み取りは CLI が返したディレクトリの内側に限る。最終シンボリックリンクを追って外側のファイルを読んだり書いたりしてはならない。(MUST NOT)
 対話端末以外で動いているときには、書いてはならない。(MUST NOT)
 この層の読み書きの失敗は run を失敗させてはならない。(MUST NOT)
@@ -68,8 +69,13 @@ CLI の答えを run をまたいで保持してはならない。(MUST NOT)
 - **WHEN** その run の終わりが確定する
 - **THEN** `review.html` は書かれず、その旨が 1 回通知され、run は成功して終わる
 
+#### Scenario: @file と instruction が続く入力では書く
+- **GIVEN** `/skill:sprt-opsx-review-change add-sample @openspec/changes/add-sample/review1.md 指摘解消の確認` で開いた run が正常に終わった
+- **WHEN** その run の終わりが確定する
+- **THEN** 対象 change のディレクトリに `review.html` が書かれる
+
 #### Scenario: 第 1 引数の後ろにほかの引数があれば書かず通知する
-- **GIVEN** `/skill:sprt-opsx-review-change add-sample --store other-repo` のように、第 1 引数の後ろにほかの引数が続く入力でレビューが開かれた
+- **GIVEN** `/skill:sprt-opsx-review-change add-sample --store other-repo` のように、第 1 引数の後ろに保存対象外の `--store` 指定が続く入力でレビューが開かれた ("ほかの引数" は `@file` と instruction ではなく `--store` を指す)
 - **WHEN** その run の終わりが確定する
 - **THEN** どのディレクトリにも `review.html` は書かれず、対象が決まらない旨の通知が 1 回出る
 

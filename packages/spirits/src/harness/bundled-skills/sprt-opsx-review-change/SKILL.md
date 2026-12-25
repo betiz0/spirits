@@ -4,7 +4,7 @@ description: Read-only skill that reviews an OpenSpec change (openspec/changes/<
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are not pinned to a version. They are read from the installed CLI's own `openspec instructions` output on every run, so a CLI upgrade moves the criteria with it. The retire_capabilities check (B13) requires the CLI to be 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.8"
+  version: "1.9"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -37,8 +37,8 @@ Finish once every viewpoint is checked and the output is written.
 
 ## Deciding the Target Change
 
-1. If the argument carries a change name, use it.
-   The argument arrives with `/skill:sprt-opsx-review-change <change-name>`, which Pi appends at the end of the body as `User: <args>`.
+1. If the argument carries a change name as its first argument, use it.
+   The argument arrives with `/skill:sprt-opsx-review-change <change> [@<file>] [<instruction>]`, which Pi appends at the end of the body as the `User: <args>` line. The change name is the first argument; `@<file>`, when present, names the previous review report (see `Previous Review Result` below), and what follows it is the instruction. Neither `@<file>` nor the instruction is part of the change name.
 2. With no argument, identify the change from the conversation context.
 3. If it still cannot be identified, run `openspec list --json`.
    - With one active change, choose it.
@@ -46,6 +46,31 @@ Finish once every viewpoint is checked and the output is written.
 4. If the user named a store, or the target lives in a store, confirm the id with `openspec store list --json`. From then on pass `--store <id>` to every `openspec` command.
 
 Below, the chosen change name is written as `<name>`.
+
+## Previous Review Result
+
+At the end of every review run, spirits writes that run's report into the change directory as `review1.md`, `review2.md`, and on. The `@<file>` in the argument names one of those files: the previous review result.
+
+- No `@<file>` in the argument: there is no previous review result.
+- `@<file>` arrives as a path: resolve the final symlink and use the file only when it is a readable regular file inside the target change's directory. A path outside that directory, a path that does not exist, a file that is not a regular file, and a file that cannot be read each mean no previous review result; record which one happened in the `Collection Log`.
+- The host may expand `@<file>` and hand its body over. Accept an expanded body only when the input lets you identify the original path and the same check shows that path is a readable regular file inside the target change's directory (reading it back from disk is allowed). When the original path cannot be identified, or that check fails, do not use the body and treat the previous review result as absent.
+
+Use the previous review result for its `## Findings` items (see `Previous Findings` in the output format), and for the `## User Decisions` entries whose Q is referenced by a `一部解消` / `未解消` finding carried into the current report. Do not read any other `reviewN.md` in the change directory.
+
+## Review Phases
+
+Whether a previous review result was accepted decides the phase.
+
+**Phase 1** (no previous review result): run Pre-collection and the A1 to F6 viewpoints over the whole change, as written below.
+
+**Phase 2** (a previous review result was accepted): limit the investigation to the following three, and do not investigate anything else anew.
+
+1. The confirmation of every previous R-n (see `Previous Findings` in the output format).
+2. The changed artifacts: among the change's planning artifacts (`proposal.md`, `design.md`, `tasks.md`, and every file under `specs/`), the ones whose mtime is newer than the previous `reviewN.md`, compared with `ls -l`. `review.html` and `reviewN.md` are generated files and never changed artifacts. When the times cannot be compared, or an equal value down to the minute leaves the order undecidable, take every planning artifact instead.
+3. `openspec validate "<name>" --strict`.
+
+In Pre-collection, run steps 1 to 5; with step 6, read the scope baseline and every changed artifact selected in Phase 2 step 2 even when there is no previous R-n to confirm, and run steps 7 to 10 only when a confirmation of step 1 or a selected artifact needs them. The "every file under the change" reading is Phase 1's.
+Phase 2 keeps the scope baseline and the `Findings Not Counted` rules unchanged. A defect that becomes known while confirming, a Blocker included, is classified with the same severity rules and stop conditions as Phase 1; put only new requirements and rare-configuration counter-examples into `Findings Not Counted`, and never move a found defect into that column to keep it out of the verdict.
 
 ## Scope Basis
 
@@ -339,6 +364,17 @@ Write the two-level comparison only when `intent.md` exists. Otherwise write "no
 - Next candidates: … (listed under `Findings Not Counted` next candidates and not counted in the verdict)
 - Lines: the four items' total line count and whether it exceeds the limit
   Example: for R-3 the intent supports, keep only the existing finding. Only for R-5, which the intent cannot reach, add "not traceable from the intent" while keeping the existing severity.
+
+## Previous Findings
+Write this section only when a previous review result was accepted. Never place it when there is none.
+List every R-n of the previous report, one row each, with `解消`, `一部解消`, or `未解消` in the Confirmation column.
+
+| ID | One-line summary | Confirmation |
+|---|---|---|
+| R-1 | … | 解消 |
+| R-2 | … | 未解消 |
+
+Carry every `一部解消` / `未解消` row into `## Findings` below under the same ID, keeping the previous severity, `- Ruling:`, fix direction, and its Q (re-raise that Q under `## User Decisions` with the same question and options). When a current finding is the same defect as a previous R-n, do not open a new R-n; keep the previous ID.
 
 ## Seams
 The seams this change adds (F1). Write "None" when there are none.
