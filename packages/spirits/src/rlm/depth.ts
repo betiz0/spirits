@@ -9,7 +9,10 @@
 export const DEFAULT_MAX_DEPTH = 2;
 
 /** Maximum tool calls a child session may start within one `rlm` call. */
-export const RLM_MAX_TOOL_CALLS = 50;
+export const RLM_MAX_TOOL_CALLS = 100;
+
+/** Maximum number of `parallel: true` child sessions running at once in one REPL. Fixed for M3. */
+export const RLM_MAX_PARALLEL_CHILDREN = 4;
 
 /**
  * Default wall-clock limit of one child session run, in ms. The global settings file can override it
@@ -43,7 +46,7 @@ export function countsAgainstToolBudget(event: { type: string; parentToolCallId?
 	return event.type === "tool_execution_start" && event.parentToolCallId === undefined;
 }
 
-/** Whether `count` exceeded the budget. 50 calls are allowed, the 51st exceeds it. */
+/** Whether `count` exceeded the budget. 100 calls are allowed, the 101st exceeds it. */
 export function isToolBudgetExceeded(count: number): boolean {
 	return count > RLM_MAX_TOOL_CALLS;
 }

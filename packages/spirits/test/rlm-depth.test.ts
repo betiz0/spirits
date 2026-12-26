@@ -3,7 +3,7 @@ import { countsAgainstToolBudget, DEFAULT_MAX_DEPTH, depthLimitError, isToolBudg
 
 test("default max depth", () => {
 	expect(DEFAULT_MAX_DEPTH).toBe(2);
-	expect(RLM_MAX_TOOL_CALLS).toBe(50);
+	expect(RLM_MAX_TOOL_CALLS).toBe(100);
 });
 
 test("child duration limit default", () => {
@@ -32,7 +32,7 @@ test("budget counts top-level only", () => {
 	expect(countsAgainstToolBudget({ type: "tool_execution_end" })).toBe(false);
 });
 
-test("budget boundary 50 ok 51 exceeded", () => {
-	expect(isToolBudgetExceeded(50)).toBe(false);
-	expect(isToolBudgetExceeded(51)).toBe(true);
+test("budget boundary 100 ok 101 exceeded", () => {
+	expect(isToolBudgetExceeded(100)).toBe(false);
+	expect(isToolBudgetExceeded(101)).toBe(true);
 });

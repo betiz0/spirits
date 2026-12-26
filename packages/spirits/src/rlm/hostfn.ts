@@ -2,8 +2,9 @@
  * The `rlm` host function.
  *
  * `rlm(prompt, opts?)` runs a child agent session synchronously and returns its final answer as a
- * string. Depth and the child limit live in this closure (never in the REPL context), calls from
- * one REPL are serialized through a single queue, and every call appends exactly one `rlm_usage`
+ * string. Depth and the child limit live in this closure (never in the REPL context), non-parallel
+ * calls from one REPL are serialized through a single queue while `parallel: true` calls share a
+ * fixed-size slot pool, and every call appends exactly one `rlm_usage`
  * custom entry to the root session's `pi`.
  *
  * The actual child session is injected as `spawn` (`rlm/spawn.ts` in production), so the depth,
@@ -16,7 +17,7 @@ import { MODEL_SPEC_SEPARATOR } from "../constants.ts";
 import { isRecord } from "../repl/guards.ts";
 import { piToolContext, type HostFnCallable, type HostFnEntry, type HostFnScope } from "../repl/registry.ts";
 import { createTsreplTool, type TsreplTool } from "../tools.ts";
-import { depthLimitError, resolveChildMaxDepth, RLM_MAX_CHILD_DURATION_MS } from "./depth.ts";
+import { depthLimitError, resolveChildMaxDepth, RLM_MAX_CHILD_DURATION_MS, RLM_MAX_PARALLEL_CHILDREN } from "./depth.ts";
 import { buildRlmGuidance } from "./guidance.ts";
 import { RLM_OUTCOME_ABORTED, RLM_OUTCOME_BUDGET, RLM_OUTCOME_COMPLETED, type RlmOutcome, type RlmRunResult, type RlmTokens, type SpawnParams } from "./spawn.ts";
 
@@ -83,6 +84,7 @@ const inheritParentModel: ChildModelResolver = (parentModel) => ({ model: parent
 interface ParsedArgs {
 	prompt: string;
 	requestedMaxDepth: number | undefined;
+	parallel: boolean;
 }
 
 export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
@@ -92,6 +94,50 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 	// One queue per REPL (per `createRlmHostFn` instance, shared across cells). Different depths
 	// create separate instances, so a parent waiting on a child never blocks the child's own calls.
 	let tail: Promise<void> = Promise.resolve();
+	// `parallel: true` calls use their own slot pool: they are capped at RLM_MAX_PARALLEL_CHILDREN
+	// and neither wait on nor block the serial queue.
+	let activeParallel = 0;
+	const parallelWaiters: Array<(granted: boolean) => void> = [];
+	const acquireParallelSlot = (signal: AbortSignal): Promise<boolean> => {
+		if (signal.aborted) {
+			return Promise.resolve(false);
+		}
+		if (activeParallel < RLM_MAX_PARALLEL_CHILDREN) {
+			activeParallel += 1;
+			return Promise.resolve(true);
+		}
+		return new Promise<boolean>((resolve) => {
+			let settled = false;
+			const finish = (granted: boolean): void => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				signal.removeEventListener("abort", onAbort);
+				if (granted) {
+					activeParallel += 1;
+				}
+				resolve(granted);
+			};
+			const onAbort = (): void => {
+				const index = parallelWaiters.indexOf(finish);
+				if (index >= 0) {
+					parallelWaiters.splice(index, 1);
+				}
+				finish(false);
+			};
+			parallelWaiters.push(finish);
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+	};
+	const releaseParallelSlot = (): void => {
+		const next = parallelWaiters.shift();
+		if (next !== undefined) {
+			next(true);
+		} else {
+			activeParallel -= 1;
+		}
+	};
 
 	return {
 		name: "rlm",
@@ -134,6 +180,98 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 					throw new Error("親セッションのモデルが設定されていないため、子エージェントを起動できません。");
 				}
 
+				const runChild = async (): Promise<string> => {
+					// The duration limit starts here, after the queue/slot wait, and cuts the child through the
+					// signal handed to `spawn`. A child that still reports `completed` after the timer fired is
+					// a child that finished, so its answer wins over the limit.
+					const limit = newChildDurationLimit(childDurationLimitMs, scope.signal);
+					// Declared outside the region below because its `finally` is what stops the cell process this
+					// tool owns, and a tool that was never created has nothing to stop.
+					let childTool: TsreplTool | undefined;
+					try {
+						// The resolution belongs after the wait: the phase, the settings, and the latest
+						// successful response are read at the moment the child starts, not when the cell asked.
+						let child: ChildTarget;
+						try {
+							child = resolveChildModel(model, host);
+						} catch (error) {
+							appendUsage("error", null);
+							throw error;
+						}
+						const childMax = resolveChildMaxDepth(maxDepth, parsed.requestedMaxDepth);
+						childTool = createTsreplTool({
+							// The same resolver and the same duration limit, so a child that delegates again keeps both.
+							hostFns: [
+								createRlmHostFn({
+									pi,
+									depth: depth + 1,
+									maxDepth: childMax,
+									spawn,
+									resolveChildModel,
+									maxChildDurationMs: childDurationLimitMs,
+								}),
+							],
+							// A child has no bash, so the tool-selection rules do not apply to it.
+							promptGuidelines: [],
+						});
+						const childModel = child.model;
+						const params: SpawnParams = {
+							prompt: parsed.prompt,
+							cwd: scope.toolContext.cwd,
+							model: childModel,
+							signal: limit.signal,
+							childTool,
+						};
+						// The level the routing resolved for the parent's run wins; without one the child runs at
+						// the level the parent session selected, as it did before routing knew about levels.
+						const childThinkingLevel = child.thinkingLevel ?? host.thinkingLevel;
+						if (childThinkingLevel !== undefined) {
+							params.thinkingLevel = childThinkingLevel;
+						}
+
+						let result: RlmRunResult;
+						try {
+							result = await spawn(params);
+						} catch (error) {
+							// `spawn` throwing is an unexpected path; still record exactly one entry.
+							appendUsage("error", null);
+							throw error;
+						}
+						const record: UsageRecord = { model: childModel, tokens: result.tokens, cost: result.cost };
+						if (limit.fired && result.outcome !== RLM_OUTCOME_COMPLETED) {
+							appendUsage("aborted", result.sessionId, record);
+							throw childDurationLimitError(childDurationLimitMs);
+						}
+						appendUsage(result.outcome, result.sessionId, record);
+						if (result.outcome === RLM_OUTCOME_COMPLETED || result.outcome === RLM_OUTCOME_BUDGET) {
+							return result.text;
+						}
+						if (result.outcome === RLM_OUTCOME_ABORTED) {
+							return RLM_ABORTED_NOTICE;
+						}
+						throw errorFromResult(result, childModel);
+					} finally {
+						// The child session is over, so its cell process is too. Leaving it would hold a process and a
+						// temporary directory for the rest of the parent session, which is not a conversation this run
+						// is part of.
+						void childTool?.close();
+						limit.stop();
+					}
+				};
+
+				if (parsed.parallel) {
+					const gotSlot = await acquireParallelSlot(scope.signal);
+					if (!gotSlot || scope.signal.aborted) {
+						appendUsage("aborted", null);
+						return RLM_ABORTED_NOTICE;
+					}
+					try {
+						return await runChild();
+					} finally {
+						releaseParallelSlot();
+					}
+				}
+
 				const previous = tail;
 				let release: () => void = () => {};
 				tail = new Promise<void>((resolve) => {
@@ -155,83 +293,9 @@ export function createRlmHostFn(options: CreateRlmHostFnOptions): HostFnEntry {
 					return RLM_ABORTED_NOTICE;
 				}
 
-				// The duration limit starts here, after the queue wait, and cuts the child through the
-				// signal handed to `spawn`. A child that still reports `completed` after the timer fired is
-				// a child that finished, so its answer wins over the limit.
-				const limit = newChildDurationLimit(childDurationLimitMs, scope.signal);
-				// Declared outside the region below because its `finally` is what stops the cell process this
-				// tool owns, and a tool that was never created has nothing to stop.
-				let childTool: TsreplTool | undefined;
-				// Everything from here runs inside the region whose `finally` hands the turn to the next
-				// caller, so no throw on this side of `spawn` can leave the queue occupied (Decision 4).
 				try {
-					// The resolution belongs after the queue wait: the phase, the settings, and the latest
-					// successful response are read at the moment the child starts, not when the cell asked.
-					let child: ChildTarget;
-					try {
-						child = resolveChildModel(model, host);
-					} catch (error) {
-						appendUsage("error", null);
-						throw error;
-					}
-					const childMax = resolveChildMaxDepth(maxDepth, parsed.requestedMaxDepth);
-					childTool = createTsreplTool({
-						// The same resolver and the same duration limit, so a child that delegates again keeps both.
-						hostFns: [
-							createRlmHostFn({
-								pi,
-								depth: depth + 1,
-								maxDepth: childMax,
-								spawn,
-								resolveChildModel,
-								maxChildDurationMs: childDurationLimitMs,
-							}),
-						],
-						// A child has no bash, so the tool-selection rules do not apply to it.
-						promptGuidelines: [],
-					});
-					const childModel = child.model;
-					const params: SpawnParams = {
-						prompt: parsed.prompt,
-						cwd: scope.toolContext.cwd,
-						model: childModel,
-						signal: limit.signal,
-						childTool,
-					};
-					// The level the routing resolved for the parent's run wins; without one the child runs at
-					// the level the parent session selected, as it did before routing knew about levels.
-					const childThinkingLevel = child.thinkingLevel ?? host.thinkingLevel;
-					if (childThinkingLevel !== undefined) {
-						params.thinkingLevel = childThinkingLevel;
-					}
-
-					let result: RlmRunResult;
-					try {
-						result = await spawn(params);
-					} catch (error) {
-						// `spawn` throwing is an unexpected path; still record exactly one entry.
-						appendUsage("error", null);
-						throw error;
-					}
-					const record: UsageRecord = { model: childModel, tokens: result.tokens, cost: result.cost };
-					if (limit.fired && result.outcome !== RLM_OUTCOME_COMPLETED) {
-						appendUsage("aborted", result.sessionId, record);
-						throw childDurationLimitError(childDurationLimitMs);
-					}
-					appendUsage(result.outcome, result.sessionId, record);
-					if (result.outcome === RLM_OUTCOME_COMPLETED || result.outcome === RLM_OUTCOME_BUDGET) {
-						return result.text;
-					}
-					if (result.outcome === RLM_OUTCOME_ABORTED) {
-						return RLM_ABORTED_NOTICE;
-					}
-					throw errorFromResult(result, childModel);
+					return await runChild();
 				} finally {
-					// The child session is over, so its cell process is too. Leaving it would hold a process and a
-					// temporary directory for the rest of the parent session, which is not a conversation this run
-					// is part of.
-					void childTool?.close();
-					limit.stop();
 					releaseOnce();
 				}
 			};
@@ -306,31 +370,37 @@ function parseArgs(prompt: unknown, opts: unknown): ParsedArgs {
 		throw new Error("rlm: prompt を空または空白のみにすることはできません。");
 	}
 	if (opts === undefined) {
-		return { prompt, requestedMaxDepth: undefined };
+		return { prompt, requestedMaxDepth: undefined, parallel: false };
 	}
 	if (!isRecord(opts) || Array.isArray(opts)) {
 		throw new Error("rlm: opts はオブジェクトでなければなりません（null と配列は指定できません）。");
 	}
 	for (const key of Object.keys(opts)) {
-		if (key !== "maxDepth") {
+		if (key !== "maxDepth" && key !== "parallel") {
 			throw new Error(
-				`rlm: 未知のオプション "${key}" が指定されました。opts は { maxDepth?: number } だけを受け付けます。`,
+				`rlm: 未知のオプション "${key}" が指定されました。opts は { maxDepth?: number, parallel?: boolean } だけを受け付けます。`,
 			);
 		}
 	}
 	const maxDepthValue = opts.maxDepth;
-	if (maxDepthValue === undefined) {
-		return { prompt, requestedMaxDepth: undefined };
+	if (maxDepthValue !== undefined) {
+		if (
+			typeof maxDepthValue !== "number" ||
+			!Number.isFinite(maxDepthValue) ||
+			!Number.isInteger(maxDepthValue) ||
+			maxDepthValue < 0
+		) {
+			throw new Error("rlm: opts.maxDepth は有限の非負整数でなければなりません。");
+		}
 	}
-	if (
-		typeof maxDepthValue !== "number" ||
-		!Number.isFinite(maxDepthValue) ||
-		!Number.isInteger(maxDepthValue) ||
-		maxDepthValue < 0
-	) {
-		throw new Error("rlm: opts.maxDepth は有限の非負整数でなければなりません。");
+	let parallel = false;
+	if (Object.prototype.hasOwnProperty.call(opts, "parallel")) {
+		if (typeof opts.parallel !== "boolean") {
+			throw new Error("rlm: opts.parallel は真偽値でなければなりません。");
+		}
+		parallel = opts.parallel;
 	}
-	return { prompt, requestedMaxDepth: maxDepthValue };
+	return { prompt, requestedMaxDepth: maxDepthValue, parallel };
 }
 
 /**

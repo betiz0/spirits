@@ -4,7 +4,7 @@ description: Read-only skill that reviews an OpenSpec change (openspec/changes/<
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are not pinned to a version. They are read from the installed CLI's own `openspec instructions` output on every run, so a CLI upgrade moves the criteria with it. The retire_capabilities check (B13) requires the CLI to be 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.10"
+  version: "1.11"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -61,7 +61,7 @@ Use the previous review result for its `## Findings` items (see `Previous Findin
 
 Whether a previous review result was accepted decides the phase.
 
-**Phase 1** (no previous review result): run Pre-collection and the A1 to F6 viewpoints over the whole change, as written below.
+**Phase 1** (no previous review result): run Pre-collection and the A1 to F6 viewpoints over the whole change, as written below. When the parallel route is available, Phase 1 splits the viewpoints as written in `## Parallel Read-Only Viewpoints`.
 
 **Phase 2** (a previous review result was accepted): limit the investigation to the following three, and do not investigate anything else anew.
 
@@ -71,6 +71,20 @@ Whether a previous review result was accepted decides the phase.
 
 In Pre-collection, run steps 1 to 5; with step 6, read the scope baseline and every changed artifact selected in Phase 2 step 2 even when there is no previous R-n to confirm, and run steps 7 to 10 only when a confirmation of step 1 or a selected artifact needs them. The "every file under the change" reading is Phase 1's.
 Phase 2 keeps the scope baseline and the `Findings Not Counted` rules unchanged. A defect that becomes known while confirming, a Blocker included, is classified with the same severity rules and stop conditions as Phase 1; put only new requirements and rare-configuration counter-examples into `Findings Not Counted`, and never move a found defect into that column to keep it out of the verdict.
+
+## Parallel Read-Only Viewpoints
+
+Use this route only when the `tsrepl` tool description includes guidance for `parallel` (`parallel: true`). When that guidance is absent, one reviewer reads every viewpoint as before.
+
+After the parent has finished its preparation, launch the read-only children in a single `tsrepl` cell with `Promise.allSettled` and `rlm(prompt, { parallel: true, maxDepth: 1 })`. Pass each child only the absolute path of this `SKILL.md`, the names of the sections it reads, the change's location, the scope-baseline files, and the viewpoint-specific information gathered during preparation (such as the base commit and HEAD, the list of changed files, and the location of the convention registry). Do not copy the viewpoint's body text into the prompt.
+
+Forbid each child from creating or changing files, running tests, or reporting on viewpoints outside its assignment. Ask each child to return, per viewpoint, the location, a one-sentence problem, the evidence, and the confidence level; for a viewpoint with no problem it returns "no problem". Do not ask children for severity, finding IDs, or fix instructions.
+
+The parent opens the evidence for every child finding itself before adopting it. The parent alone deduplicates, assigns severity, decides the verdict, and writes the report. For any viewpoint whose child ends in an exception, an abort, or a partial result, the parent reads that viewpoint itself and does not relaunch the child.
+
+### Phase 1 Split
+
+In Phase 1, split only the A1 to F6 viewpoints into three children: "A・B", "C・D", and "F". The parent keeps Pre-collection, E, the `Comparison with the Intent File`, and all of Phase 2. Phase 2 does not change.
 
 ## Scope Basis
 

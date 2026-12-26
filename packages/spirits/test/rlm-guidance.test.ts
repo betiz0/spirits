@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { RLM_MAX_CHILD_DURATION_MS, RLM_MAX_TOOL_CALLS } from "../src/rlm/depth.ts";
+import { RLM_MAX_CHILD_DURATION_MS, RLM_MAX_PARALLEL_CHILDREN, RLM_MAX_TOOL_CALLS } from "../src/rlm/depth.ts";
 import { buildRlmGuidance } from "../src/rlm/guidance.ts";
 
 test("guidance root covers await, string, timeout, serial, limits", () => {
@@ -10,7 +10,18 @@ test("guidance root covers await, string, timeout, serial, limits", () => {
 	expect(text).toContain("timeout");
 	expect(text).toContain("直列");
 	expect(text).toContain("深度上限は 2");
-	expect(text).toContain(String(RLM_MAX_TOOL_CALLS));
+	expect(text).toContain(`${RLM_MAX_TOOL_CALLS} 回`);
+});
+
+test("guidance explains parallel for read-only children and the fixed limit", () => {
+	const text = buildRlmGuidance({ depth: 0, maxDepth: 2 });
+	expect(text).toContain("parallel: true");
+	expect(text).toContain("読むだけの子エージェント");
+	expect(text).toContain(`同時に ${RLM_MAX_PARALLEL_CHILDREN} つまで`);
+	expect(text).toContain(`${RLM_MAX_PARALLEL_CHILDREN + 1} つ目からは空きを待ちます`);
+	expect(text).toContain("parallel: false");
+	expect(text).toContain("指定がない場合");
+	expect(text).toContain("互いに待ち合わせません");
 });
 
 test("guidance shows the configured duration limit, not just the default constant", () => {

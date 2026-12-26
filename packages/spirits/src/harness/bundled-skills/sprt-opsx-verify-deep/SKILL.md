@@ -4,7 +4,7 @@ description: Deep verification (verify2) of an OpenSpec change, run independentl
 disable-model-invocation: true
 compatibility: Requires openspec CLI and git.
 metadata:
-  version: "1.20"
+  version: "1.21"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -99,6 +99,20 @@ The count is the total number of body lines of the four items other than `## Ori
    - Read the registry in full and take each convention's ID, strength (`must` / `should` / `info`), and decision method.
    - Read the registry as of the base commit with `git show <base commit>:<registry path>` and record whether it changed.
 7. From design.md's Decisions, list the planned seams (the ones that fit B-7's definition).
+
+## Parallel Read-Only Viewpoints
+
+Use this route only when the `tsrepl` tool description includes guidance for `parallel` (`parallel: true`). When that guidance is absent, one reviewer reads every viewpoint as before.
+
+After the parent has finished its preparation, launch the read-only children in a single `tsrepl` cell with `Promise.allSettled` and `rlm(prompt, { parallel: true, maxDepth: 1 })`. Pass each child only the absolute path of this `SKILL.md`, the names of the sections it reads, the change's location, the scope-baseline files, and the viewpoint-specific information gathered during preparation (such as the base commit and HEAD, the list of changed files, and the location of the convention registry). Do not copy the viewpoint's body text into the prompt.
+
+Forbid each child from creating or changing files, running tests, or reporting on viewpoints outside its assignment. Ask each child to return, per viewpoint, the location, a one-sentence problem, the evidence, and the confidence level; for a viewpoint with no problem it returns "no problem". Do not ask children for severity, finding IDs, or fix instructions.
+
+The parent opens the evidence for every child finding itself before adopting it. The parent alone deduplicates, assigns severity, decides the verdict, and writes the report. For any viewpoint whose child ends in an exception, an abort, or a partial result, the parent reads that viewpoint itself and does not relaunch the child.
+
+### Normal-Mode Split
+
+In normal mode, split only the B-2, B-3, B-4, B-5, and B-7 viewpoints into three children: "B-2・B-3", "B-4・B-5", and "B-7". Keep the order Phase A, B-0, B-1, children, then the rest: the parent runs B-1's test suite once and does not run tests while children are active. The parent performs the `### Intent Comparison` (including the intent check in B-4), B-6, Phase C, the verdict, and saving the report. Do not let children read the verify1 or d-verify reports. Pass the child for "B-7" the check results the parent obtained in B-1 (including the `must` convention checks), and do not have it rerun tests or the duplication check. Standalone execution without the parallel route and Reverification Mode are unchanged.
 
 ## Phase B: Independent Verification
 

@@ -11,7 +11,7 @@ spirits 不通过逐个工具调用的循环来驱动模型，而是把持久化
 ## 功能
 
 - **持久化 TypeScript REPL** — 主要工具是 `tsrepl`。单元格经 `Bun.Transpiler` 转换后在 `node:vm` 上下文中执行；对 `globalThis` 的赋值跨单元格持久。`return` / `out()` 设置返回值，`print()` 的输出会被捕获，错误会附带出错行和修正提示；`use()` 可导入 `node:` / `bun:` 内置模块和相对于 cwd 的模块；`tool()` 通过宿主工具执行管线调用其他工具。
-- **递归子代理** — `await rlm("prompt")` 在进程内运行子代理并以字符串返回其最终回答。深度上限（默认 2）、同一 REPL 的调用串行化、中断向子代理传播，每次调用记录一条 `rlm_usage`（用于 token 与成本统计）。
+- **递归子代理** — `await rlm("prompt")` 在进程内运行子代理并以字符串返回其最终回答。深度上限（默认 2）、同一 REPL 默认串行化、`parallel: true` 最多同时运行 4 个只读子代理（第 5 个等待空位）、子代理工具调用上限 100 次（第 101 次中止）、中断向子代理传播，每次调用记录一条 `rlm_usage`（用于 token 与成本统计）。
 - **Continual Harness** — `note()` 以 `- <ISO 8601> [<name>] <text>` 格式追加跨会话记忆到 `memory/notes.md`（名字是会话工作目录的最后一个元素），`goal()` 管理当前分支的目标，codemode 工具管理技能（`spirits_skill_*`），并可覆盖 code-mode 提示词（`spirits_prompt_set`）。TUI 会话启动时若 `memory/notes.md` 超过摘录行数的两倍，会在后台自动整理：原文保存到 `memory/archive/`，结果用一行报告。
 - **会话 TODO 与非破坏性清空** — `manage_todos` 管理与当前会话分支绑定的 TODO，并在编辑器和页脚之间显示面板；`/spirits-clear` 在保留模型、思考等级和扩展状态的同时开始新的对话分支。
 - **变更名补全** — 在输入框中，`%` 打开 pi 对未归档 OpenSpec change 名的补全列表（每个补全请求重新读取会话目录的 `openspec list --json`，按键之间不保留任何状态），随输入收窄，选中时只替换那个 `%` 词 — Tab 和 Enter 是插入而不是提交整行。离开自然打开的 `%` 词会关闭列表；确认只在列表出现的处所写入。Tab 打开的列表是例外：pi 会强制再次请求它，越过该词后可能转交给文件列表、下一次 Enter 直接提交。`%` 只在词边界计数，`100%` 和 `变更%` 仍是普通文本；未闭合的 `@"…"` 附件内的 `%` 保持为文件路径；`@` / `/` 补全不受影响；以 `%` 开头的文件名通过 `@` 访问。`openspec` 缺失或目录没有 OpenSpec 根时不提供任何内容。
@@ -175,7 +175,7 @@ OpenSpec 工作流中只有两个步骤需要更强的模型：评审变更的 `
 - 主机的命令里只有它自己的 `update` 无法通过 `spirits` 运行：`spirits update <其他参数>` 会被拒绝，并给出不带扩展参数的、用套件自带 Bun 和 npm 入口点的直接执行命令。`spirits -- update ...` 是带扩展包的启动，而主机只在自身第一个参数是命令时才 dispatch。其他命令（`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`）按你输入的样子运行，这类启动不带扩展包，普通 `spirits install <source>` 的全局注册位置默认是 `~/.spirits/agent`（除非另外指定 agent 目录）。
 - 没有自动更新。升级用 `spirits update` 或重新运行安装器。
 - 首次启动需要网络：把固定的 Pi npm 依赖树（`pi-node-modules.tar.gz`）、自带的 Bun（`bun.tgz`）与 spirits 扩展包下载到 `~/.spirits/managed-pi`。套件除了展开的树还保留两个 tarball，因此比展开后的树更大；各版本的大小记录在 `docs/spirits-host-upgrade.md`。之后在本地校验已安装的套件，损坏时用 `spirits managed-pi repair` 重建。`PI_OFFLINE=1` 作用于 `spirits update`，不作用于 managed 套件。
-- `rlm` 是同步且串行的。异步 fan-out 已在 M5 门禁判定为 No-Go（见 docs/decisions/m5-gate.md）。
+- `rlm` 同步等待子代理完成。未指定或 `parallel: false` 时串行；`parallel: true` 在同一个 REPL 中最多同时运行 4 个只读子代理（第 5 个起等待空位），子代理工具调用上限为 100 次（第 101 次中止）。延迟回收结果的异步 fan-out 已在 M5 门禁判定为 No-Go（见 docs/decisions/m5-gate.md）。
 - 单次 `rlm` 的子运行时长默认为 10 分钟；在 agent 目录的 `settings.json` 中写 `rlm.timeoutMinutes`（正整数，单位为分钟）可更改上限，未设置或无效值保持默认。
 - 配置、会话与认证位于 `~/.spirits/agent/`（若设置了 `SPIRITS_CODING_AGENT_DIR` 则以该变量为准）。外部扩展放在 `~/.spirits/agent/extensions/`。
 - **BREAKING**：不再读取旧的 `PI_CODING_AGENT_DIR`。默认路径 `~/.spirits/agent/` 不变，现有数据可继续使用。

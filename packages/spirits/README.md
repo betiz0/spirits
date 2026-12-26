@@ -114,11 +114,11 @@ install レポートの送信と pi 名義の provider attribution ヘッダは�
 
 tsrepl のセルから `await rlm(prompt, opts?)` で子エージェントを同期的に起動できる。戻り値は子の最終アシスタントメッセージの文字列。
 
-シグネチャ: `rlm(prompt: string, opts?: { maxDepth?: number }): Promise<string>`
+シグネチャ: `rlm(prompt: string, opts?: { maxDepth?: number, parallel?: boolean }): Promise<string>`
 
 - 深度: ルートを 0 とし、子とその子孫に適用される上限は既定 2。`opts.maxDepth` はルートからの絶対深度で、上限を引き下げる方向にのみ働く(継承値より大きい値は継承値へクランプされる)。深度が上限以上のセッションから呼ぶと、上限値を含む例外になる。ルートの上限 2 を変更する手段はない。
-- ツール呼び出し上限: 1 回の `rlm` 呼び出しあたり、子のモデル発行ツール呼び出しは既定 50 回まで。51 回目で子を打ち切り、上限超過の旨と部分テキストを途中結果サマリとして返す。
-- 直列化: 同じ REPL からの `rlm` は 1 つずつ実行される(`Promise.all` でも直列)。待ち時間は合計される。
+- ツール呼び出し上限: 1 回の `rlm` 呼び出しあたり、子のモデル発行ツール呼び出しは既定 100 回まで。101 回目で子を打ち切り、上限超過の旨と部分テキストを途中結果サマリとして返す。
+- 直列化と並列実行: `parallel` 未指定または `false` の `rlm` は同じ REPL で 1 つずつ実行される(`Promise.all` でも直列)。待ち時間は合計され、`parallel: true` の呼び出しとは互いに待ち合わせない。`parallel: true` は読むだけの子エージェントに使い、同じ REPL で同時に最大 4 つまで動かす(4 は固定値、5 つ目からは空きを待つ)。
 - 中断: セルの timeout と呼び出し元の中断は子にも伝播する。セルの timeout は子の実行時間にも適用されるため、長い処理では `timeout` を大きく指定する(最大 120000ms)。
 - 認証: 子の認証は親と同じエージェントディレクトリ(`SPIRITS_CODING_AGENT_DIR` 指定時はそちら)の認証情報・モデル定義と環境変数に限る。`--api-key` で与えた認証と、拡張が登録したプロバイダは子に継承されない。
 - 子のリソース: 子は cwd を親と共有し、モデル(親に thinking level があればそれも)を継承する。子の有効ツールは `tsrepl` だけで、親の REPL 変数は見えない。拡張・skill・プロンプトテンプレートは読み込まず、AGENTS.md などのコンテキストファイルは読み込む。
@@ -135,7 +135,7 @@ tsrepl のセルから `await rlm(prompt, opts?)` で子エージェントを同
 | `provider` / `modelId` | 親のモデル(未設定なら null) |
 | `tokens` | input / output / cacheRead / cacheWrite / total |
 | `cost` | 子のコスト |
-| `durationMs` | 呼び出し開始から戻るまでの経過時間(直列化の待ち時間を含む) |
+| `durationMs` | 呼び出し開始から戻るまでの経過時間(直列化・parallel スロットの待ち時間を含む) |
 | `outcome` | `completed` / `aborted` / `budget` / `error` |
 
 集計規約: 1 セッションの総コスト / トークンは「ルートセッション自身の usage + そのセッションの JSONL にある全 `rlm_usage`」とする。子はインメモリで自身の usage だけを含むため、二重計上は起きない。`rlm_usage` は LLM のコンテキストには送られない。

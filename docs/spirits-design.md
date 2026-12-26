@@ -39,7 +39,7 @@ spirits は、エージェント型コーディングツール **Pi**(`earendil-
 | 実装方式 | 拡張(Extension)+ 起動役のみ。ホストのソース差分は 0 | 確定 |
 | 参照実装 | Prime Agent(MIT)のアーキテクチャを TS に移植。コードコピーはしない | 確定 |
 | 配布形態 | POSIX sh の起動役入口に自己完結の JS payload を埋め込み、一式の検証済み Bun で実行 + `curl install.sh`。通常の起動役はコンパイルせず、移行専用 Bootstrap だけをコンパイルする。初回起動で固定したホスト一式を検証済み Bootstrap で取得する。ターゲットは Linux x86_64 のみ | **確定(v0.2/v0.3/v0.5)** |
-| rlm() の実行形態 | Phase 1 は同期呼び出しで開始。非同期 fan-out は M5 のゲートで No-Go 確定、同期直列のまま(docs/decisions/m5-gate.md) | **確定(v0.2)**・判断確定 2026-12-16 |
+| rlm() の実行形態 | Phase 1 は同期呼び出しで開始。既定は同期直列、`parallel: true` で読むだけの子を最大 4 つ同時実行。結果を後から回収する非同期 fan-out は M5 のゲートで No-Go 確定(docs/decisions/m5-gate.md) | **確定(v0.2)**・判断確定 2026-12-16 |
 | lockfile | root の `bun.lock` 1 本。workspace は `packages/spirits` のみ | **確定(v0.5)** |
 | 依存の年齢 gate | `bunfig.toml` の `[install] minimumReleaseAge` (既定 172800 秒)。npm の `min-release-age` を Bun は読まない (実測) | **確定(v0.5)** |
 | ライセンス | MIT | **確定(v0.2)** |
@@ -131,8 +131,8 @@ import 許可範囲:
 - Pi はサブエージェントを意図的に内蔵しないが、SDK の `createAgentSession()` でプロセス内に独立した `AgentSession` を生成できる。`rlm()` はこれを包む薄いラッパとする
 - **Phase 1(同期,確定)**: `await rlm(prompt)` が子の最終回答を直接返す。深度・上限はホスト関数のクロージャに保持し、`opts.maxDepth` はルートからの絶対深度で引き下げのみ(継承値を超える値は継承値へクランプ)。深度が上限以上のセッションからの呼び出しは、上限値を含むガイダンス付きエラー
 - 子は `SessionManager.inMemory()` で生成し、cwd とモデル(親に thinking level があればそれも)を継承する。子の有効ツールは `tsrepl` だけで、拡張・skill・プロンプトテンプレートは読み込まず、AGENTS.md などのコンテキストファイルは読み込む。認証は親と同じエージェントディレクトリと環境変数に限り、`--api-key` と拡張が登録したプロバイダは継承しない
-- 同じ REPL からの `rlm` は直列に実行する。親セルの abort(timeout を含む)は子へ伝播し、abort の完了を待ってから子を破棄する
-- 1 呼び出しあたりの子のモデル発行ツール呼び出しは既定 50 回で打ち切り、部分テキスト付きの途中結果サマリを返す
+- 同じ REPL からの `rlm` は `parallel` 未指定または `false` なら直列に実行する。`parallel: true` は読むだけの子を最大 4 つまで同時実行し、5 つ目からは空きを待つ。直列呼び出しと `parallel: true` の呼び出しは互いに待ち合わせない。親セルの abort(timeout を含む)は子へ伝播し、abort の完了を待ってから子を破棄する
+- 1 呼び出しあたりの子のモデル発行ツール呼び出しは既定 100 回で打ち切り(101 回目)、部分テキスト付きの途中結果サマリを返す
 - コスト・トークン集計は `rlm_usage` カスタムエントリとしてルートセッションへ記録する(`depth` は子の深度、`tokens` / `cost` / `durationMs` / `outcome` を持つ)
 - **Phase 2(非同期 fan-out)**: Prime Agent 流の「即時ハンドル返却 + 後から `agent_message` で回収」。2026-12-16 の判断ゲートで No-Go 確定、実装しない(使用実感の指標集計は docs/decisions/m5-gate.md)
 

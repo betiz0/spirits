@@ -452,7 +452,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.10"');
+	expect(content).toContain('version: "1.11"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## User Decisions", "## Viewpoint Check");
 	// The shape the parser splits on, named in full.
@@ -630,7 +630,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.20"');
+	expect(content).toContain('version: "1.21"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -820,6 +820,83 @@ test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix
 	expect(unrunnable).toContain("a stale statement in design is corrected by the same `Documents only` WARNING");
 	expect(unrunnable).toContain("task 3.1's five live observations");
 	expect(unrunnable).toContain("task 2.2's new rootless Podman measurement");
+});
+
+// spec `parallelize-review-viewpoints` / 2 つのスキル: the shared rules for parallel read-only children.
+const PARALLEL_COMMON_PHRASES = [
+	"Use this route only when the `tsrepl` tool description includes guidance for `parallel` (`parallel: true`)",
+	"When that guidance is absent, one reviewer reads every viewpoint as before",
+	"in a single `tsrepl` cell with `Promise.allSettled` and `rlm(prompt, { parallel: true, maxDepth: 1 })`",
+	"the absolute path of this `SKILL.md`",
+	"the names of the sections it reads",
+	"the change's location",
+	"the scope-baseline files",
+	"Do not copy the viewpoint's body text into the prompt",
+	"Forbid each child from creating or changing files, running tests, or reporting on viewpoints outside its assignment",
+	"the location, a one-sentence problem, the evidence, and the confidence level",
+	'for a viewpoint with no problem it returns "no problem"',
+	"Do not ask children for severity, finding IDs, or fix instructions",
+	"The parent opens the evidence for every child finding itself before adopting it",
+	"The parent alone deduplicates, assigns severity, decides the verdict, and writes the report",
+	"the parent reads that viewpoint itself and does not relaunch the child",
+];
+
+test("the two review skills share the parallel read-only child rules", () => {
+	for (const name of ["sprt-opsx-review-change", "sprt-opsx-verify-deep"]) {
+		const parallel = section(skillBody(name), "\n## Parallel Read-Only Viewpoints\n", "\n## ");
+		for (const phrase of PARALLEL_COMMON_PHRASES) {
+			expect(parallel).toContain(phrase);
+		}
+	}
+});
+
+// spec `parallelize-review-viewpoints` / Phase 1 の観点の並列分担: only Phase 1 is split into three children.
+test("sprt-opsx-review-change splits only Phase 1 into three read-only children", () => {
+	const content =
+		createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change")?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
+	expect(content).toContain('version: "1.11"');
+	const body = skillBody("sprt-opsx-review-change");
+	expect(section(body, "## Review Phases", "\n## ")).toContain("`## Parallel Read-Only Viewpoints`");
+	const split = section(body, "### Phase 1 Split", "\n## ");
+	for (const phrase of [
+		"In Phase 1",
+		'"A・B"',
+		'"C・D"',
+		'"F"',
+		"Pre-collection",
+		"E",
+		"`Comparison with the Intent File`",
+		"Phase 2 does not change",
+	]) {
+		expect(split).toContain(phrase);
+	}
+});
+
+// spec `parallelize-review-viewpoints` / 通常モードの観点の並列分担: only normal mode is split into three children.
+test("sprt-opsx-verify-deep splits only normal mode into three read-only children", () => {
+	const content =
+		createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep")?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
+	expect(content).toContain('version: "1.21"');
+	const split = section(skillBody("sprt-opsx-verify-deep"), "### Normal-Mode Split", "\n## ");
+	for (const phrase of [
+		"In normal mode",
+		'"B-2・B-3"',
+		'"B-4・B-5"',
+		'"B-7"',
+		"Phase A, B-0, B-1, children, then the rest",
+		"runs B-1's test suite once",
+		"does not run tests while children are active",
+		"`### Intent Comparison`",
+		"B-6",
+		"Phase C",
+		"the verdict, and saving the report",
+		"Do not let children read the verify1 or d-verify reports",
+		'Pass the child for "B-7" the check results the parent obtained in B-1',
+		"do not have it rerun tests or the duplication check",
+		"Standalone execution without the parallel route and Reverification Mode are unchanged",
+	]) {
+		expect(split).toContain(phrase);
+	}
 });
 
 // spec `sprt-opsx-verify-deep` / 再検証モードの失敗の型の節 (add-failure-patterns): a re-verification report

@@ -11,7 +11,7 @@ spirits は、公式 [Pi](https://github.com/earendil-works/pi) の固定 artifa
 ## 機能
 
 - **永続 TypeScript REPL** — 主力ツールは `tsrepl`。セルは `Bun.Transpiler` で変換し `node:vm` コンテキストで実行、`globalThis` への代入はセルをまたいで永続します。`return` / `out()` で値を返し、`print()` の出力を捕捉。エラーは原因行と修正案付きで整形。`use()` は `node:` / `bun:` 組込と cwd 相対モジュールを import。`tool()` はホストのツール実行経路で他のツールを呼びます。
-- **再帰的な子エージェント** — `await rlm("prompt")` がプロセス内で子エージェントを実行し、最終回答を文字列で返します。深度上限(既定 2)、同一 REPL からの直列化、中断の子への伝播、呼び出しごとの `rlm_usage` 記録(トークン・コスト集計)を行います。
+- **再帰的な子エージェント** — `await rlm("prompt")` がプロセス内で子エージェントを実行し、最終回答を文字列で返します。深度上限(既定 2)、同一 REPL からの直列化(未指定時)、`parallel: true` による読むだけの子の最大 4 つ同時実行(5 つ目は空き待ち)、子のツール呼び出し上限 100 回(101 回目で打ち切り)、中断の子への伝播、呼び出しごとの `rlm_usage` 記録(トークン・コスト集計)を行います。
 - **Continual Harness** — `note()` でセッション横断メモリを `memory/notes.md` へ `- <ISO 8601> [<name>] <text>` の形で追記(名前はセッションの作業ディレクトリの最後の要素)、`goal()` でブランチのゴールを管理、codemode ツールでスキル管理(`spirits_skill_*`)、code-mode プロンプトの上書き(`spirits_prompt_set`)を行います。TUI セッションの開始時に `memory/notes.md` が抜粋行数の 2 倍を超えていれば裏で自動整理し、原文を `memory/archive/` に保存したうえで結果を 1 行で知らせます。
 - **セッション TODO と非破壊クリア** — `manage_todos` が現在のセッションブランチに紐づく TODO を管理し、エディタとフッターの間にパネル表示します。`/spirits-clear` はモデル・思考レベル・拡張状態を保ったまま新しい会話ブランチを開始します。
 - **change 名補完** — 入力欄で `%` がアーカイブされていない OpenSpec の change 名の pi 補完一覧を開く (そのセッションのディレクトリの `openspec list --json` を補完要求ごとに読み直し、キー入力の間は何も保持しない)。入力に応じて絞り、選ぶとその `%` の付いた語だけ置き換える — Tab と Enter はそこで挿入し、行を送信しない。自然に開いた `%` の語を出ると一覧は閉じ、確定は一覧が出た場所だけに書く。Tab で開いた一覧は例外で、pi は強制的に再要求し、語の先を越えるとファイル一覧に渡って次の Enter で送信することがある。`%` は単語境界でだけ効くので `100%` や `変更%` は散文のまま。未終了の `@"…"` 添付の中の `%` は pi のパスのまま、`@` / `/` 補完はそのまま。`%` で始まるファイル名は `@` 経由で達する。`openspec` が無い、またはディレクトリに OpenSpec root が無いときは何も出さない。
@@ -175,7 +175,7 @@ OpenSpec ワークフローでより強いモデルを要求するのは 2 ス�
 - host のコマンドのうち `update` だけが `spirits` 経由で使えません。`spirits update <その他の引数>` は拒否され、拡張引数を付けない同梱 Bun と npm エントリーポイントの直接実行命令が表示されます。`spirits -- update ...` は拡張 bundle を付けた起動になり、host はコマンドを自身の第一引数のときにだけ dispatch するためです。他のコマンド (`install`、`remove`、`uninstall`、`list`、`config`、`auth`、`mcp`) は打ったおりに実行され、その起動に拡張 bundle の読み込み引数は付かず、通常の `spirits install <source>` のグローバル登録先は明示指定が無ければ `~/.spirits/agent` です。
 - 自動アップデートはありません。更新は `spirits update` かインストーラの再実行です。
 - 初回起動はネットワークが要ります。固定した Pi の npm 依存ツリー (`pi-node-modules.tar.gz`)、同梱 Bun (`bun.tgz`)、spirits bundle を `~/.spirits/managed-pi` に取得します。一式は展開したツリーのほかに 2 つの tarball も残すため、展開した分より大きくなります。サイズはリリースごとに `docs/spirits-host-upgrade.md` が記録します。2 回目以降は導入済みの一式をローカルで検証し、壊れていたら `spirits managed-pi repair` で作り直します。`PI_OFFLINE=1` は `spirits update` に効き、managed 一式には効きません。
-- `rlm` は同期・直列です。非同期 fan-out は M5 のゲートで No-Go が確定し、対象外です(docs/decisions/m5-gate.md)。
+- `rlm` は子の完了を同期的に待ちます。未指定または `parallel: false` は直列、`parallel: true` は読むだけの子を同じ REPL で最大 4 つまで同時に実行し(5 つ目からは空き待ち)、子のツール呼び出しは 100 回までで 101 回目に打ち切ります。結果を後から回収する非同期 fan-out は M5 のゲートで No-Go が確定し、対象外です(docs/decisions/m5-gate.md)。
 - 1 回の `rlm` の子実行時間は既定で 10 分までです。agent ディレクトリの `settings.json` に `rlm.timeoutMinutes`(正の整数、単位は分)を書くと変わり、未設定・不正な値は既定のままです。
 - 設定・セッション・認証は `~/.spirits/agent/`(`SPIRITS_CODING_AGENT_DIR` 指定時はそちら)。外部拡張は `~/.spirits/agent/extensions/` に置きます。
 - **BREAKING**: 旧 `PI_CODING_AGENT_DIR` は読まれません。既定パス `~/.spirits/agent/` は変わらないため、既存データはそのまま使えます。

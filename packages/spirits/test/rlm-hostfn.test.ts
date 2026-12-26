@@ -1201,3 +1201,274 @@ test("rlm_usage recorded when spawn throws", async () => {
 	await callRlm(entry, rlmScope(), "y");
 	expect(usageEntries(pi).length).toBe(2);
 });
+
+// ---------------------------------------------------------------------------
+// 2. parallel 引数検証と並列実行
+// ---------------------------------------------------------------------------
+
+interface ControlledCall {
+	prompt: string;
+	signal: AbortSignal;
+	resolve(result: RlmRunResult): void;
+	reject(error: Error): void;
+}
+
+/** A fake `spawn` that records each call and lets the test finish it explicitly. No real child process. */
+function makeControlledSpawn(): { spawn: SpawnFn; calls: ControlledCall[] } {
+	const calls: ControlledCall[] = [];
+	const spawn: SpawnFn = (params) =>
+		new Promise<RlmRunResult>((resolve, reject) => {
+			calls.push({ prompt: params.prompt, signal: params.signal, resolve, reject });
+		});
+	return { spawn, calls };
+}
+
+async function waitUntil(condition: () => boolean, timeoutMs = 3000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!condition()) {
+		if (Date.now() >= deadline) {
+			throw new Error("condition not met before deadline");
+		}
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+}
+
+function parallelEntry(spawn: SpawnFn, pi: FakePi = new FakePi()): HostFnEntry {
+	return createRlmHostFn({ pi, depth: 0, maxDepth: DEFAULT_MAX_DEPTH, spawn });
+}
+
+test("rejects non-boolean parallel", async () => {
+	const counting = makeCountingSpawn();
+	const entry = parallelEntry(counting.spawn);
+	for (const value of [1, "true", null, undefined]) {
+		await expect(callRlm(entry, rlmScope(), "x", { parallel: value })).rejects.toThrow("parallel");
+	}
+	expect(counting.count()).toBe(0);
+});
+
+test("rejects explicit undefined parallel sent through a cell", async () => {
+	const counting = makeCountingSpawn();
+	const entry = parallelEntry(counting.spawn);
+	const cell = await runCell(
+		createTsreplTool({ hostFns: [entry] }),
+		'try { await rlm("x", { parallel: undefined }) } catch (e) { return String(e) }',
+	);
+	expect(cell.isError).toBe(false);
+	expect(cell.value).toContain("parallel");
+	expect(counting.count()).toBe(0);
+});
+
+test("accepts boolean parallel", async () => {
+	const counting = makeCountingSpawn();
+	const entry = parallelEntry(counting.spawn);
+	expect(await callRlm(entry, rlmScope(), "x", { parallel: true })).toBe("ok");
+	expect(await callRlm(entry, rlmScope(), "x", { parallel: false })).toBe("ok");
+	expect(counting.count()).toBe(2);
+});
+
+test("parallel true runs four children concurrently", async () => {
+	const controlled = makeControlledSpawn();
+	const pi = new FakePi();
+	const entry = parallelEntry(controlled.spawn, pi);
+	const calls = ["a", "b", "c", "d"].map((prompt) => callRlm(entry, rlmScope(), prompt, { parallel: true }));
+	await tick();
+	expect(controlled.calls.map((call) => call.prompt)).toEqual(["a", "b", "c", "d"]);
+
+	["A", "B", "C", "D"].forEach((answer, index) => controlled.calls[index].resolve(completedResult(answer)));
+	expect(await Promise.all(calls)).toEqual(["A", "B", "C", "D"]);
+	expect(usageEntries(pi).length).toBe(4);
+});
+
+test("fifth parallel call waits for a free slot", async () => {
+	const controlled = makeControlledSpawn();
+	const entry = parallelEntry(controlled.spawn);
+	const calls = ["a", "b", "c", "d", "e"].map((prompt) => callRlm(entry, rlmScope(), prompt, { parallel: true }));
+	await tick();
+	expect(controlled.calls.map((call) => call.prompt)).toEqual(["a", "b", "c", "d"]);
+
+	controlled.calls[0].resolve(completedResult("A"));
+	expect(await calls[0]).toBe("A");
+	await tick();
+	expect(controlled.calls.map((call) => call.prompt)).toEqual(["a", "b", "c", "d", "e"]);
+
+	["B", "C", "D", "E"].forEach((answer, index) => controlled.calls[index + 1].resolve(completedResult(answer)));
+	expect(await Promise.all(calls.slice(1))).toEqual(["B", "C", "D", "E"]);
+});
+
+test("parallel and serial calls do not wait for each other", async () => {
+	const controlled = makeControlledSpawn();
+	const entry = parallelEntry(controlled.spawn);
+
+	const parallel = callRlm(entry, rlmScope(), "p", { parallel: true });
+	await tick();
+	const serial = callRlm(entry, rlmScope(), "s");
+	await tick();
+	expect(controlled.calls.map((call) => call.prompt)).toEqual(["p", "s"]);
+
+	const serialNext = callRlm(entry, rlmScope(), "s2", { parallel: false });
+	const parallelNext = callRlm(entry, rlmScope(), "p2", { parallel: true });
+	await tick();
+	expect(controlled.calls.map((call) => call.prompt)).toEqual(["p", "s", "p2"]);
+
+	controlled.calls[1].resolve(completedResult("S"));
+	expect(await serial).toBe("S");
+	await tick();
+	expect(controlled.calls.map((call) => call.prompt)).toEqual(["p", "s", "p2", "s2"]);
+
+	controlled.calls[0].resolve(completedResult("P"));
+	controlled.calls[2].resolve(completedResult("P2"));
+	controlled.calls[3].resolve(completedResult("S2"));
+	expect(await Promise.all([parallel, serialNext, parallelNext])).toEqual(["P", "S2", "P2"]);
+});
+
+test("parallel false stays serialized", async () => {
+	const started: string[] = [];
+	const resolvers: Array<(result: RlmRunResult) => void> = [];
+	const spawn: SpawnFn = (params) =>
+		new Promise((resolve) => {
+			started.push(params.prompt);
+			resolvers.push(resolve);
+		});
+	const entry = parallelEntry(spawn);
+
+	const first = callRlm(entry, rlmScope(), "a", { parallel: false });
+	const second = callRlm(entry, rlmScope(), "b", { parallel: false });
+	await tick();
+	expect(started).toEqual(["a"]);
+
+	resolvers[0](completedResult("A"));
+	expect(await first).toBe("A");
+	await tick();
+	expect(started).toEqual(["a", "b"]);
+
+	resolvers[1](completedResult("B"));
+	expect(await second).toBe("B");
+});
+
+test("one failed parallel child does not stop the others", async () => {
+	const controlled = makeControlledSpawn();
+	const pi = new FakePi();
+	const entry = parallelEntry(controlled.spawn, pi);
+	const calls = ["a", "b", "c", "d"].map((prompt) => callRlm(entry, rlmScope(), prompt, { parallel: true }));
+	await tick();
+
+	controlled.calls[1].reject(new Error("boom"));
+	controlled.calls[0].resolve(completedResult("A"));
+	controlled.calls[2].resolve(completedResult("C"));
+	controlled.calls[3].resolve(completedResult("D"));
+	const settled = await Promise.allSettled(calls);
+
+	expect(settled.map((item) => item.status)).toEqual(["fulfilled", "rejected", "fulfilled", "fulfilled"]);
+	expect((settled[0] as PromiseFulfilledResult<string>).value).toBe("A");
+	expect((settled[1] as PromiseRejectedResult).reason.message).toContain("boom");
+	expect((settled[2] as PromiseFulfilledResult<string>).value).toBe("C");
+	expect((settled[3] as PromiseFulfilledResult<string>).value).toBe("D");
+	expect(usageEntries(pi).map((entry) => entry.outcome).sort()).toEqual(["completed", "completed", "completed", "error"]);
+});
+
+test("parent abort reaches running and waiting parallel calls", async () => {
+	const controlled = makeControlledSpawn();
+	const pi = new FakePi();
+	const entry = parallelEntry(controlled.spawn, pi);
+	const controller = new AbortController();
+	const scope = (): HostFnScope => rlmScope({ signal: controller.signal });
+
+	const calls = ["a", "b", "c", "d", "e"].map((prompt) => callRlm(entry, scope(), prompt, { parallel: true }));
+	await tick();
+	expect(controlled.calls.length).toBe(4);
+	const signals = controlled.calls.map((call) => call.signal);
+	expect(signals.every((signal) => !signal.aborted)).toBe(true);
+
+	controller.abort();
+	expect(signals.every((signal) => signal.aborted)).toBe(true);
+	for (const call of controlled.calls) {
+		call.resolve(abortedChild("child-abort-parallel"));
+	}
+	const settled = await Promise.allSettled(calls);
+	expect(settled.map((item) => item.status === "fulfilled" ? item.value : "rejected")).toEqual([
+		RLM_ABORTED_NOTICE,
+		RLM_ABORTED_NOTICE,
+		RLM_ABORTED_NOTICE,
+		RLM_ABORTED_NOTICE,
+		RLM_ABORTED_NOTICE,
+	]);
+	expect(controlled.calls.length).toBe(4);
+	const entries = usageEntries(pi);
+	expect(entries.length).toBe(5);
+	expect(entries.filter((entry) => entry.outcome === "aborted" && entry.sessionId === null).length).toBe(1);
+});
+
+test("cell timeout reaches running and waiting parallel calls", async () => {
+	const controlled = makeControlledSpawn();
+	const entry = parallelEntry(controlled.spawn);
+	const tool = createTsreplTool({ hostFns: [entry] });
+	const cell = tool.execute(
+		"cell",
+		{
+			code: 'return await Promise.allSettled([\"a\",\"b\",\"c\",\"d\",\"e\"].map((p) => rlm(p, { parallel: true })))',
+			timeout: 1000,
+		},
+		undefined,
+		undefined,
+		makeToolContext({ cwd: "/work", model: MODEL }),
+	);
+
+	await waitUntil(() => controlled.calls.length === 4);
+	const result = await cell;
+	expect(result.isError).toBe(true);
+	expect(controlled.calls.length).toBe(4);
+	expect(controlled.calls.map((call) => call.signal.aborted)).toEqual([true, true, true, true]);
+
+	for (const call of controlled.calls) {
+		call.resolve(abortedChild("child-timeout-parallel"));
+	}
+});
+
+test("parallel calls keep the duration limit and usage recording", async () => {
+	const pi = new FakePi();
+	const entry = createRlmHostFn({
+		pi,
+		depth: 0,
+		maxDepth: 2,
+		spawn: hangingSpawn(abortedChild("child-parallel-limit", 50)),
+		maxChildDurationMs: 40,
+	});
+	const calls = ["a", "b", "c", "d", "e"].map((prompt) => callRlm(entry, rlmScope(), prompt, { parallel: true }));
+	const settled = await Promise.allSettled(calls);
+
+	expect(settled.every((item) => item.status === "rejected")).toBe(true);
+	expect((settled[0] as PromiseRejectedResult).reason.message).toContain("40");
+	const entries = usageEntries(pi);
+	expect(entries.length).toBe(5);
+	expect(entries.every((entry) => entry.outcome === "aborted" && entry.sessionId === "child-parallel-limit")).toBe(true);
+});
+
+test("parallel slot wait does not count toward the duration limit", async () => {
+	const pi = new FakePi();
+	const spawn: SpawnFn = (params) =>
+		new Promise((resolve) => {
+			setTimeout(() => resolve(completedResult(params.prompt)), params.prompt === "e" ? 40 : 30);
+		});
+	const entry = createRlmHostFn({ pi, depth: 0, maxDepth: 2, spawn, maxChildDurationMs: 60 });
+	const calls = ["a", "b", "c", "d", "e"].map((prompt) => callRlm(entry, rlmScope(), prompt, { parallel: true }));
+
+	expect(await Promise.all(calls)).toEqual(["a", "b", "c", "d", "e"]);
+	expect(usageEntries(pi).map((entry) => entry.outcome)).toEqual(["completed", "completed", "completed", "completed", "completed"]);
+});
+
+test("parallel calls keep depth limit and model resolution", async () => {
+	const counting = makeCountingSpawn();
+	const deep = createRlmHostFn({ pi: new FakePi(), depth: 2, maxDepth: 2, spawn: counting.spawn });
+	await expect(callRlm(deep, rlmScope(), "x", { parallel: true })).rejects.toThrow("深度上限（2）");
+	expect(counting.count()).toBe(0);
+
+	const pi = new FakePi();
+	const capturing = makeCapturingSpawn();
+	const { resolver, seen } = makeResolver((parent) => (parent.api === PI_VIRTUAL_MODEL_API ? RESOLVED : parent));
+	const entry = createRlmHostFn({ pi, depth: 0, maxDepth: 2, spawn: capturing.spawn, resolveChildModel: resolver });
+	expect(await callRlm(entry, rlmScope({ model: AUTO }), "x", { parallel: true, maxDepth: 1 })).toBe("ok");
+	expect(seen).toEqual([AUTO]);
+	expect(capturing.params[0].model).toEqual(RESOLVED);
+	expect(usageEntries(pi)[0].provider).toBe("anthropic");
+	expect(usageEntries(pi)[0].depth).toBe(1);
+});

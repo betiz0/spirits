@@ -329,7 +329,7 @@ test("abort not called without signal abort", async () => {
 	expect(sdk.session.abortCalls).toBe(0);
 });
 
-test("budget aborts child at 51st call", async () => {
+test("budget aborts child at 101st call", async () => {
 	const sdk = new FakeSdk();
 	let resolvePrompt: () => void = () => {};
 	sdk.session.promptImpl = () =>
@@ -340,7 +340,7 @@ test("budget aborts child at 51st call", async () => {
 
 	const promise = spawnChildSession(makeParams(), sdk);
 	await tick();
-	for (let i = 0; i < 50; i++) {
+	for (let i = 0; i < 100; i++) {
 		sdk.session.emit(toolExecutionStart("tsrepl"));
 	}
 	expect(sdk.session.abortCalls).toBe(0);
@@ -352,7 +352,7 @@ test("budget aborts child at 51st call", async () => {
 	expect(result.outcome).toBe("budget");
 });
 
-test("budget boundary 50 completes", async () => {
+test("budget boundary 100 completes", async () => {
 	const sdk = new FakeSdk();
 	let resolvePrompt: () => void = () => {};
 	sdk.session.promptImpl = () =>
@@ -362,7 +362,7 @@ test("budget boundary 50 completes", async () => {
 
 	const promise = spawnChildSession(makeParams(), sdk);
 	await tick();
-	for (let i = 0; i < 50; i++) {
+	for (let i = 0; i < 100; i++) {
 		sdk.session.emit(toolExecutionStart("tsrepl"));
 	}
 	resolvePrompt();
@@ -384,13 +384,13 @@ test("partial summary shape", async () => {
 
 	const promise = spawnChildSession(makeParams(), sdk);
 	await tick();
-	for (let i = 0; i < 51; i++) {
+	for (let i = 0; i < 101; i++) {
 		sdk.session.emit(toolExecutionStart("tsrepl"));
 	}
 	const result = await promise;
 
 	expect(result.outcome).toBe("budget");
-	expect(result.text).toContain("50");
+	expect(result.text).toContain("100");
 	expect(result.text).toContain("partial answer");
 });
 
@@ -405,7 +405,7 @@ test("usage returned on budget", async () => {
 
 	const promise = spawnChildSession(makeParams(), sdk);
 	await tick();
-	for (let i = 0; i < 51; i++) {
+	for (let i = 0; i < 101; i++) {
 		sdk.session.emit(toolExecutionStart("tsrepl"));
 	}
 	const result = await promise;

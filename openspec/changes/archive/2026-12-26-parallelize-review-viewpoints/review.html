@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — parallelize-review-viewpoints</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — parallelize-review-viewpoints</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent">## Anchor
+
+1. rlm は同じ REPL 内で直列に動く。初回レビューと深い検証の読むだけの観点を複数の子エージェントに分けて同時に見させる。
+2. `rlm(prompt, { parallel: true })` を足す。値は真偽値だけを受け付け、それ以外は既存の引数検証どおり例外にする。
+3. `parallel: true` は同じ REPL で同時に 4 つまで動き、5 つ目からは空きを待つ。4 は固定値で設定は作らない。
+4. 未指定または false は今までどおり 1 つずつ動き、`parallel: true` の呼び出しとは互いに待ち合わせない。
+5. 1 つの子が失敗してもほかの子は止めない。親セルの中断と timeout は動いている子すべてと待機中の呼び出しに届く。
+6. 実行時間上限、深度、モデルの決め方、rlm_usage の記録は変えない。子のツール呼び出し回数の上限は全 rlm で 50 から 100 に上げる。
+7. tsrepl のツール説明に、`parallel` は読むだけの子に使うこと、同時に動く数、指定しなければ直列であることを書く。
+8. 2 つのスキルに共通の規則: tsrepl のツール説明に `parallel` の案内があるときだけ観点を分け、無い環境では今までどおり 1 人で全観点を見る。
+9. 親が準備を終えてから 1 つのセルで `Promise.allSettled` を使い、`rlm(prompt, { parallel: true, maxDepth: 1 })` で子を起動する。
+10. 子へ渡すのは SKILL.md の絶対パスと読む節の名前、change の場所、範囲の基準のファイル、準備で得た観点別情報とし、観点の本文は prompt に写さない。
+11. 子の禁止はファイルの作成と変更、テストの実行、担当外の観点の指摘。子が返すのは観点ごとの場所、問題 1 文、根拠、確信の度合いとし、問題が無い観点は「問題なし」、重大度・ID・直し方は書かせない。
+12. 親は子の指摘の根拠を自分で開いて確かめてから採り、重複の整理、重大度、判定、レポートを行う。例外・打ち切り・途中結果の観点は親が自分で見て、子を起動し直さない。
+13. sprt-opsx-review-change は Phase 1 だけを「A・B」「C・D」「F」の 3 つに分け、Pre-collection、E、Intent の照合、Phase 2 は親が見る。
+14. sprt-opsx-verify-deep は通常モードだけを「B-2・B-3」「B-4・B-5」「B-7」の 3 つに分ける。順序は Phase A、B-0、B-1、子の起動、残りとし、B-1 のテストは親が 1 回だけ行い子の稼働中は走らせない。B-6、Intent の照合、Phase C、判定、レポートの保存は親が行い、子には verify と d-verify のレポートを読ませない。再検証モードは変えない。
+15. spec は rlm の「引数の検証」「rlm の制約の案内」「rlm 呼び出しの直列化」「子のツール呼び出し回数上限」を MODIFIED、`parallel` の同時実行を ADDED にする。2 スキルは観点の分担を ADDED、今の文と矛盾する要件だけ MODIFIED にする。MODIFIED では既存シナリオを消さず名前も変えず、上限の数値だけ 100 と 101 に合わせ、要件文は 500 字以内にする。
+
+## In and Out of Scope
+
+- 変更するのは `packages/spirits/src/rlm/` の depth.ts、hostfn.ts、guidance.ts、2 つのスキルの SKILL.md（version も上げる）、既存の rlm-*.test.ts と bundled-skills.test.ts、および指定のドキュメント群で rlm の直列と 50 回に触れている文のみ。
+- 新しいテストファイル、層、拡張点は作らない。
+- 検証は `cd packages/spirits &amp;&amp; bun test`、`bun run check`、`openspec validate parallelize-review-viewpoints --strict` の 3 つにする。
+- git 操作、archive、sync、深い検証の実行はタスクに入れない。
+
+### Out of scope
+
+- 書き込みをする子の同時実行と、`/spirits-apply` の並列化
+- `rlm.spawn` / `rlm.collect` のような、結果を後から受け取る仕組み
+- 子の書き込みを機械的に止める仕組み、子へのツールの追加、同時に動く数の設定
+- 重大度、判定、レポートの形と保存、失敗の型の記録
+- sprt-opsx-intent と sprt-opsx-apply
+- モデルを動かす実機観測。スキルの規則は、本文の規定と test/bundled-skills.test.ts で確かめる
+- docs/decisions/ の文書と、過去の change の成果物
+
+## Completion Criteria
+
+- `cd packages/spirits &amp;&amp; bun test` が既存テストと更新後の rlm-*.test.ts・bundled-skills.test.ts すべてを通る。
+- `bun run check` が 0 で終わる。
+- `openspec validate parallelize-review-viewpoints --strict` が 0 で終わる。
+- 既存 rlm テストが `parallel` の引数検証、同時実行 4 と 5 つ目の待機、直列呼び出しとの非干渉、1 子失敗時の継続、中断と timeout の伝播、ツール呼び出し上限 100／101 を確認する。
+- 2 つの SKILL.md の本文と version、および指定ドキュメント群の直列・50 回の記述が、新しい規則と上限に一致する。
+
+## Open Questions
+
+- なし
+
+## Original Request
+
+````
+/opsx-propose parallelize-review-viewpoints 初回のレビューと深い検証で、読むだけの観点を複数の子エージェントに分けて同時に見させる。 ## 背景(確認済みの事実) - rlm は同じ REPL の中で 1 つずつ動く。`Promise.all` で並べても直列になる。 - sprt-opsx-review-change と sprt-opsx-verify-deep は、全観点を 1 つのモデルが順に見る。 - 子ごとに専用の tsrepl プロセスがあるので、同時に動かしても変数は混ざらない。 - `test/tools.test.ts` は、一時ディレクトリにある tsrepl 子のディレクトリ数を数える。子エージェントの起動や終了がテストと重なると失敗しうる。 ## 決めたこと ### 1. rlm - `rlm(prompt, { parallel: true })` を足す。値は真偽値だけを受け付け、それ以外は今の引数検証と同じく例外にする。 - `parallel: true` の呼び出しは、同じ REPL で同時に 4 つまで動く。5 つ目からは空きを待つ。4 は固定値とし、設定は作らない。 - 指定が無い、または false の呼び出しは、今までどおり 1 つずつ動く。`parallel: true` の呼び出しとは互いに待ち合わせない。 - 1 つの子が失敗しても、ほかの子は止めない。親セルの中断と timeout は、動いている子すべてと待機中の呼び出しに届く。 - 実行時間の上限、深度、モデルの決め方、rlm_usage の記録は変えない。 - 子のツール呼び出し回数の上限を、すべての rlm で 50 から 100 に上げる。 - ツール説明に、`parallel` は読むだけの子に使うこと、同時に動く数、指定しなければ直列であることを書く。 ### 2. 2 つのスキルに共通の規則 - tsrepl のツール説明に `parallel` の案内があるときだけ、観点を分ける。無い環境では、今までどおり 1 人で全観点を見る。 - 親が準備を終えてから、1 つのセルで `Promise.allSettled` を使い、`rlm(prompt, { parallel: true, maxDepth: 1 })` で子を起動する。 - 子へ渡すもの: SKILL.md の絶対パスと読む節の名前、change の場所、範囲の基準のファイル、準備で得た情報(基点と HEAD、変更ファイルの一覧、規約の正本の場所など、その観点に要るもの)。観点の本文は prompt に写さない。 - 子への禁止: ファイルの作成と変更、テストの実行、担当外の観点の指摘。 - 子が返すもの: 観点ごとに、場所、問題 1 文、根拠、確信の度合い。問題が無い観点は「問題なし」と返す。重大度、指摘の ID、直し方は書かせない。 - 親は、子の指摘の根拠を自分で開いて確かめてから採る。重複の整理、重大度、判定、レポートは親が行う。 - 子が例外、打ち切り、途中結果で終わった観点は、親が自分で見る。子を起動し直さない。 ### 3. sprt-opsx-review-change - 分けるのは Phase 1 だけ。子は「A・B」「C・D」「F」の 3 つ。 - Pre-collection、E、Intent の照合は親が見る。 - Phase 2 は変えない。 ### 4. sprt-opsx-verify-deep - 分けるのは通常モードだけ。子は「B-2・B-3」「B-4・B-5」「B-7」の 3 つ。 - 順序は、Phase A、B-0、B-1、子の起動、残りとする。B-1 のテストは親が 1 回だけ行い、子が動いている間はテストを走らせない。 - B-6、Intent の照合、Phase C、判定、レポートの保存は親が行う。 - 子には、verify と d-verify のレポートを読ませない。 - 再検証モードは変えない。 ## spec の書き方 - rlm: 「引数の検証」「rlm の制約の案内」「rlm 呼び出しの直列化」「子のツール呼び出し回数上限」を MODIFIED にし、`parallel` の同時実行を ADDED の要件にする。 - sprt-opsx-review-change と sprt-opsx-verify-deep: 観点の分担を ADDED の要件にする。MODIFIED は、今の文と矛盾する要件だけにする。 - MODIFIED では、既存のシナリオを消さず、名前も変えない。上限の数値だけを 100 と 101 に合わせる。 - 要件文は 500 字以内にする。 ## Out of scope(intent.md にもこのまま書く) - 書き込みをする子の同時実行と、`/spirits-apply` の並列化 - `rlm.spawn` / `rlm.collect` のような、結果を後から受け取る仕組み - 子の書き込みを機械的に止める仕組み、子へのツールの追加、同時に動く数の設定 - 重大度、判定、レポートの形と保存、失敗の型の記録 - sprt-opsx-intent と sprt-opsx-apply - モデルを動かす実機観測。スキルの規則は、本文の規定と test/bundled-skills.test.ts で確かめる - docs/decisions/ の文書と、過去の change の成果物 ## タスクの条件 - 変更するのは次だけにする。 - `packages/spirits/src/rlm/` の depth.ts、hostfn.ts、guidance.ts - 2 つのスキルの SKILL.md(version も上げる) - 既存の rlm-*.test.ts と bundled-skills.test.ts - README.md、README.ja.md、README.zh.md、README.de-CH.md、packages/spirits/README.md、docs/spirits-design.md、docs/spirits-m3-rlm.md のうち、rlm の直列と 50 回に触れている文 - 新しいテストファイル、層、拡張点は作らない。 - 検証は `cd packages/spirits &amp;&amp; bun test`、`bun run check`、`openspec validate parallelize-review-viewpoints --strict` の 3 つにする。 - git 操作、archive、sync、深い検証の実行をタスクに入れない。
+````
+</pre>
+    
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- OpenSpec: `2.4.1`
+- Change: `parallelize-review-viewpoints`
+- Schema: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/parallelize-review-viewpoints/`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `openspec/config.yaml`: rules あり
+- 前回レポート: `review1.md` を受理。Phase 2 の指摘解消確認を実施。
+- `openspec status`: 全成果物 `done`。
+- `openspec instructions`: proposal、specs、design、tasks の全件取得成功。
+- `openspec validate parallelize-review-viewpoints --strict`: 終了コード 0。
+- 規約正本: `docs/architecture/convention-registry.md`。今回の修正に規約変更はなく、再調査対象外。
+
+**更新順と確認対象**
+
+| 成果物 | 更新時刻 | 今回の確認 |
+|---|---|---|
+| `intent.md` | 03:48 | 範囲基準 |
+| `specs/sprt-opsx-review-change/spec.md` | 03:54 | 変更なし |
+| `specs/sprt-opsx-verify-deep/spec.md` | 03:55 | 変更なし |
+| `review1.md` | 04:11 | 前回指摘 |
+| `proposal.md` | 04:21 | 全文 |
+| `design.md` | 04:21 | 全文 |
+| `specs/rlm/spec.md` | 04:21 | 全文 |
+| `tasks.md` | 04:22 | 全文 |
+
+追加で `.openspec.yaml`、`openspec/config.yaml`、現行 `openspec/specs/rlm/spec.md` を確認。対象となる現行 spec の欠落なし。
+
+`packages/spirits/test/` の関連テストと `src/rlm/guidance.ts` で、`50`、`51`、`RLM_MAX_TOOL_CALLS`、`1.10`、`1.20` を検索し、既存の検査と修正計画を照合した。
+
+## validate Result
+
+報告なし。
+
+```text
+Change 'parallelize-review-viewpoints' is valid
+```
+
+ERROR 0 / WARNING 0 / INFO 0
+
+## Intent Comparison
+
+| 照合 | 結果 |
+|---|---|
+| Original Request → Anchor 1–15 | 追跡可能 |
+| Original Request → In scope | 追跡可能 |
+| Original Request → Completion Criteria | 追跡可能 |
+| intent.md → proposal の変更項目 | 全項目を追跡可能 |
+| Out of scope との矛盾 | なし |
+| needs decision | なし |
+
+- Next candidates: なし。
+- Lines: **32 / 60 行**。上限以内。
+
+R-1 に伴う公開契約の MODIFIED 追加は、Anchor 2 の既決動作との矛盾を解消するものであり、機能範囲の拡大ではない。
+
+## Previous Findings
+
+| ID | One-line summary | Confirmation |
+|---|---|---|
+| R-1 | 公開契約が `maxDepth` だけを受理する矛盾 | 解消 |
+| R-2 | 明示的な `parallel: undefined` の誤受理 | 解消 |
+| R-3 | 上限値・スキル版番号の既存テスト更新不足 | 解消 |
+| R-4 | B-4・B-7 の親専用処理の分担不明確 | 解消 |
+| R-5 | 検証コマンドとドキュメント作業の配置 | 解消 |
+| R-6 | リスク説明と上限変更の矛盾 | 解消 |
+| R-7 | 上限変更の BREAKING 表示不足 | 解消 |
+
+**確認根拠**
+
+- **R-1:** `specs/rlm/spec.md` に「rlm ホスト関数の公開と戻り値」が追加され、真偽値の `parallel` を受理する。MODIFIED 全5要件の見出しが現行と一致し、既存シナリオの欠落なし。
+- **R-2:** Decision 3 がキーの存在確認と型検証を分離した。delta の不正値シナリオとタスク2.1にも明示的な `undefined` がある。
+- **R-3:** タスク1.1に定数値と100/101境界、4.1・4.2に既存の版番号 assertion の更新が明記された。
+- **R-4:** Decision 5 とタスク4.2が、B-4 の Intent 照合を親に残し、B-7 には親の検査結果を渡して再実行を禁止している。
+- **R-5:** 実行コマンドは指定の3種類に限定された。ドキュメント更新は案内変更と同じグループ3に入り、確認対象が明示された。グループ5は統合確認のみ。
+- **R-6:** 実行時間上限の据え置きとツール呼び出し上限100回への変更が区別された。
+- **R-7:** `proposal.md` に **BREAKING** と、従来51回目で打ち切られていた呼び出しが継続する旨が明記された。
+
+## Seams
+
+None
+
+今回の修正で、新たな境界、公開抽象型、拡張点、外部依存、ホストソース差分は追加されていない。
+
+## Findings
+
+なし。前回の7件はすべて解消し、修正範囲に新たな指摘はない。
+
+## Findings Not Counted
+
+なし。
+
+## User Decisions
+
+None
+
+## Viewpoint Check
+
+Phase 2 の対象範囲で問題なし。
+
+| 区分 | 確認した観点 |
+|---|---|
+| A. proposal | A1–A6 |
+| B. rlm delta | B1–B10、B12、B13 |
+| C. design | C1–C5 |
+| D. tasks | D1–D7 |
+| E. 生成経路 | E1–E3 |
+| F. 抽象化・重複 | F1–F6（修正による追加分） |
+
+B11 の他 change との競合調査、未変更のスキル delta の全面再レビューは、Phase 2 の対象外。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| 前回指摘 | **7/7 解消** |
+| Blocker | 0件 |
+| Major | 0件 |
+| Minor | 0件 |
+| Findings Not Counted | 0件 |
+| needs decision | なし |
+| Seams | 0件 |
+| validate | PASS |
+| **Implementation start** | **YES** |
+
+未確認事項: 今回の確認範囲で判定を変えうる収集漏れなし。実装・テストは実装前レビューのため未実行。
+
+**`/opsx-apply parallelize-review-viewpoints` を開始可能。**
+
+## Fix Instructions
+
+修正対象および利用者の判断を必要とする項目がないため、修正指示はありません。</pre>
+    <script type="application/json" id="review-data">{"changeName":"parallelize-review-viewpoints","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>
