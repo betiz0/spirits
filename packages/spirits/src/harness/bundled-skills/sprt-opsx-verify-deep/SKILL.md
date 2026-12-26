@@ -4,7 +4,7 @@ description: Deep verification (verify2) of an OpenSpec change, run independentl
 disable-model-invocation: true
 compatibility: Requires openspec CLI and git.
 metadata:
-  version: "1.19"
+  version: "1.20"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -140,7 +140,7 @@ The scope baseline, the split into `Findings Not Counted`, and the limiting of s
 - For every scenario (`#### Scenario:`), trace the execution path from the condition to the result, and confirm the result matches the spec's expectation.
 - Check the boundary conditions the spec touches and those that follow naturally from the scenarios (empty, maximum, invalid input, failure, concurrent execution, and the like).
 - Problems in edge cases the spec does not state keep no fixed severity under this viewpoint. A breakage that happens in ordinary use or in a stated scenario hits the mechanical stop conditions and the four-kind list, and what hits neither is lowered per the enumeration in `## Severity`.
-- For a scenario the implementation realizes as model instructions (the body of a `SKILL.md` and the like), accept that the body states the rule and an observation on the real system as the behavior evidence, and do not require an implementation code path.
+- For a scenario the implementation realizes as model instructions (the body of a `SKILL.md` and the like), accept the body's rule as the behavior evidence; a live observation on the real system may be added as evidence when present, but do not require it, an implementation code path, or a test result.
 
 ### B-3. Test Substance
 
@@ -156,7 +156,7 @@ The scope baseline, the split into `Findings Not Counted`, and the limiting of s
   - widened allowlists, exception lists, or exclusion patterns
   - deleted registry conventions, lowered strength (`must` to `should` / `info`), added exceptions
   - deleted convention IDs a check references
-- Do not raise a finding that asks for an added automated test for a scenario the implementation realizes as model instructions. The accepted verification is that the body states the rule and an observation on the real system, and a finding that asks for an automated test goes under `Findings Not Counted`.
+- Do not raise a finding that asks for an added automated test for a scenario the implementation realizes as model instructions. Accept the body's rule as the verification; a live observation on the real system may be added as evidence when present, but do not require it. A finding that asks for an automated test goes under `Findings Not Counted`.
 - A weakened test or weakened convention check whose reason the artifacts do not explain is CRITICAL.
   - A change that widened an allowlist or an exception instead of removing the violation hits this class unless the design states the reason.
 
@@ -179,9 +179,9 @@ The scope baseline, the split into `Findings Not Counted`, and the limiting of s
 
 ### B-6. Task Completion
 
-- Count the tasks' checkboxes.
-- An unfinished task is CRITICAL. Except a task matching "Workflow work" in `## Severity`, which goes under `Findings Not Counted`.
-- A checked task whose implementation cannot be found is also CRITICAL.
+- Count the tasks' checkboxes. Set aside ordinary completed tasks and tasks matching "Workflow work" in `## Severity` (which go under `Findings Not Counted`) before judging the remaining unfinished tasks.
+- An unfinished task is CRITICAL unless it satisfies "Unrunnable remaining checks" in `## Severity`, which reports it as a `Documents only` WARNING. When a〜c is not all satisfied, keep CRITICAL and do not prefer the WARNING.
+- A checked task whose implementation cannot be found is also CRITICAL. The a〜c judgement applies to both `[ ]` and `[x]` checks.
 
 ### B-7. Abstraction and Duplication
 
@@ -235,7 +235,7 @@ What counts in the verdict is only B-0 (`openspec validate <change> --strict`), 
 
 1. Do Phase A.
 2. Do B-0 (`openspec validate <change> --strict`) and B-1 (running the whole test suite and the `must` conventions' checks). These count in the verdict always, whether or not anything changed since the previous report.
-3. Re-verify the previous CRITICAL, WARNING, and SPEC items one by one and state resolved, unresolved, or worsened. Unresolved and worsened count in the verdict.
+3. Re-verify the previous CRITICAL, WARNING, and SPEC items one by one and state resolved, unresolved, or worsened. Unresolved and worsened count in the verdict. Apply the same a〜c severity judgement of "Unrunnable remaining checks" in `## Severity` when re-judging previous findings; the counting range above does not change, and step 6's `Out of reverification scope` rule still applies to new findings on unchanged places.
 4. Do B-2 to B-7 for the files changed in the diff from the HEAD recorded in the previous report (`git diff <previous HEAD>` plus untracked files).
    - When the diff's base cannot be taken (the previous verification ran uncommitted, or the previous report's verification target carries no HEAD), still read everything but do not count new findings in the verdict. Take the verification target and the finding locations (`file:line`) recorded in the previous report as the candidates for "places changed since the previous", and put new findings outside the candidates under `Findings Not Counted`. When no candidate comes out, count only B-0, B-1, and the resolution state of the previous findings in the verdict.
 5. Carry the previous conclusion over for the part out of scope and say so. Only the conclusions of places not changed since the previous carry over; recompute the overall verdict from this run's totals (do not carry the previous verdict over).
@@ -250,7 +250,7 @@ Failure Patterns section: a reverification report always carries the `### Failur
 - a test failure, a `must` convention check failure
 - a weakened test or convention check not explained by the artifacts
 - an out-of-spec change that alters behaviour
-- an unfinished task (excepting the tasks matching "Workflow work" below), a completed task whose implementation cannot be found
+- an unfinished task (excepting the tasks matching "Workflow work" below and the remaining checks matching "Unrunnable remaining checks" below), a completed task whose implementation cannot be found
 
 **CRITICAL** (fix before archive, always)
 Outside the mechanical stop conditions, make it CRITICAL only when one of the following four kinds hits.
@@ -297,13 +297,24 @@ Decide how to fix a SPEC with the `Deciding Rules` too. A SPEC a rule decided is
 - An unfinished task whose completion condition is one of the following is not counted in the stop condition's "unfinished tasks"; put it in this column under the placement reason `Workflow work`.
   - running this deep verification itself
   - archive, sync, or syncing into this specification
-- You may set it aside only when the task's own text names this skill (`sprt-opsx-verify-deep`), deep verify, archive, or sync. Any other unfinished task stays CRITICAL as before.
+- You may set it aside only when the task's own text names this skill (`sprt-opsx-verify-deep`), deep verify, archive, or sync. All other unfinished tasks go to the "Unrunnable remaining checks" judgement below; an unfinished task that does not satisfy a〜c stays CRITICAL as before.
 - Give the item's reason the task's text and the word it names.
 
 **`[needs confirmation]`**
 - Attach it to a finding that lacks evidence. Do not lower the severity.
 - State alongside the check needed to settle it (the test to run, the files to read, the question to ask the user).
 - A CRITICAL marked `[needs confirmation]` also counts as CRITICAL in the verdict.
+
+**Unrunnable remaining checks** (a `Documents only` WARNING alongside the `Workflow work` exception)
+- Set aside ordinary completed tasks and the tasks matching "Workflow work" above first. For each remaining unfinished task, report a `Documents only` WARNING — neither CRITICAL nor unverified — when all of a〜c hold, whatever its checkbox is (`[ ]` or `[x]`).
+  - a. The implementation is found, and the behaviour of the related delta specs' requirements and scenarios is confirmed in B-2 and B-3.
+  - b. What remains is only checks that this environment cannot execute, shown by this run's commands and their results, or by the task's wording that it waits for a later stage. Merely being unexecuted, or saying another environment is needed, does not satisfy b.
+  - c. It is not a check of `openspec validate <change> --strict`, the whole test suite, or a `must` convention.
+- If any of a〜c is not satisfied, keep the task CRITICAL as before and do not prefer the WARNING.
+- Fix direction is one: move that check without checkboxes under `## Workflow follow-up` at the end of `tasks.md`, writing both what was confirmed and what remains unconfirmed; when the whole task is only that check, move the line itself. Never instruct executing that check in `Fix Instructions`.
+- Apply the same a〜c severity judgement when re-judging previous findings in reverification mode, without changing the `Reverification Mode` counting range or step 6's `Out of reverification scope` rule.
+- When `intent.md` or `design.md` states the same check, treat it the same way: do not change `intent.md` and do not ask the user; a stale statement in design is corrected by the same `Documents only` WARNING.
+- Examples: task 3.1's five live observations on a `SKILL.md` body change when the body states the rule, B-2 and B-3 confirm it, and this run's command shows the observation tool is missing; task 2.2's new rootless Podman measurement when `command -v podman` exits 1 in this run and the implementation and diff-spec behaviour are already confirmed.
 
 ## Verdict
 
@@ -344,7 +355,7 @@ Write the text under every heading you produce in the language named by the `spi
 | convention check | success X / failure Y (write "skipped" when there is no registry) |
 | unverified | U items (`None` at 0) |
 | requirements | as intended M / of N |
-| scenarios | behaviour confirmed P / of Q, tests substantive R / of Q (for a scenario the implementation realizes as model instructions, count the body's rule and an observation on the real system into the behaviour confirmation) |
+| scenarios | behaviour confirmed P / of Q, tests substantive R / of Q (for a scenario the implementation realizes as model instructions, count the body's rule into the behaviour confirmation; a live observation on the real system is optional) |
 | out-of-spec changes | behaviour changed A / none B |
 | seams | added N (with Decision M / without K), price unrealized J |
 | duplication | new duplication D |
@@ -410,7 +421,7 @@ Write the diff's comparison result only when `intent.md` exists. Otherwise write
 - PASS WITH WARNINGS: may go to archive. After fixing the `Documents only` WARNINGs, you may go to archive without reverification
 
 ### Fix Instructions
-Write the items to fix as one text you can paste straight into the apply input field. The items to fix are CRITICAL, the `decided` SPEC, and the WARNING whose fix target is `Documents only`. Do not fix the WARNINGs that change behaviour, SUGGESTION, and `Findings Not Counted`; list only their IDs under `Not Fixing`. Do not put a `needs user decision` SPEC among the items to fix; write its question and options under `Items needing a user decision`. When there is neither an item to fix nor an item needing a user decision, do not make the text and say so. Leave a section with no match out of the text.
+Write the items to fix as one text you can paste straight into the apply input field. The items to fix are CRITICAL, the `decided` SPEC, and the WARNING whose fix target is `Documents only`. Do not fix the WARNINGs that change behaviour, SUGGESTION, and `Findings Not Counted`; list only their IDs under `Not Fixing`. Do not put a `needs user decision` SPEC among the items to fix; write its question and options under `Items needing a user decision`. When there is neither an item to fix nor an item needing a user decision, do not make the text and say so. Leave a section with no match out of the text. For a WARNING under "Unrunnable remaining checks", write the move to `## Workflow follow-up` with what was confirmed and what remains unconfirmed, and include the correction of the stale statement in `design.md` in the same WARNING when it states the same check; never instruct executing that check in `Fix Instructions` and never change `intent.md`.
 
 ~~~text
 /skill:openspec-apply-change <change>

@@ -4,7 +4,7 @@ description: Read-only skill that reviews an OpenSpec change (openspec/changes/<
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are not pinned to a version. They are read from the installed CLI's own `openspec instructions` output on every run, so a CLI upgrade moves the criteria with it. The retire_capabilities check (B13) requires the CLI to be 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.9"
+  version: "1.10"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -228,9 +228,11 @@ When design.md does not exist
 ### D. tasks.md
 
 - **D1** ★Is every task written as `- [ ] X.Y description` and grouped under a `## N.` heading?
-- **D2** ★Does every task state how its completion is verified?
+- **D2** ★Does every task state how its completion is verified, and can that verification be executed inside the apply run?
   Examples: a test, a command, an observable behaviour, an artifact
-  For a scenario the implementation realizes as model instructions (the body of a `SKILL.md` and the like), do not raise a finding that asks for an added automated test. The accepted verification is that the body states the rule and an observation on the real system, and a finding that asks for an automated test goes under `Findings Not Counted`.
+  Judge executability from the wording of the artifacts alone; do not add a command that probes the environment. A check that needs another host, a new container or VM, a real browser, a person's action, or the result of a later stage (review, deep verification, archive, release) cannot be executed inside the apply run. A check that repository commands or scripts can set up inside the apply run, or that the artifacts say can be executed, is not excluded.
+  Report a verification that cannot be executed inside the apply run as a `Major` finding with ruling `mechanical`, never as a Q. Fix direction is one: replace it with a verification of the same behaviour that the apply run can execute, and write whatever remains without checkboxes under `## Workflow follow-up` at the end of `tasks.md` as unconfirmed facts.
+  For a scenario the implementation realizes as model instructions (the body of a `SKILL.md` and the like), do not raise a finding that asks for an added automated test. Accept the body's rule as the verification; a live observation may be added as evidence when present, but do not require it. A finding that asks for an automated test goes under `Findings Not Counted`.
 - **D3** Is there a task for every Requirement?
   - Is there a task that implements and verifies each ADDED and MODIFIED Requirement and the main Scenarios?
   - Does a REMOVED have a removal or migration task?

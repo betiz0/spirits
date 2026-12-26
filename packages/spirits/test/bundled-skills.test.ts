@@ -320,8 +320,12 @@ test("sprt-architecture-guards is hidden from the model-facing skill list", asyn
 	expect(formatSkillsForPrompt(result.skills)).not.toContain("sprt-architecture-guards");
 });
 
-// spec `opsx-intent` / 同梱スキルの配布, 意図ファイルの内容, 意図ファイルの行数上限.
+// spec `opsx-intent` / 同梱スキルの配布, 意図ファイルの内容, 意図ファイルの行数上限,
+// 完了基準から実行不能な確認を除外する.
 test("sprt-opsx-intent is hidden from the model-facing skill list and keeps a short body", async () => {
+	const content =
+		createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-intent")?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
+	expect(content).toContain('version: "1.2"');
 	const agentDir = await makeAgentDir();
 	await writeBundledSkills({ agentDir, version: "1.0.0", skills: createBundledSkills() });
 	const result = loadSkills({
@@ -342,6 +346,17 @@ test("sprt-opsx-intent is hidden from the model-facing skill list and keeps a sh
 	// The limit counts the four items, never the request text.
 	expect(body).toContain(LINE_LIMIT_SENTENCE);
 	expect(body.split("\n").length).toBeLessThanOrEqual(80);
+	// Checks the apply run cannot execute stay out of `In scope` and `Completion Criteria`,
+	// with the original request's explicit ask as the only exception.
+	const scope = section(body, "### In and Out of Scope", "### Completion Criteria");
+	const criteria = section(body, "### Completion Criteria", "### Open Questions");
+	for (const text of [scope, criteria]) {
+		expect(text).toContain("Do not put a check that the apply run cannot execute");
+		expect(text).toContain("another host, a new container or VM, a real browser, a person's action, or the result of a later stage (review, deep verification, archive, release)");
+		expect(text).toContain("The only exception is a check the original request explicitly asks for");
+	}
+	expect(scope).toContain("repository commands or scripts can set up inside the apply run");
+	expect(scope).toContain("the artifacts say can be executed");
 });
 
 test("the three intent-aware skills share one line-count rule", () => {
@@ -395,9 +410,21 @@ test("sprt-opsx-review-change body carries the scope baseline and the severity g
 	expect(body).toContain("(the stop condition wins)");
 	expect(body).toContain("reference");
 	expect(body).toContain(RECOMMENDATION_SENTENCE);
-	// D2: a prompt-implemented scenario is verified by its body text and a live observation.
-	expect(body).toContain("do not raise a finding that asks for an added automated test");
-	expect(body).toContain("an observation on the real system");
+	// D2: prompt-implemented scenarios are verified by the body's rule alone; live observation is optional.
+	const d2 = section(body, "- **D2**", "\n- **D3**");
+	expect(d2).toContain("do not raise a finding that asks for an added automated test");
+	expect(d2).toContain("Accept the body's rule as the verification");
+	expect(d2).toContain("a live observation may be added as evidence when present, but do not require it");
+	// Executability inside the apply run is judged from the artifacts' wording alone, as Major / mechanical,
+	// with one fixed replacement / Workflow follow-up fix direction.
+	expect(d2).toContain("Judge executability from the wording of the artifacts alone");
+	expect(d2).toContain("do not add a command that probes the environment");
+	expect(d2).toContain("another host, a new container or VM, a real browser, a person's action, or the result of a later stage (review, deep verification, archive, release)");
+	expect(d2).toContain("repository commands or scripts can set up inside the apply run");
+	expect(d2).toContain("the artifacts say can be executed");
+	expect(d2).toContain("as a `Major` finding with ruling `mechanical`, never as a Q");
+	expect(d2).toContain("replace it with a verification of the same behaviour that the apply run can execute");
+	expect(d2).toContain("without checkboxes under `## Workflow follow-up` at the end of `tasks.md` as unconfirmed facts");
 	// The report template carries the column and its empty case, scoped to the output-format section
 	// so deleting the heading there still fails (d-verify1 W-1).
 	const template = section(body, "## 3. Output Format", "\n## 4. Constraints");
@@ -425,7 +452,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.9"');
+	expect(content).toContain('version: "1.10"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## User Decisions", "## Viewpoint Check");
 	// The shape the parser splits on, named in full.
@@ -469,8 +496,19 @@ test("sprt-opsx-verify-deep body carries the scope baseline, the severity gate, 
 	expect(body).toContain("the diff's base cannot be taken");
 	expect(body).toContain("the previous report's verification target carries no HEAD");
 	expect(body).toContain("Do not raise a finding that asks for an added automated test");
-	expect(body).toContain("an observation on the real system");
+	expect(body).toContain("Accept the body's rule as the verification");
+	expect(body).toContain("a live observation on the real system may be added as evidence when present, but do not require it");
 	expect(body).toContain("Out of reverification scope");
+	// Model-instruction scenarios are accepted on the body's rule alone in B-2, B-3, and the report totals.
+	const b2 = section(body, "### B-2", "### B-3");
+	expect(b2).toContain("accept the body's rule as the behavior evidence");
+	expect(b2).toContain("but do not require it, an implementation code path, or a test result");
+	const b3 = section(body, "### B-3", "### B-4");
+	expect(b3).toContain("Accept the body's rule as the verification");
+	expect(b3).toContain("a live observation on the real system may be added as evidence when present, but do not require it");
+	const totals = section(body, "## Output Format", "\n## Saving the Report");
+	expect(totals).toContain("count the body's rule into the behaviour confirmation");
+	expect(totals).toContain("a live observation on the real system is optional");
 	// The report template carries the column heading, scoped to the output-format section.
 	const template = section(body, "## Output Format", "\n## Saving the Report");
 	expect(template).toContain(`\n### ${NON_COUNTING_HEADING}\n`);
@@ -487,6 +525,7 @@ test("sprt-opsx-verify-deep body carries the scope baseline, the severity gate, 
 	// Re-verification keeps a mechanical stop condition in the verdict, in the preamble and in step 6
 	// (d-verify2 S-1).
 	const reverify = section(body, "## Reverification Mode", "\n## Severity");
+	expect(reverify).toContain('Apply the same a〜c severity judgement of "Unrunnable remaining checks"');
 	expect(reverify).toContain("mechanical stop condition");
 	expect(reverify.split("in the verdict as CRITICAL").length - 1).toBeGreaterThanOrEqual(2);
 	// A design follow-up is the recommendation for structure added to answer an earlier finding.
@@ -591,7 +630,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.19"');
+	expect(content).toContain('version: "1.20"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -717,7 +756,9 @@ test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix
 	const body = skillBody("sprt-opsx-verify-deep");
 	// A workflow task leaves the stop condition only when its text names the skill or the workflow step.
 	expect(section(body, "### B-6", "### B-7")).toContain('matching "Workflow work"');
+	expect(section(body, "### B-6", "### B-7")).toContain('The a〜c judgement applies to both `[ ]` and `[x]` checks');
 	expect(section(body, "**Mechanical stop conditions**", "**CRITICAL**")).toContain('excepting the tasks matching "Workflow work" below');
+	expect(section(body, "**Mechanical stop conditions**", "**CRITICAL**")).toContain('and the remaining checks matching "Unrunnable remaining checks" below');
 	const severity = section(body, "## Severity", "\n## Verdict");
 	const workflow = section(severity, "**Workflow work**", "**`[needs confirmation]`**");
 	expect(workflow).toContain("running this deep verification itself");
@@ -757,7 +798,28 @@ test("sprt-opsx-verify-deep body narrows the stop conditions and carries the fix
 	expect(fixes).toContain("\n/skill:openspec-apply-change <change>\n");
 	expect(fixes).toContain("leave an item with no answer unfixed");
 	expect(fixes).toContain("Do not run git operations, openspec archive, or openspec sync");
+	expect(fixes).toContain("write the move to `## Workflow follow-up` with what was confirmed and what remains unconfirmed, and include the correction of the stale statement in `design.md` in the same WARNING when it states the same check; never instruct executing that check in `Fix Instructions` and never change `intent.md`");
+	expect(fixes).toContain("never instruct executing that check in `Fix Instructions`");
 	expect(fixes).not.toContain("a SPEC the user already decided");
+	// A task whose only remaining checks cannot run in this environment is a `Documents only` WARNING,
+	// with Workflow follow-up as the one fix direction and no request to execute the check.
+	const unrunnable = section(severity, "**Unrunnable remaining checks**", "\n## Verdict");
+	expect(unrunnable).toContain("neither CRITICAL nor unverified");
+	expect(unrunnable).toContain("whatever its checkbox is (`[ ]` or `[x]`)");
+	expect(unrunnable).toContain("The implementation is found, and the behaviour of the related delta specs' requirements and scenarios is confirmed in B-2 and B-3");
+	expect(unrunnable).toContain("shown by this run's commands and their results, or by the task's wording that it waits for a later stage");
+	expect(unrunnable).toContain("Merely being unexecuted, or saying another environment is needed, does not satisfy b");
+	expect(unrunnable).toContain("It is not a check of `openspec validate <change> --strict`, the whole test suite, or a `must` convention");
+	expect(unrunnable).toContain("keep the task CRITICAL as before and do not prefer the WARNING");
+	expect(unrunnable).toContain("move that check without checkboxes under `## Workflow follow-up` at the end of `tasks.md`");
+	expect(unrunnable).toContain("writing both what was confirmed and what remains unconfirmed");
+	expect(unrunnable).toContain("when the whole task is only that check, move the line itself");
+	expect(unrunnable).toContain("Never instruct executing that check in `Fix Instructions`");
+	expect(unrunnable).toContain("Apply the same a〜c severity judgement when re-judging previous findings in reverification mode");
+	expect(unrunnable).toContain("do not change `intent.md` and do not ask the user");
+	expect(unrunnable).toContain("a stale statement in design is corrected by the same `Documents only` WARNING");
+	expect(unrunnable).toContain("task 3.1's five live observations");
+	expect(unrunnable).toContain("task 2.2's new rootless Podman measurement");
 });
 
 // spec `sprt-opsx-verify-deep` / 再検証モードの失敗の型の節 (add-failure-patterns): a re-verification report

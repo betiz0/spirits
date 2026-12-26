@@ -3,7 +3,7 @@ name: sprt-opsx-intent
 description: In a propose run, build the target change's intent.md from the original request and fix the scope basis. A planning-only skill that writes only into a newly created change and only reads for an existing change or a manual start.
 disable-model-invocation: true
 metadata:
-  version: "1.1"
+  version: "1.2"
   targets: "spirits"
 ---
 
@@ -49,10 +49,11 @@ Write the short sentences that decide the scope, each traceable from the origina
 ### In and Out of Scope
 
 Write the in-scope work as bullet points, traceable from the original request. Put under `Out of scope` the scope the request excludes explicitly, the existing behaviour that stays unchanged, and the features this change does not handle. `Out of scope` takes precedence over the Anchor, `In scope`, and Completion Criteria.
+Do not put a check that the apply run cannot execute into `In scope`. Such a check needs another host, a new container or VM, a real browser, a person's action, or the result of a later stage (review, deep verification, archive, release). A check that repository commands or scripts can set up inside the apply run, or that the artifacts say can be executed, is not excluded. Write only checks executable inside the apply run. The only exception is a check the original request explicitly asks for.
 
 ### Completion Criteria
 
-Write what an outside observer can see. Every item must be checkable by a command, a test name, or an observable result.
+Write what an outside observer can see. Every item must be checkable by a command, a test name, or an observable result inside the apply run. Do not put a check that the apply run cannot execute into `Completion Criteria`: a check needing another host, a new container or VM, a real browser, a person's action, or the result of a later stage (review, deep verification, archive, release). The only exception is a check the original request explicitly asks for.
 
 ### Open Questions
 

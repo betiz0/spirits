@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — keep-unrunnable-checks-out-of-tasks</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — keep-unrunnable-checks-out-of-tasks</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent">## Anchor
+
+1. apply の run で実行できない確認がタスクの完了条件に入り、深い検証が同じ FAIL を繰り返す問題を直す。
+2. 変更対象は同梱スキル 3 本の SKILL.md（version も上げる）、test/bundled-skills.test.ts、openspec/config.yaml、openspec/failure-patterns.md だけ。
+3. レビュー（sprt-opsx-review-change の D2）は apply の run で実行できるかを成果物の文面だけで判定し、該当を Major・mechanical として置換と `## Workflow follow-up` への移動に固定する。
+4. 意図（sprt-opsx-intent）は、3 の「当たるもの」を In scope と Completion Criteria に書かない。元の依頼が明示して求めている場合だけ書いてよい。
+5. 深い検証（sprt-opsx-verify-deep）は条件 a〜c をすべて満たすタスクを修正先 `Documents only` の WARNING とし、`## Workflow follow-up` への移動を推奨する。
+6. 実機観測はあれば証拠に加えてよいが求めない。自動テストの追加を求めない規則は変えない。
+7. spec は 3 対象への ADDED 要件が中心で、MODIFIED は今の文と矛盾する要件だけにする。要件文は 500 字以内、既存のシナリオ見出しと名前は消さず変えない。
+
+## In and Out of Scope
+
+- 3 本のスキル本文の規定改訂と version 引き上げ
+- test/bundled-skills.test.ts の規定と版固定の更新（新規テストファイルは作らない）
+- openspec/config.yaml の rules.tasks への 1 行追加
+- openspec/failure-patterns.md の「指定環境と代替実測の混同」行だけの修正
+- 検証は `cd packages/spirits &amp;&amp; bun test`、`bun run check`、`openspec validate keep-unrunnable-checks-out-of-tasks --strict` の 3 つ
+
+### Out of scope
+
+- モデルを動かす実機観測。この変更自身も、本文の規定と test/bundled-skills.test.ts で確かめる。利用者の決定。
+- 判定の種類（FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS）と、テストを実行できないときの未検証の扱い。
+- sprt-opsx-apply、レポートの保存、失敗の型の記録処理、TypeScript の実装。
+- 過去の change の成果物。
+
+## Completion Criteria
+
+- 3 本の SKILL.md に 1・2・3 の規則が ADDED 要件として入り、version が上がっている
+- `cd packages/spirits &amp;&amp; bun test` が通る
+- `bun run check` が通る
+- `openspec validate keep-unrunnable-checks-out-of-tasks --strict` が通る
+- openspec/config.yaml と openspec/failure-patterns.md の指定箇所だけが変わっている
+
+## Open Questions
+
+なし
+
+## Original Request
+
+````
+keep-unrunnable-checks-out-of-tasks 実装の環境で実行できない確認がタスクの完了条件に入り、深い検証が同じ FAIL を繰り返す問題を直す。 ## 背景（確認済みの事実） - v0.10.3 の fix-release-dir-commit-cross-device では、タスク 2.2 が新しい rootless Podman での実測を求めた。開発環境自体がコンテナで podman も権限も無く、2 回目以降の深い検証 4 回は CRITICAL が 2.2 だけだった。 - v0.10.4 の add-numbered-review-reports では、タスク 3.1 がスキル本文の変更に実機観測 5 項目を求め、同じ形で差し戻された。 - 原因は 2 つ。レビューの D2 は検証方法が書いてあるかだけを見て、実行できるかを見ない。深い検証は未完了タスクを必ず CRITICAL にし、修正先を apply に固定するので、実行できない確認を終わらせる出口が無い。 ## 決めたこと ### 1. レビュー（sprt-opsx-review-change の D2） - タスクの検証が apply の run の中で実行できるかを見る観点を足す。 - 当たるもの: 別ホスト・新しいコンテナや VM・実ブラウザの用意、人の操作、後の工程（レビュー・深い検証・archive・リリース）の結果を必要とする検証。 - 当たらないもの: リポジトリのコマンドやスクリプトで apply の run から用意できるもの、実行できると成果物に書かれているもの。 - 判断は成果物の文面だけで行い、環境を調べるコマンドは足さない。 - 指摘は Major・mechanical とし、Q にしない。修正方向は 1 つに固定する: 同じ挙動を apply の run で確かめられる検証に置き換え、残りはチェックボックスを付けずに tasks.md 末尾の `## Workflow follow-up` に、未確認の事実として書く。 ### 2. 意図（sprt-opsx-intent） - 1 の「当たるもの」に当たる確認を、In scope と Completion Criteria に書かない。元の依頼が明示して求めている場合だけ書いてよい。 ### 3. 深い検証（sprt-opsx-verify-deep） - 次をすべて満たすタスクは、CRITICAL でも未検証でもなく、修正先 `Documents only` の WARNING にする。 a. 実装が見つかり、関係する差分 spec の挙動は B-2・B-3 で確認できている。 b. 残りが、この環境で実行できない確認だけである。実行できないことを、今回の run のコマンドと結果、または後の工程を待つというタスクの文言で示せる。 c. strict 検証・全テスト・must 規約の検査ではない。これらは今までどおり扱う。 - 推奨は 1 つに固定する: その確認を `## Workflow follow-up` に移し、確かめたことと未確認のことを書く。タスク全体がその確認だけなら、行ごと移す。 - `Fix Instructions` で、その確認の実行を指示しない。 - チェックが `[ ]` でも `[x]` でも同じ扱いにする。再検証モードでも同じ基準で判定する。 - intent.md や design に同じ確認が書かれていても同じ扱いにする。intent.md は変えず、利用者にも聞かない。design の古い記述は同じ WARNING で直す。 - a〜c を 1 つでも満たさなければ、今までどおり CRITICAL にする。 - 停止条件の「未完了タスク」には、`Workflow work` と並ぶ例外として書く。 ### 4. モデルへの指示で実現するシナリオ（レビューと深い検証の両方） - 本文に規定があれば検証済みとして扱う。実機での観測は、あれば証拠に加えてよいが、求めない。 - 自動テストの追加を求めない規則は変えない。 ### 5. このリポジトリの設定 - openspec/config.yaml の rules.tasks に、検証方法は apply の run の中で実行できるものにする、という 1 行を足す。 - openspec/failure-patterns.md の「指定環境と代替実測の混同」の行だけを直す。段階に propose を足し、回避の文を「実装の環境で実行できない確認はタスクの完了条件に入れず、代わりに実行できる確認を書き、残りは未確認の事実として Workflow follow-up に書く。」にする。型の名前・change 名・日付は変えない。 ## spec の書き方 - 対象は opsx-intent、sprt-opsx-review-change、sprt-opsx-verify-deep の 3 つ。 - 1・2・3 の規則は、それぞれの spec に ADDED の要件として書く。 - MODIFIED にするのは、今の文と矛盾する要件だけにする。 - 深い検証: 「タスクの完了確認」「機械的な停止条件」「要件とシナリオの意図確認」「検証レポートの出力」「モデルへの指示で実現するシナリオに自動テストを求めない」 - レビュー: 「モデルへの指示で実現するシナリオに自動テストを求めない」 - MODIFIED では、既存のシナリオ見出しを消さず、名前も変えない。実機観測が無くても受理することは、新しいシナリオとして足す。 - 要件文は 500 字以内にする。「検証レポートの出力」は今 500 字、「意図ファイルの内容」は 489 字なので、後者には足さず ADDED の要件にする。 - シナリオには、上の 2.2 と 3.1 の形を例に使う。 ## Out of scope（intent.md にもこのまま書く） - モデルを動かす実機観測。この変更自身も、本文の規定と test/bundled-skills.test.ts で確かめる。利用者の決定。 - 判定の種類（FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS）と、テストを実行できないときの未検証の扱い。 - sprt-opsx-apply、レポートの保存、失敗の型の記録処理、TypeScript の実装。 - 過去の change の成果物。 ## タスクの条件 - 変更するのは、同梱スキル 3 本の SKILL.md（version も上げる）、test/bundled-skills.test.ts、openspec/config.yaml、openspec/failure-patterns.md だけにする。 - テストは、変えた規定と版の固定を今の本文に合わせる。新しいテストファイルは作らない。 - 検証は `cd packages/spirits &amp;&amp; bun test`、`bun run check`、`openspec validate keep-unrunnable-checks-out-of-tasks --strict` の 3 つにする。 - git 操作、archive、sync、深い検証の実行をタスクに入れない。
+````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-6</code> — Major<div class="where">`design.md` — Risks / Trade-offs 第2項</div><div class="fix">Risks の条件 b も D1 と同じ二種類の証拠に統一する（rule 1）。</div></li>
+      <li><code>R-9</code> — Minor<div class="where">`design.md` — D4</div><div class="fix">D4 も実機観測の証拠追加は任意であり、本文規定だけで受理する表現に統一する（rule 1）。</div></li>
+      <li><code>R-10</code> — Minor<div class="where">`design.md` — D3</div><div class="fix">D3 の文字数を実測の497字に合わせる（rule 2）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `keep-unrunnable-checks-out-of-tasks`
+- OpenSpec: `2.4.1`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `openspec/config.yaml`: rules あり
+- 前回結果: `review1.md` を対象ディレクトリ内の読み取り可能な通常ファイルとして確認。Phase 2 を適用。
+- `openspec status`、全4種の `instructions`、`validate --strict`、`list --json` を実行。計画成果物はすべて `done`。他の active change なし。
+- 規約正本: `docs/architecture/convention-registry.md`。今回は規約変更がなく、再調査対象外。
+- 読み取り対象:
+  - `.openspec.yaml`、`openspec/config.yaml`
+  - `intent.md`、`review1.md` の Findings
+  - `proposal.md`、`design.md`、`tasks.md`
+  - `opsx-intent`、`sprt-opsx-review-change`、`sprt-opsx-verify-deep` の各 delta と対応する現行 spec
+  - `packages/spirits/test/bundled-skills.test.ts` の該当ケースと対象3スキルの版
+- 存在しない現行 spec: なし
+- 検索: 対象3スキルと既存テストで `version`、`sprt-opsx-intent` を確認。
+- 更新順（`ls -l`）: `review1.md` 14:07 → delta 3本・`tasks.md` 14:19 → `proposal.md`・`design.md` 14:20。計画6ファイルすべてが確認対象。
+
+## validate Result
+
+no report
+
+```text
+Change 'keep-unrunnable-checks-out-of-tasks' is valid
+```
+
+終了コード: `0`
+
+## Intent Comparison
+
+- Original Request → intent.md: Anchor、In scope、Completion Criteria はすべて追跡可能。
+- intent.md → proposal.md: 全変更項目が追跡可能。Out of scope との抵触なし。
+- needs decision: なし
+- Next candidates: なし
+- Lines: 22 / 60 行。上限以内。
+
+## Previous Findings
+
+| ID | One-line summary | Confirmation |
+|---|---|---|
+| R-1 | WARNING と既存 CRITICAL 規則の競合 | 解消 |
+| R-2 | 2.2・3.1 の実行不能を示す証拠不足 | 解消 |
+| R-3 | 再検証時の重要度判定と集計範囲の混同 | 解消 |
+| R-4 | 意図側の実行可能な確認の除外条件不足 | 解消 |
+| R-5 | 4.1・4.2 の検証コマンドの不整合 | 解消 |
+| R-6 | レビューと深い検証の証拠基準の混同 | 一部解消 |
+| R-7 | BREAKING 表示の欠落 | 解消 |
+| R-8 | 意図スキルの既存版固定に関する誤認 | 解消 |
+| R-9 | 実機観測の証拠追加が任意と必須で混在 | 一部解消 |
+
+**前回の Blocker 2件は両方とも解消。**
+
+R-1 は通常の完了済みタスク、`Workflow work`、a〜c を満たす残確認の優先関係が明記された。R-2 は両シナリオの GIVEN に今回の run の実行結果が追加された。
+
+## Seams
+
+None
+
+既存スキルの本文、版固定、設定の変更に限定され、新しい境界・抽象型・拡張点・外部依存はない。
+
+## Findings
+
+### [R-6] Major | C1, C5, E3
+
+- Target: `design.md` — Risks / Trade-offs 第2項
+- Problem: D1 は修正されたが、リスク軽減策では条件 b の証拠をコマンドと結果だけに限定している。
+- Evidence: 「条件 b で今回の run のコマンドと結果による実行不能の立証を必須とし」
+- Compared with: D1、`specs/sprt-opsx-verify-deep/spec.md` の「今回の run のコマンドと結果、または後の工程を待つというタスクの文言」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: Risks の条件 b も D1 と同じ二種類の証拠に統一する（rule 1）。
+
+後工程待ちをタスクの文言だけで立証できる場合が、リスク軽減策から漏れている。判定基準自体は delta と D1 で確定しているため、実装開始を妨げない。
+
+### [R-9] Minor | B4, E3
+
+- Target: `design.md` — D4
+- Problem: 両 delta は修正されたが、設計の選択肢には観測結果が存在する場合の証拠追加を必須と読める表現が残っている。
+- Evidence: 「実機観測はあれば証拠に加えるが求めない」
+- Compared with: `intent.md` Anchor 6、両 delta の「証拠に加えてよい」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D4 も実機観測の証拠追加は任意であり、本文規定だけで受理する表現に統一する（rule 1）。
+
+### [R-10] Minor | C5, E3
+
+- Target: `design.md` — D3
+- Problem: 修正後の「検証レポートの出力」の要件文字数が設計記載と一致しない。
+- Evidence: 「496 字に収める」
+- Compared with: `specs/sprt-opsx-verify-deep/spec.md` の該当要件文は実測497字。現行 spec は同じ計測方法で500字。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: D3 の文字数を実測の497字に合わせる（rule 2）。
+
+500字制限には違反していない。
+
+## Findings Not Counted
+
+なし。
+
+## User Decisions
+
+None
+
+## Viewpoint Check
+
+Phase 2 の対象範囲で問題なし:
+
+- A1〜A6
+- B1〜B3、B5〜B13
+- C2〜C4
+- D1〜D7
+- E1、E2
+- F1〜F6（新規の継ぎ目・依存・規約変更なし。規約正本の全面再確認は対象外）
+
+MODIFIED 6件の既存シナリオ見出しはすべて保持されている。ADDED 5件の同名衝突はなく、要件文もすべて500字以内。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | 0件 |
+| Major | 1件（R-6） |
+| Minor | 2件（R-9、R-10） |
+| Findings Not Counted | 0件 |
+| needs decision | 0件 |
+| Seams | 0件 |
+| strict validation | PASS |
+| **Implementation start** | **YES** |
+
+- Unconfirmed items: 今回の解消確認で判定を変え得る未確認事項なし。
+
+前回9件のうち7件は解消、2件は一部解消。残件はいずれも `design.md` の記述調整であり、`/opsx-apply` を開始できる。
+
+## Fix Instructions
+
+```text
+/opsx-update keep-unrunnable-checks-out-of-tasks
+
+レビュー指摘のうち、以下だけを成果物に反映してください。記載のない変更は行わず、intent.md は変更しないでください。
+
+## Fix artifacts
+
+- [R-6] design.md Risks / Trade-offs 第2項: 条件 b の証拠をコマンドと結果だけに限定している。D1 と同じ「今回の run のコマンドと結果、または後の工程を待つというタスクの文言」に統一する（rule 1）。
+- [R-9] design.md D4: 「実機観測はあれば証拠に加えるが求めない」を「実機観測はあれば証拠に加えてよいが求めない」に直し、証拠追加が任意であることを明確にする（rule 1）。
+- [R-10] design.md D3: 「検証レポートの出力」の要件文字数を496字から実測の497字に修正する（rule 2）。
+
+## When done
+
+- スコープ基準は intent.md。基準から到達できない変更は追加せず、次の候補として報告する。
+- openspec validate keep-unrunnable-checks-out-of-tasks --strict を実行し、項目ごとの変更ファイルと結果を報告する。
+- git 操作、openspec archive、openspec sync は実行しない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"keep-unrunnable-checks-out-of-tasks","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-6","severity":"Major","target":"`design.md` — Risks / Trade-offs 第2項","direction":"Risks の条件 b も D1 と同じ二種類の証拠に統一する（rule 1）。"},{"id":"R-9","severity":"Minor","target":"`design.md` — D4","direction":"D4 も実機観測の証拠追加は任意であり、本文規定だけで受理する表現に統一する（rule 1）。"},{"id":"R-10","severity":"Minor","target":"`design.md` — D3","direction":"D3 の文字数を実測の497字に合わせる（rule 2）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>

@@ -21,6 +21,8 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 途中版による完成枠の消費 | review, apply | 草稿を明示保存または代替保存した後に完成版が届くところまで追う。 | fix-deep-verify-report-window | 2026-12-24
 明示保存と自動保存の抑止期間のずれ | review, apply | 同じ処理の複数の終端通知と次の処理を分けて明示保存済みの応答が重複しないことを確認する。 | fix-deep-verify-report-window | 2026-12-24
 入口別の失敗検証の欠落 | review, apply | 共通処理の単体確認だけで済ませず各入口の失敗段階ごとに表示と終了値と復元後の状態を照合する。 | fix-release-dir-commit-cross-device | 2026-12-25
-指定環境と代替実測の混同 | review, apply | 指定環境と実測環境を照合し代替環境での成功だけでは実測タスクを完了にしない。 | fix-release-dir-commit-cross-device, add-numbered-review-reports | 2026-12-25
+指定環境と代替実測の混同 | propose, review, apply | 実装の環境で実行できない確認はタスクの完了条件に入れず、代わりに実行できる確認を書き、残りは未確認の事実として Workflow follow-up に書く。 | fix-release-dir-commit-cross-device, add-numbered-review-reports | 2026-12-25
 調査対象と必須読み取りの不一致 | propose, review, apply | 前回指摘が空でも変更成果物を読むことを対象選定と読み取り手順の両方で確かめる。 | add-numbered-review-reports | 2026-12-25
 引き継ぎに必要な参照元の除外 | review, apply | 再掲する各項目について元の本文を持つ節まで読み取りが許されているかを確認する。 | add-numbered-review-reports | 2026-12-25
+未完了タスクの例外と一律判定の競合 | review, apply | 例外を加えるときは既存の各判定箇所から同じ例外判定へ進むことを確認する。 | keep-unrunnable-checks-out-of-tasks | 2026-12-25
+修正指示への必須訂正の転記漏れ | review, apply | 修正指示だけを受け取った実装者が同じ指摘に必要な全訂正を実行できるか確認する。 | keep-unrunnable-checks-out-of-tasks | 2026-12-25

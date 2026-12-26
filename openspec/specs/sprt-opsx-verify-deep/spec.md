@@ -83,15 +83,19 @@
 ### Requirement: 要件とシナリオの意図確認
 スキルは、差分 spec の各要件とシナリオについて、実装しているコードを読み、spec の期待どおりの挙動になるかを確認しなければならない。(SHALL)
 コードの挙動とテストの実行結果に基づいて判断し、キーワードの一致や文件名を実装の証拠として扱ってはならない。(MUST)
-実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文の規定と実機での観測を挙動確認の証拠として受け入れ、実装コードの経路とテストの実行結果を要求してはならない。(MUST)
+実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオでは、本文に規定があれば検証済みとして受け入れ、実機での観測はあれば証拠に加えてよいが求めず、実装コードの経路とテストの実行結果を要求してはならない。(MUST)
 
 #### Scenario: シナリオの挙動確認
 - **WHEN** 差分 spec のシナリオに対応する実装コードを読む
 - **THEN** そのシナリオの条件から結果までの実行経路がたどれ、spec の期待どおりの挙動になるかが判定される
 
 #### Scenario: 本文で実現するシナリオは本文と実機で確認する
-- **WHEN** 差分 spec のシナリオの実装がモデルへの指示で実現されており、その規定が本文にあり実機での観測が成果物に記録されている
-- **THEN** そのシナリオは挙動を確認済みとして扱い、実装コードの経路を読めないことと自動テストの無さを指摘しない
+- **WHEN** 差分 spec のシナリオの実装がモデルへの指示で実現されており、その規定が本文にある（実機での観測はあれば証拠に加えてよく、記録が無くてもよい）
+- **THEN** そのシナリオは本文の規定だけで挙動を確認済みとして扱い、実装コードの経路を読めないことと自動テストの無さを指摘しない
+
+#### Scenario: 実機観測が無くても本文の規定だけで受理する
+- **WHEN** 差分 spec のシナリオの実装がモデルへの指示で実現されており、本文にその規定があるが実機での観測は記録されていない
+- **THEN** そのシナリオは挙動を確認済みとして扱い、観測の追加を求めない
 
 ### Requirement: spec 外の変更の検出
 スキルは、差分の各変更を対応する要件・タスク・設計判断に紐づけ、紐づかない変更を列挙しなければならない。(SHALL)
@@ -103,21 +107,25 @@
 
 ### Requirement: タスクの完了確認
 スキルは、tasks のチェックボックスを数え、未完了のタスクを検出しなければならない。(SHALL)
-未完了のタスク、およびチェック済みだが実装が見つからないタスクは CRITICAL として報告しなければならない。(MUST)
-ただし、この深い検証そのものの実行、または archive・sync・本仕様への同期を完了条件とし、本文にこのスキル名・deep verify・archive・sync のいずれかが明記された未完了のタスク（`Workflow work`）は、CRITICAL にせず `### Findings Not Counted` に置き理由 `Workflow work` で載せなければならない。(MUST) 明記の無い未完了のタスクは CRITICAL のままとする。(MUST)
+通常の完了済みタスクと `Workflow work` を除外し、残る未完了タスク、およびチェック済みだが実装が見つからないタスクは CRITICAL とする。(MUST) ただし未完了タスクのうち「実行不能な確認だけが残るタスクの WARNING 化」を満たすものは、WARNING を CRITICAL より優先し、`Documents only` の WARNING とする。(MUST)
+この深い検証そのものの実行、または archive・sync・本仕様への同期を完了条件とし、本文にこのスキル名・deep verify・archive・sync のいずれかが明記された未完了のタスク（`Workflow work`）は、CRITICAL にせず `### Findings Not Counted` に置き理由 `Workflow work` で載せなければならない。(MUST) 明記の無い未完了タスクで a〜c を満たさないものは CRITICAL のままとする。(MUST)
 
 #### Scenario: 未完了タスクの検出
-- **WHEN** tasks に未完了のチェックボックスが残っている
+- **WHEN** tasks に `Workflow work` でも「実行不能な確認だけが残るタスクの WARNING 化」を満たすのでもない未完了のチェックボックスが残っている
 - **THEN** そのタスクが CRITICAL として報告される
 
 #### Scenario: ワークフロー作業のタスクは判定に数えない
 - **GIVEN** tasks に「`/skill:sprt-opsx-verify-deep` で深い検証を実行する」と「change を archive する」が未完了で残り、ほかのタスクは完了している
 - **WHEN** スキルがタスクの完了を確認する
-- **THEN** 2 件は CRITICAL にされず、`### Findings Not Counted` に置き理由 `Workflow work` で載り、判定を FAIL にしない
+- **THEN** 2 件は a〜c の判定より先に `Workflow work` として扱われ、CRITICAL にされず、`### Findings Not Counted` に置き理由 `Workflow work` で載り、判定を FAIL にしない
 
 #### Scenario: 明記の無い未完了タスクは CRITICAL のまま
-- **WHEN** 本文にこのスキル名・deep verify・archive・sync のいずれも明記されていない「全体の動作を最終確認する」が未完了で残っている
+- **WHEN** 本文にこのスキル名・deep verify・archive・sync のいずれも明記されていない「全体の動作を最終確認する」が未完了で残っており、a〜c を満たさない
 - **THEN** そのタスクは CRITICAL として報告され、判定は FAIL になる
+
+#### Scenario: 実行不能な確認だけのタスクは停止条件の例外
+- **WHEN** 未完了タスクが「実行不能な確認だけが残るタスクの WARNING 化」の a〜c をすべて満たす
+- **THEN** そのタスクは CRITICAL より WARNING を優先して報告され、`Documents only` の WARNING として停止条件から除かれる
 
 ### Requirement: 判定と archive 可否
 スキルは、検証結果を FAIL / BLOCKED / UNVERIFIED / PASS WITH WARNINGS / PASS で判定しなければならない。(SHALL)
@@ -159,7 +167,7 @@ archive に進めるのは PASS と PASS WITH WARNINGS だけである。(MUST)
 - **THEN** 判定は FAIL と UNVERIFIED の併記となり、archive に進めない
 
 ### Requirement: 検証レポートの出力
-スキルは検証結果をレポート出力する。(SHALL) 節は `### Verdict`、`### Totals`（テスト・規約・未検証・要件・シナリオ・spec 外・継ぎ目・重複・タスク）、`### Seams`、`### Findings`（CRITICAL/WARNING/SPEC/SUGGESTION）、`### Findings Not Counted`、`### Unverified Items`、`### Comparison with verify1`、`### Next Steps`、`### Fix Instructions` を含む。(MUST) Findings Not Counted と Unverified Items は常備し、無ければその旨を書く。(MUST) 本文実現のシナリオは本文の規定と実機の観測で数える。(SHALL) 指摘には `file:line` と具体的な推奨を付ける。(SHALL) 保存は「判定と未検証にかかわらずレポートを保存する」に従う。(MUST) 画面は「レポートを先に保存し保存済み本文をモード分担で表示する」に従う。(SHALL)
+スキルは `### Verdict`、`### Totals`（テスト・規約・未検証・要件・シナリオ・spec 外・継ぎ目・重複・タスク）、`### Seams`、`### Findings`（CRITICAL/WARNING/SPEC/SUGGESTION）、`### Findings Not Counted`、`### Unverified Items`、`### Comparison with verify1`、`### Next Steps`、`### Fix Instructions` を含むレポートを出力する。(MUST) Findings Not Counted と Unverified Items は常備し、無ければその旨を書く。(MUST) 本文実現のシナリオは本文の規定だけで受理・集計し、実機観測の追加は任意とする。(MUST) 指摘には `file:line` と具体的な推奨を付ける。(SHALL) 保存は「判定と未検証にかかわらずレポートを保存する」に従う。(MUST) 画面は「レポートを先に保存し保存済み本文をモード分担で表示する」に従う。(SHALL)
 
 #### Scenario: レポートの出力
 - **WHEN** スキルが検証を完了する
@@ -178,8 +186,8 @@ archive に進めるのは PASS と PASS WITH WARNINGS だけである。(MUST)
 - **THEN** レポートの `### Unverified Items` に、そのスイートと実行できなかった理由、決着に必要な環境が書かれ、`### Totals` の未検証の件数と一致する
 
 #### Scenario: 本文で実現するシナリオを集計に数える
-- **WHEN** 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオについて、本文の規定と実機での観測を記録して検証を完了する
-- **THEN** 集計のシナリオの挙動確認にその1件が数えられ、自動テストの欠落は指摘しない
+- **WHEN** 実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオについて、本文の規定だけで記録して検証を完了する
+- **THEN** 集計のシナリオの挙動確認にその1件が数えられ、実機観測の追加と自動テストの欠落は指摘しない
 
 #### Scenario: 保存手段が有効なら本文を渡す
 - **GIVEN** 検証レポートの保存手段が有効である
@@ -205,6 +213,10 @@ archive に進めるのは PASS と PASS WITH WARNINGS だけである。(MUST)
 - **GIVEN** 保存手段が有効で、保存先へ書き込めない
 - **WHEN** 保存手段が失敗理由を返した
 - **THEN** 同じ本文を画面へ表示し、失敗理由も示すが、保存済みとは報告せず、保存のためだけにモデルの再実行を要求しない
+
+#### Scenario: 実機観測が無くても本文の規定だけで集計する
+- **WHEN** 本文で実現するシナリオに本文の規定があり、実機での観測が記録されていない
+- **THEN** その1件は集計のシナリオの挙動確認に数えられ、観測の追加は求められない
 
 ### Requirement: 検証レポートを証拠の読み取りに含めない
 スキルは、検証の前収集（未追跡ファイルの内容収集と差分収集）で、対象変更ディレクトリの検証レポートファイル（ `verify<N>.md` と `d-verify<N>.md` の系列）を内容として読み取って、実装の証拠として扱ってはならない。(MUST) verify 系列のレポートは verify との突き合わせ段階でのみ読む。
@@ -303,15 +315,19 @@ archive に進めるのは PASS と PASS WITH WARNINGS だけである。(MUST)
 
 ### Requirement: 機械的な停止条件
 
-スキルは、次の機械的な停止条件に当たる指摘を今までどおり CRITICAL として判定に数えなければならない。(SHALL) `openspec validate <change> --strict` の失敗、全テストと `must` 規約の検査の失敗、成果物で説明されていないテストと規約検査の弱体化、挙動を変える spec 外の変更、未完了タスク（「タスクの完了確認」のワークフロー作業を除く）と実装の無い完了済みタスク。
+スキルは、次の機械的な停止条件に当たる指摘を今までどおり CRITICAL として判定に数えなければならない。(SHALL) `openspec validate <change> --strict` の失敗、全テストと `must` 規約の検査の失敗、成果物で説明されていないテストと規約検査の弱体化、挙動を変える spec 外の変更、通常の完了済みタスクと「タスクの完了確認」のワークフロー作業を先に外し、さらに「実行不能な確認だけが残るタスクの WARNING 化」を満たす残確認を除いた未完了タスクと実装の無い完了済みタスク。
 
 #### Scenario: テストの弱体化は CRITICAL のまま
 - **WHEN** 成果物で説明されていないテストの削除またはアサーションの緩和を発見する
 - **THEN** その指摘は CRITICAL として報告され、判定は FAIL になる
 
 #### Scenario: 機械的な停止条件は CRITICAL のまま
-- **WHEN** 挙動を変える spec 外の変更、または未完了のタスクを発見する
+- **WHEN** 挙動を変える spec 外の変更、または `Workflow work` でも a〜c を満たす残確認でもない未完了のタスクを発見する
 - **THEN** その指摘は CRITICAL として報告され、判定は FAIL になる
+
+#### Scenario: 実行不能な確認だけのタスクは停止条件から除く
+- **WHEN** 未完了タスクが「実行不能な確認だけが残るタスクの WARNING 化」を満たす
+- **THEN** そのタスクは停止条件に数えられず、CRITICAL として判定されない
 
 ### Requirement: CRITICAL の認定範囲
 
@@ -433,7 +449,7 @@ design・tasks・proposal・`intent.md` の古い記述、実在しない名前�
 
 ### Requirement: モデルへの指示で実現するシナリオに自動テストを求めない
 
-実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオについて、スキルは、その挙動を確かめる自動テストの追加を求める指摘をしてはならない。(MUST NOT) 受理する検証方法は、本文にその規定があることと実機での観測に限る。(MUST) 自動テストを求める指摘を立てた場合は `### Findings Not Counted` に載せなければならない。(MUST)
+実装がモデルへの指示（`SKILL.md` などの本文）で実現されるシナリオについて、スキルは、その挙動を確かめる自動テストの追加を求める指摘をしてはならない。(MUST NOT) 本文にその規定があれば検証済みとして扱い、実機での観測はあれば証拠に加えてよいが求めてはならない。(MUST) 自動テストを求める指摘を立てた場合は `### Findings Not Counted` に載せなければならない。(MUST)
 
 #### Scenario: 自動テスト要求は判定に数えない
 - **WHEN** 本文で実現するシナリオの挙動を確かめる自動テストが存在しない
@@ -441,7 +457,11 @@ design・tasks・proposal・`intent.md` の古い記述、実在しない名前�
 
 #### Scenario: 本文の確認と実機での観測を受理する
 - **WHEN** 本文にその規定があり、実機で観測した結果が成果物に記録されている
-- **THEN** そのシナリオは検証済みとして扱い、テストの欠落を指摘しない
+- **THEN** そのシナリオは本文の規定だけで検証済みとして扱い、実機の観測はあれば証拠に加えてよいが求めず、自動テストの欠落を指摘しない
+
+#### Scenario: 実機観測が無くても受理する
+- **WHEN** 本文にその規定があり、実機で観測した結果が成果物に記録されていない
+- **THEN** そのシナリオは検証済みとして扱い、観測の追加や自動テストの追加を求めない
 
 ### Requirement: 再検証モードで判定に数える範囲
 
@@ -625,3 +645,35 @@ design・tasks・proposal・`intent.md` の古い記述、実在しない名前�
 - **GIVEN** 再検証 run が保存手段を通さず最終回答だけで終わったので自動保存される
 - **WHEN** 自動保存の本文を見る
 - **THEN** `### Failure Patterns` の節が本文の一部として残っている (記録は保存された本文のその節から行われる)
+
+### Requirement: 実行不能な確認だけが残るタスクの WARNING 化
+スキルは、通常の完了済みタスクと既存の `Workflow work` を CRITICAL の対象から先に外し、残る未完了タスクについて次の a〜c をすべて満たすものを CRITICAL でも未検証でもなく、修正先 `Documents only` の WARNING として報告しなければならない。(MUST) a. 実装が見つかり、関係する差分 spec の挙動が B-2・B-3 で確認できている。b. 残りがこの環境で実行できない確認だけであり、今回の run のコマンドと結果、または後の工程を待つというタスクの文言で示せる。c. strict 検証・全テスト・`must` 規約の検査ではない。単に未実施であることや別環境待ちと書かれているだけでは条件 b を満たさない。(MUST) a〜c を 1 つでも満たさない未完了タスクは CRITICAL とし、WARNING を優先してはならない。(MUST)
+
+#### Scenario: 3.1 の実機観測 5 項目だけが残るタスクは WARNING
+- **GIVEN** タスク 3.1 がスキル本文の変更に実機観測 5 項目を求め、実装と差分 spec の挙動は B-2・B-3 で確認でき、今回の run でその観測を試したコマンドが必要な実行手段の欠如を示すエラーを返し、この環境で実行できないことがコマンドと結果で確認できている
+- **WHEN** スキルがタスクの完了を確認する
+- **THEN** そのタスクは CRITICAL でも未検証でもなく、修正先 `Documents only` の WARNING として報告される
+
+#### Scenario: 2.2 の新しい rootless Podman 実測だけが残るタスクは WARNING
+- **GIVEN** タスク 2.2 の残りが新しい rootless Podman での実測だけであり、実装と差分 spec の挙動は B-2・B-3 で確認でき、今回の run で `command -v podman` が終了コード 1 を返して `podman` が見つからないことが確認できている
+- **WHEN** スキルがタスクの完了を確認する
+- **THEN** そのタスクは修正先 `Documents only` の WARNING として報告される
+
+#### Scenario: 条件を 1 つでも満たさなければ CRITICAL のまま
+- **WHEN** `Workflow work` と通常の完了済みタスクを除く未完了タスクについて、実装が見つからない、または実行可能な確認が残っている、または strict 検証・全テスト・`must` 規約の検査である
+- **THEN** そのタスクは今までどおり CRITICAL として報告され、判定は FAIL になる
+
+### Requirement: 実行不能な確認の移動の推奨
+スキルは、前件の WARNING の推奨を 1 つに固定し、その確認を `## Workflow follow-up` に移して確かめたことと未確認のことを書かせなければならない。(MUST) タスク全体がその確認だけなら行ごと移す。(MUST) `Fix Instructions` ではその確認の実行を指示してはならない。(MUST NOT) チェックが `[ ]` でも `[x]` でも同じ扱いとし、再検証モードでも同じ基準で判定しなければならない。(MUST) この a〜c による重要度の判定は前回指摘の再判定にも同じ基準で適用するが、再検証の集計範囲は「再検証モードで判定に数える範囲」の既存規則を変えず、未変更箇所の新指摘は `Out of reverification scope` として集計対象外とする。(MUST) intent.md や design に同じ確認が書かれていても同じ扱いとし、intent.md は変えず利用者にも聞かない。(MUST) design の古い記述は同じ WARNING で直さなければならない。(MUST)
+
+#### Scenario: Workflow follow-up への移動だけを推奨する
+- **WHEN** 実装と差分 spec の挙動が確認でき、残りがこの環境で実行できない確認だけである
+- **THEN** 推奨は `## Workflow follow-up` への移動と確かめたこと・未確認のことの記載だけであり、`Fix Instructions` はその確認の実行を指示しない
+
+#### Scenario: チェックの有無と再検証モードで判定を変えない
+- **WHEN** その確認のチェックが `[ ]` または `[x]` であり、再検証モードで前回指摘を再判定する
+- **THEN** 同じ a〜c の基準で同じ WARNING として報告されるが、前回以降に変わっていない箇所の新指摘は「再検証モードで判定に数える範囲」に従い `Out of reverification scope` として `### Findings Not Counted` に載り、WARNING の件数には数えない
+
+#### Scenario: intent.md と design の同じ確認も同じ扱いにする
+- **WHEN** intent.md や design にこの環境で実行できない同じ確認が書かれている
+- **THEN** intent.md は変えず利用者に聞かず、design の古い記述は同じ `Documents only` の WARNING で直すよう書かれる
