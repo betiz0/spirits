@@ -26,3 +26,5 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 引き継ぎに必要な参照元の除外 | review, apply | 再掲する各項目について元の本文を持つ節まで読み取りが許されているかを確認する。 | add-numbered-review-reports | 2026-12-25
 未完了タスクの例外と一律判定の競合 | review, apply | 例外を加えるときは既存の各判定箇所から同じ例外判定へ進むことを確認する。 | keep-unrunnable-checks-out-of-tasks | 2026-12-25
 修正指示への必須訂正の転記漏れ | review, apply | 修正指示だけを受け取った実装者が同じ指摘に必要な全訂正を実行できるか確認する。 | keep-unrunnable-checks-out-of-tasks | 2026-12-25
+前提失敗後の旧検証結果の流用 | apply | 前提の検査が失敗したら停止し、解消後に依存する検査を順に実行して各 run の証跡を残す。 | upgrade-pi-host-1-12-0 | 2026-12-27
+指定名と実行時識別子の混同 | apply | 実行ごとに生成される識別子をログから取得し、証跡の保存名と回収確認のキーを同じ実名に揃える。 | upgrade-pi-host-1-12-0 | 2026-12-27

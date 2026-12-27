@@ -395,7 +395,8 @@ test("a host that refuses the review html subscription loses only that layer", a
  * it: `createExtensionRuntime()` builds one `notInitialized` closure and hands that same closure to
  * every stub, including `getActiveTools` and `setActiveTools`, so the two refusals below cannot legally
  * disagree. Measured in the host entity of each pinned version (1.5.0, 1.6.0, 1.8.0 and 1.10.0 `pi/pi` each hold
- * exactly one occurrence of this sentence), so a pin bump checks this line against the artifact instead
+ * exactly one occurrence of this sentence; 1.12.0 holds one in
+ * `dist/core/extensions/loader.js`), so a pin bump checks this line against the artifact instead
  * of leaving one stand-in behind with the old text.
  */
 const HOST_LOAD_WINDOW_REFUSAL = "Extension runtime not initialized. Action methods cannot be called during extension loading.";

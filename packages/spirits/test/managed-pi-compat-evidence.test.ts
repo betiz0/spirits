@@ -12,7 +12,7 @@ function fixtureManifest() {
 		{ version: "0.1.0", url: "https://example.invalid/spirits-managed-pi-extension.js", sha256: "a".repeat(64) },
 		{ url: "https://example.invalid/pi-node-modules.tar.gz", sha256: "a".repeat(64) },
 		{ url: "https://example.invalid/bun.tgz", sha256: "e".repeat(64) },
-		{ version: "1.10.0-spirits.1", sha256: "f".repeat(64) },
+		{ version: "1.12.0-spirits.1", sha256: "f".repeat(64) },
 	);
 }
 

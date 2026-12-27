@@ -34,7 +34,7 @@ function validManifest(): ManagedManifest {
 test("manifest accepts the first supported set", () => {
 	const manifest = parseManagedManifest(validManifest());
 	expect(manifest.platform).toBe("linux-x64");
-	expect(manifest.pi.version).toBe("1.10.0");
+	expect(manifest.pi.version).toBe("1.12.0");
 	expect(manifest.pi.artifact).toEqual(PI_ARTIFACT);
 	expect(manifest.extension.version).toBe("0.1.0");
 	expect(manifest.overlay.sha256).toHaveLength(64);

@@ -10,7 +10,7 @@ export const NPM_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 export const OFFICIAL_PACKAGE = `${JSON.stringify(
 	{
 		name: NPM_PACKAGE_NAME,
-		version: "1.10.0",
+		version: "1.12.0",
 		type: "module",
 		piConfig: { configDir: ".pi" },
 		bin: { pi: "dist/bundle/cli.js" },
@@ -96,7 +96,7 @@ export async function makeManagedFixture(
 		{ version: "0.1.0", url: `${baseUrl}/spirits-extension.js`, sha256: sha256Hex(extensionBody) },
 		{ url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) },
 		{ url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
-		{ version: "1.10.0-spirits.1", sha256: overlay.sha256 },
+		{ version: "1.12.0-spirits.1", sha256: overlay.sha256 },
 	);
 	const manifest: ManagedManifest = {
 		...base,

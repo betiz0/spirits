@@ -24,9 +24,6 @@ import type { ExecOptions, ExecResult, InputEvent, ToolCallEvent } from "@earend
 import { INTENT_FILE_NAME, OPENSPEC_CLI_NAME, OPENSPEC_CLI_TIMEOUT_MS, STEP_NAME_OPSX_PROPOSE } from "../../constants.ts";
 import type { ChangeRootAnswer } from "../../shared/change-root-answer.ts";
 
-/** The marker pi's editor puts in front of an attached path, which its built-in tools strip. */
-const AT_PREFIX = "@";
-
 /** The home shorthand the host expands, alone and as the root of a path under it. */
 const HOME_SHORTHAND = "~";
 const HOME_ROOT = "~/";
@@ -179,13 +176,11 @@ export function createIntentTargetTracker(options: IntentTargetTrackerOptions): 
 /**
  * A path argument spelled the way the host's own tools spell it.
  *
- * A model writes `@openspec/changes/<name>/intent.md` as often as the bare path, and pi's built-in
- * read, write, and edit accept both: they take one leading `@` off and expand a leading `~` before they
- * resolve anything. Matching the raw argument left `@openspec` a literal directory, so the file the run
- * had just read was recorded under a path that does not exist, the read at the settle boundary failed,
- * and nothing was shown (d-verify1 C-2). The host exports no normalizer, so the rule is mirrored here
- * rather than imported (host `docs/extensions.md`: built-in tools strip a leading `@` before resolving
- * paths, and a custom tool that accepts a path normalizes it as well).
+ * Since Pi 1.11.0, the built-in read, write, and edit keep a leading `@` as part of the path and only
+ * expand a leading `~` / `~/` before resolving (measured on the pinned 1.12.0 artifact: `read` with
+ * `@openspec/changes/add-one/intent.md` looks for `<cwd>/@openspec/...` and fails with ENOENT). Stripping
+ * `@` here would record a different file from the one the host opened, so the observed path has to keep
+ * `@` too. The host exports no normalizer, so the rule is mirrored here rather than imported.
  *
  * `home` is the directory the shorthand stands for, and only a test passes one: a running session has no
  * say over its own home, and `os.homedir()` does not follow `HOME`, so the two shorthand branches cannot
@@ -193,10 +188,9 @@ export function createIntentTargetTracker(options: IntentTargetTrackerOptions): 
  * and stays pure.
  */
 export function observedPath(raw: string, home = homedir()): string {
-	const value = raw.startsWith(AT_PREFIX) ? raw.slice(AT_PREFIX.length) : raw;
-	if (value === HOME_SHORTHAND) return home;
-	if (value.startsWith(HOME_ROOT)) return path.join(home, value.slice(HOME_ROOT.length));
-	return value;
+	if (raw === HOME_SHORTHAND) return home;
+	if (raw.startsWith(HOME_ROOT)) return path.join(home, raw.slice(HOME_ROOT.length));
+	return raw;
 }
 
 /**

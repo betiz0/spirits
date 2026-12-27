@@ -102,7 +102,7 @@ export async function makeReleaseFixture(options: ReleaseFixtureOptions = {}): P
 		{ version: "0.1.0", url: `${baseUrl}/spirits-managed-pi-extension.js`, sha256: sha256Hex(EXTENSION_BODY) },
 		{ url: `${baseUrl}/pi.tar.gz`, sha256: sha256Hex(archiveBytes) },
 		{ url: `${baseUrl}/bun.tgz`, sha256: sha256Hex(bunArchiveBytes) },
-		{ version: "1.10.0-spirits.1", sha256: overlay.sha256 },
+		{ version: "1.12.0-spirits.1", sha256: overlay.sha256 },
 	);
 	const manifest: ManagedManifest = {
 		...base,

@@ -738,26 +738,27 @@ test("a tree move to an unobserved point shows nothing the run before it touched
 });
 
 // ---------------------------------------------------------------------------
-// 7.2 the path spellings the host's own tools accept (d-verify1 C-2)
+// 7.2 the path spellings the host's own tools accept (d-verify1 C-2, 1.12.0)
 // ---------------------------------------------------------------------------
 
-test("a path the host's own read tool accepts is the file shown, with or without the @ marker", async () => {
+test("the host's own read tool keeps a leading @, so only the bare path shows the intent", async () => {
 	const { root, file } = await makeChange("# one\n");
-	// The premise, measured rather than assumed: pi's public read tool opens this spelling and returns the
-	// file's text. Without it the case below would only prove the layer agrees with itself.
-	const opened = await createReadTool(root).execute("call-0", { path: "@openspec/changes/add-one/intent.md" });
+	// The premise, measured rather than assumed: since Pi 1.11.0 the public read tool keeps a leading `@`
+	// as part of the path, so it cannot open the file under that spelling.
+	await expect(createReadTool(root).execute("call-0", { path: "@openspec/changes/add-one/intent.md" })).rejects.toThrow("@openspec/changes/add-one/intent.md");
+	const opened = await createReadTool(root).execute("call-0", { path: "openspec/changes/add-one/intent.md" });
 	const text = opened.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 	expect(text).toContain("# one");
 
-	for (const spelling of ["@openspec/changes/add-one/intent.md", "openspec/changes/add-one/intent.md"]) {
+	for (const [spelling, shows] of [["openspec/changes/add-one/intent.md", true], ["@openspec/changes/add-one/intent.md", false]] as const) {
 		const { pi, ctx, state } = harness({ branch: [stepRecord(STEP_NAME_OPSX_PROPOSE)], cwd: root, step: STEP_NAME_OPSX_PROPOSE });
 		await sendInput(pi, ctx, state, "/opsx-propose add-one");
 		await pi.fire("tool_call", toolCallEvent("read", { path: spelling }), ctx);
 		await pi.fire("agent_before_settle", settleEvent(), ctx);
 
-		// The recorded path is the file the host opened, not `<cwd>/@openspec/...`, which is a directory
-		// that does not exist and which made the settle boundary's own read fail.
-		expect(pi.entries, spelling).toEqual([{ customType: INTENT_TRANSCRIPT_ENTRY_TYPE, data: { path: file, content: "# one\n", runId: state.runId } }]);
+		// The bare spelling names the file the host opened. The `@` spelling is kept as `<cwd>/@openspec/...`
+		// just as the host keeps it, so it is not treated as the file the bare path would name.
+		expect(pi.entries, spelling).toEqual(shows ? [{ customType: INTENT_TRANSCRIPT_ENTRY_TYPE, data: { path: file, content: "# one\n", runId: state.runId } }] : []);
 		expect(pi.errors, spelling).toEqual([]);
 	}
 });
@@ -882,12 +883,13 @@ test("the next propose is a new run, and it displays", async () => {
 
 // `os.homedir()` follows neither `HOME` nor anything a test sets, so the two shorthand branches of the
 // normalizer are unreachable through a session. The normalizer takes the home for that reason and is
-// asked here directly; the end-to-end case above still owns the `@` marker.
-test("the normalizer takes the marker off and expands the home shorthand", () => {
+// asked here directly; the end-to-end case above still owns the `@` path behavior.
+test("the normalizer expands the home shorthand and keeps the @ marker", () => {
 	const home = "/home/rin";
 
-	// The marker pi's editor puts in front of an attached path, once and only at the front.
-	expect(observedPath("@openspec/changes/add-one/intent.md", home)).toBe("openspec/changes/add-one/intent.md");
+	// Since Pi 1.11.0 the marker pi's editor puts in front of an attached path stays part of the path.
+	expect(observedPath("@openspec/changes/add-one/intent.md", home)).toBe("@openspec/changes/add-one/intent.md");
+	expect(observedPath("@@openspec/changes/add-one/intent.md", home)).toBe("@@openspec/changes/add-one/intent.md");
 	expect(observedPath("openspec/changes/add-one/intent.md", home)).toBe("openspec/changes/add-one/intent.md");
 	expect(observedPath("a@b/intent.md", home)).toBe("a@b/intent.md");
 	// The shorthand alone is the home itself, and as a root it stands for the home with the rest appended.

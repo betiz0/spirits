@@ -145,7 +145,7 @@ Bootstrap 資産名である。どちらも
 生成は `scripts/build-managed-pi-inputs.ts` が先に `bun.tgz` と managed manifest を作った後に行う。
 シェル入口へ埋め込む set id は `managedSetId()`、展開済み Bun の digest は同じ `bun.tgz` の
 `package/bin/bun` から、空設定の digest は `MANAGED_PI_SET_BUNFIG_CONTENT` から計算する。これらは
-リリース生成値であり、`PINNED_PI` に書き写す独立したホスト固定値ではない。Pi 1.10.0・Bun 1.5.0・
+リリース生成値であり、`PINNED_PI` に書き写す独立したホスト固定値ではない。Pi 1.12.0・Bun 1.5.0・
 `pi-npm-<pi-version>` と既存 manifest の Pi/Bun/extension/overlay メンバーはこの生成では変えない。
 
 ## 注意事項

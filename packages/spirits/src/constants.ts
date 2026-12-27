@@ -961,7 +961,7 @@ export const MANAGED_PI_PLATFORM = "linux-x64";
  */
 export const PINNED_PI = {
 	/** Host version the managed set installs. */
-	version: "1.10.0",
+	version: "1.12.0",
 	/** Bun runtime version the managed set installs (the npm-distributed build named below). */
 	bunVersion: "1.5.0",
 	/** npm package carrying the Bun build for {@link MANAGED_PI_PLATFORM}. */

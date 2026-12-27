@@ -31,7 +31,7 @@ Bootstrap ヘルパの内部操作は、起動役 JS や Pi を起動せず、�
 manifest は release 資産 `spirits-managed-pi-manifest.json` として配布し、次の項目を持つ。
 
 - `schemaVersion`: 形式版。現在は `1`。
-- `setId`: release set の識別子。`releases/<set-id>/` の名前になる。npm 版 Pi の set は `pi-npm-<pi-version>` (例: `pi-npm-1.10.0`) で、公式コンパイル済みバイナリを Pi として使っていた set (`pi-<pi-version>`) とは別の値になる。
+- `setId`: release set の識別子。`releases/<set-id>/` の名前になる。npm 版 Pi の set は `pi-npm-<pi-version>` (例: `pi-npm-1.12.0`) で、公式コンパイル済みバイナリを Pi として使っていた set (`pi-<pi-version>`) とは別の値になる。
 - `platform`: 対応プラットフォーム。現在は `linux-x64` のみ。
 - `pi.version`: 専用 Pi の版。
 - `pi.artifact.url` / `pi.artifact.sha256`: 専用 Pi の npm 依存ツリーの tarball (`pi-node-modules.tar.gz`) の取得元と SHA256。リリース工程が Pi 公式インストーラの版ごとの `package.json` と `package-lock.json` から `npm ci --ignore-scripts --omit=dev --include=optional` で組み立て、tarball のルートは `pi/` (`pi/package.json`、`pi/pi`、`pi/node_modules/`) である。url は絶対 URL または manifest URL からの相対（リリース資産名のみ）。相対で配布するのが実際のリリースの形であり、導入時には `releases/<set-id>/manifest.json` へ**絶対 URL へ解決したうえで保存**する。`repair` は保存済み manifest だけを見るため、この解決が無いと相対 URL の set を復旧できない。
@@ -42,7 +42,7 @@ manifest は release 資産 `spirits-managed-pi-manifest.json` として配布�
 - `overlay.version` / `overlay.sha256`: 生成する overlay `package.json` の版と SHA256。
 - `assets`: 追加アセットの `name`、`url`、`sha256`。
 
-現在の対応 set は Pi npm 版 `@earendil-works/pi-coding-agent` `1.10.0`、Linux x64、set id `pi-npm-1.10.0` である。Pi の tarball (`pi-node-modules.tar.gz`) と overlay の SHA256 はリリースビルドが計算して manifest に記録する値で、ソースの固定値ではない。同梱 Bun は `1.5.0` で、リリース資産 `bun.tgz` の SHA256 は `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` (`@oven/bun-linux-x64-1.5.0.tgz` そのもの)。直前の set は公式コンパイル済みバイナリ (`pi-linux-x64.tar.gz`) を Pi として使っていた。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で Pi の npm tarball・同梱 Bun tarball・bundle・manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
+現在の対応 set は Pi npm 版 `@earendil-works/pi-coding-agent` `1.12.0`、Linux x64、set id `pi-npm-1.12.0` である (検証用ビルド `0.9.15-verify` の実測: `pi-node-modules.tar.gz` 26,887,932 バイト、SHA256 `f26b19f37144b68d07688756d361b20aaadc39663a0b1d8ac825fdca26ae2163`、overlay `1.12.0-spirits.1` / SHA256 `9723562331b8ebdb0bac21e5bd5e07bb204e80f19538ad280756f4db1d5f1127`)。Pi の tarball (`pi-node-modules.tar.gz`) と overlay の SHA256 はリリースビルドが計算して manifest に記録する値で、ソースの固定値ではない。同梱 Bun は `1.5.0` で、リリース資産 `bun.tgz` の SHA256 は `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` (`@oven/bun-linux-x64-1.5.0.tgz` そのもの)。直前の set は公式コンパイル済みバイナリ (`pi-linux-x64.tar.gz`) を Pi として使っていた。manifest を更新するときは `scripts/build-managed-pi-inputs.ts` で Pi の npm tarball・同梱 Bun tarball・bundle・manifest を同時に生成し、Checksum を release 資産へ添付する。`spirits-v*` の既定配布物 (`spirits-linux-x64`) とは別の資産である。リリースには旧版の自己更新との互換用に `dark.json` / `light.json` と `.sha256` も添付するが、現行の install.sh・自己更新・起動役はそれらを取得しない (実測: インストーラはテーマを要求しない)。
 
 ## 配置とロールバック
 
@@ -176,7 +176,7 @@ host の実体を bundle に含めないのは、rlm の子セッションが親
 
 ## role / `/clear` / `/model` の限定互換モード
 
-公式 Pi には 1.5.0 / 1.6.0 / 1.8.0 / 1.10.0 のどれにも `registerModelRoles` がない (1.10.0 の公式モード実測でも `roleApi` は偽)。spirits 拡張は API の有無を起動時に判定し、ある場合は既存の role 登録を使う。ない場合は仮想モデル `spirits/auto`、skill に基づく strong フェーズ、設定からの既定 role 読み取りを残したうえで、同じ状態に届く別コマンドを登録する。起動時に一度だけ制限内容を通知する。
+公式 Pi には 1.5.0 / 1.6.0 / 1.8.0 / 1.10.0 / 1.12.0 のどれにも `registerModelRoles` がない (1.12.0 の公式モード実測でも `roleApi` は偽、1.10.0 でも同じ)。spirits 拡張は API の有無を起動時に判定し、ある場合は既存の role 登録を使う。ない場合は仮想モデル `spirits/auto`、skill に基づく strong フェーズ、設定からの既定 role 読み取りを残したうえで、同じ状態に届く別コマンドを登録する。起動時に一度だけ制限内容を通知する。
 
 `/spirits-role` は「対象 項目 値」の 1 行でロールとステップの設定をする。既定の書き込み先はプロジェクトの `.spirits/settings.json` で、先頭語 `global`（`/spirits-role global <対象> ...`）を選んだときだけユーザーの global settings に書く。`global` は設定操作の書き込み先を切り替えるだけで、`global <role>` のロック挙動は従来どおりで既定ロールをユーザー設定へ書く。`global` 単独と `global status` は誤り入力。引数なしは対話端末なら設定一覧、RPC なら `status` と同じ実行報告を通知し、print では一覧も稼働状況も出さない。語の照合は大文字小文字を問わない。解釈できない行・項目の省略・空の参照では何も変えず、理由だけを出す。設定を書いたあとは `ctx.reload()` を呼ぶので、そのコマンドの `pi` ハンドルと context はそれ以降使わない。設定の書き込みだけが失敗したときは、session の変更を取り消さず、保存に失敗した旨を分けて伝え、reload はしない（読み直す既定値が変わっていないため）。
 
@@ -266,7 +266,7 @@ role の所在は旧版と違う。旧版では role は Pi の `pi.virtual-mode
 - **断るときの表示**: 判断ごとに 1 件の通知で、応答するはずだったモデル、その収容量、reserve を含んだ閾値、測った量、pi の `compaction.keepRecentTokens`、断った根拠(圧縮後も越えた / 圧縮が成立しなかった(+ host の失敗行) / 取り消された / 自動 compaction が無効)を出す。収容量より keep の方が大きい枠では圧縮しても収まらないことがあり、そのときは keep を名指すので設定側で判断できる。
 - **断った後の状態**: 既存のステップ開始確認と同じ巻き戻し(role 位相・ステップを入力前に戻す記録を追記)で状態を戻し、対話端末では本文を入力欄へ戻す。RPC の編集欄復元は host 実装依存の最善努力で、戻らない可能性があることは通知に含める。巻き戻し自体は session 記録を追記し、リロード・再開・ブランチ移動のあとに読み返して入力前の位置になることはテストで固定している。
 - **確認中・圧縮最中に打った入力**: 閾値超過と判定した時点(対話端末では選択確認が出る前)から入力の処理が終わるまで、`input` へ届いた入力はすべて(テンプレート・スキル起動・拡張由来を含む)送らずに断り、1 件の理由を返す。通知文は確認の待ち受け中と圧縮中のどちらでも通じる共通文にする。対話端末では本文を入力欄へ**追記**で戻すので、圧縮中にキューした複数行は前の行を消さずに揃って戻る(Pi 1.6.0 実測: 先に `input` へ届いた行はその場で断り、host の TUI 自体がキューに積んだ行は待機解除後に gate が改めて断る。どちらの経路も送らず、追記は揃って残る)。RPC では `handled` の成功応答と拡張通知が返る(host 自体が圧縮中の prompt に対して返すエラー応答とは別の経路で、断る側が成功応答になるのは gate の設計である)。この判定はロール・ステップの位相を変えるより前に働くので、断られた入力はステップも巻き戻し枠も変えない。
-- **要約の実行先**: gate が走らせる圧縮の要約は、host の要約先解決が要約本文の組み立てより前に走る(Pi 1.10.0: 決定対象は文字列化前のメッセージ列で、送信用の要約本文はモデル決定後に組み立てられる)。判定に使う推算は渡されたメッセージ列の文字数推算に**圧縮前に得た比**を掛けて測る。その比を適用するのは実際に進行中の先行圧縮に伴う要約だけで、確認の待ち受け中に届く要約と gate に属さない要約は従来の解決先のまま。ロールの対象の窓に収まらない会話について、直近の成功レスポンスの物理モデル(次に `previous`、カタログと資格情報で再解決したもの)を収容量の順で選び、どれも収められないときはロールの対象で試みる。gate の要約はロール位相・継続中ステップ・`/spirits-role status` の直近リクエスト報告を変えない。gate に属さない要約(分岐の要約など)の宛先は変えない。
+- **要約の実行先**: gate が走らせる圧縮の要約は、host の要約先解決が要約本文の組み立てより前に走る(Pi 1.12.0、1.10.0 と同一: 決定対象は文字列化前のメッセージ列で、送信用の要約本文はモデル決定後に組み立てられる)。判定に使う推算は渡されたメッセージ列の文字数推算に**圧縮前に得た比**を掛けて測る。その比を適用するのは実際に進行中の先行圧縮に伴う要約だけで、確認の待ち受け中に届く要約と gate に属さない要約は従来の解決先のまま。ロールの対象の窓に収まらない会話について、直近の成功レスポンスの物理モデル(次に `previous`、カタログと資格情報で再解決したもの)を収容量の順で選び、どれも収められないときはロールの対象で試みる。gate の要約はロール位相・継続中ステップ・`/spirits-role status` の直近リクエスト報告を変えない。gate に属さない要約(分岐の要約など)の宛先は変えない。
 - **制約**: 保証するのは入力を受信した時点で積まれている会話まで。run 実行中にロールが変わって continuation が小さい枠へ移る区間は守れない(host に送信直前の拒否口が無く、host の閾値圧縮と overflow 復旧が受け取る)。`pi.sendMessage(..., { triggerTurn: true })` は `input` イベントを通らず `_startRun` を直接呼ぶため gate も通らない(spirits 本体にこの呼び出し箇所は無い、host 側の既知の制限)。
 
 ## 互換性ランナー

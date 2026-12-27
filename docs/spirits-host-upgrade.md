@@ -57,9 +57,21 @@ curl -fsS https://registry.npmjs.org/@earendil-works%2Fpi-tui | grep -o "\"<版>
  棄却した候補の SHA256 を `PINNED_PI` に書き写さない。門の判定は上の 3 コマンドの出力から行い、「新しいらしいから」で進めない。
 
 選定した版は 1 つの変更の中で固定する。実測中に新しい適格な stable が出ても、進行中の変更の対象版は動かさず、別の計画として選定し直す。
-**本次元の対象版: 1.10.0 (固定)**。
+**本次元の対象版: 1.12.0 (固定)**。
 
-本次元の実測 (2026-12-16、`gh api` の release と `SHA256SUMS`、`registry.npmjs.org`、`pi.dev` のインストーラ):
+本次元の実測 (2026-12-26T12:26:26Z、`gh release view` の release と `SHA256SUMS`、`registry.npmjs.org`、`pi.dev` のインストーラ):
+
+| 記録する値 | 実測値 |
+| --- | --- |
+| リリース `v1.12.0` の公開日時 | `2026-12-25T18:51:28Z` (`isPrerelease` 偽) |
+| 公式インストーラ `package.json` / `package-lock.json` | `https://pi.dev/api/installer/releases/1.12.0/package.json` と `package-lock.json` がともに 200 |
+| `pi-linux-x64.tar.gz` | 59,087,655 バイト、`SHA256SUMS` 行 `993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966  pi-linux-x64.tar.gz` |
+| `@earendil-works/pi-coding-agent@1.12.0` 公開日時 | `2026-12-25T18:49:48.034Z` (経過 17.61 時間) |
+| `@earendil-works/pi-tui@1.12.0` 公開日時 | `2026-12-25T18:46:43.392Z` (経過 17.66 時間) |
+| 門の判定 (`minimumReleaseAge` 172800 秒 = 48.0 時間) | 双方とも約 30.3 時間不足 → **門の判定は不成立** |
+| 採用の根拠と範囲 | **利用者の決定による今回限りの例外**として `1.12.0` を採用し、`1.11.0` は中間版として踏まない。例外の範囲はリポジトリの `bunfig.toml` を `/tmp/spirits-host-upgrade-1-12-0.bunfig.toml` へ写し、写しの `[install]` に `minimumReleaseAgeExcludes` を `@earendil-works/` の `pi-agent-core`、`pi-ai`、`pi-codemode`、`pi-coding-agent`、`pi-mcp`、`pi-schema`、`pi-telemetry`、`pi-tui` の 8 つだけ足し、手順 2 の 1 コマンドだけに `--config=` を付けること。以降の install は `--frozen-lockfile` の通常経路 |
+
+歴史 record: 前回固定していた 1.10.0 の選定実測 (2026-12-16、`gh api` の release と `SHA256SUMS`、`registry.npmjs.org`、`pi.dev` のインストーラ):
 
 | 記録する値 | 実測値 |
 | --- | --- |
@@ -242,7 +254,7 @@ echo "run-exit=$?" >> /tmp/verify-run.log
 1. `session=` が出たら待つ前に resize する: `tmux -S <iso>/tmux/tmux-$(id -u)/default resize-window -t <セッション名>:0 -x 200 -y 60`。 pane が 80x24 のままだとヘッダがスクロールして消える。
 2. 下の確認項目を **同じ pane で全て** 終える (`run` は pane の終了まで回収しないので、先に `check` を通すと同じ pane を使えない)。
 3. `/quit` で pane を終わらせる。ホストの終了コマンドは `/quit` で、1.8.0 と 1.10.0 の全 run でこれにより pane が終わり `run` は 0 で回収できた。`/exit` は 1.6.0 で model への prompt として送信されることを観測している (1.8.0 では未再確認)。効かなければ `C-d`。pane を終えるのに tmux の session / server を kill しない (`kill-session` / `kill-server` は実 HOME のサーバーへ繋ぐ可能性がある)。
-4. `run` の回収を待つ (`run` は残留が無く正常終了なら何も出さず 0 で終わる。背景起動なので `echo run-exit=$?` を仕込んで終了コードを読む)。**実終了コードは実行直後に `run` ログの `run-exit=` 行から、対象変更ディレクトリの `evidence/tmux/<セッション名>.exit` へ書き写す** (`mkdir -p "$repo/openspec/changes/<change>/evidence/tmux"` して値だけを書く。このファイルが無い run は証拠に数えない — design D9-1。`/tmp` のログだけを残した run は再起動で値が失われて再測定になる)。
+4. `run` の回収を待つ (`run` は残留が無く正常終了なら何も出さず 0 で終わる。背景起動なので `echo run-exit=$?` を仕込んで終了コードを読む)。**実終了コードは実行直後に `run` ログの `run-exit=` 行から、対象変更ディレクトリの `evidence/tmux/<セッション名>.exit` へ書き写す** (`<セッション名>` は `run` が `session=` に出力する実名。`--session` へ渡した基底名に 8 文字ハッシュが付くため、ログの `session=` 行と `verify-state/records/` の実名を使う) (`mkdir -p "$repo/openspec/changes/<change>/evidence/tmux"` して値だけを書く。このファイルが無い run は証拠に数えない — design D9-1。`/tmp` のログだけを残した run は再起動で値が失われて再測定になる)。
 5. 回収の確認は `SPIRITS_VERIFY_STATE_DIR=$state bash "$repo/scripts/tmux-verify.sh" check --session <セッション名>` が `clean` (終了コード 0) であること。**`check` は tmux の session・プロセス・一時ディレクトリの残留の判定であり、画面内容の合否ではない**。画面の合否は 2. の各観測で取る。
 
  回収の証拠は次の 3 点セットで残す。`run` と `check` を**同じ `SPIRITS_VERIFY_STATE_DIR`** で呼ぶこと (`check` は既定の状態置き場に記録が無いと `clean` と出力して終了コード 0 になるため、`--session` 無しや別の状態置き場での `clean` は証拠にならない)。`run --port <port>` でポートを予約すること (`check` は `run` が記録したポートしか検査しないので、予約していないポートの非 listen は別の確認が要る)。そして `ss -ltn` などで予約ポートが listen していないこと。モデル警告の観測 (下の 3 通り) は**別の run** で起動し、それぞれの run を 3.〜5. で回収する。
@@ -363,7 +375,7 @@ done
 一覧の写し (Options 節の long オプション。`--help` の本文は network を触らないよう隔離 HOME で取る):
 
 ```text
-# Pi 1.10.0 (本次元の実測。openspec/changes/upgrade-pi-host-1-10-0/evidence/host-1.10.0-help.txt の Options 節)
+# Pi 1.12.0 (本次元の実測。openspec/changes/upgrade-pi-host-1-12-0/evidence/host-1.12.0-help.txt の Options 節)
 --provider --model --api-key --system-prompt --append-system-prompt --mode --print
 --continue --resume --session --session-id --fork --session-dir --agent-dir --no-session
 --name --models --no-tools --no-builtin-tools --tools --exclude-tools --thinking
@@ -392,13 +404,13 @@ done
 --list-models --verbose --tui-mode --approve --no-approve --offline --help --version
 ```
 
-差分の 3 分類 (1.8.0 → 1.10.0 の本次元の実測):
+差分の 3 分類 (1.10.0 → 1.12.0 の本次元の実測。1.8.0 → 1.10.0 の差分も 0 語だった):
 
 | 分類 | 件数 | 内容 |
 | --- | --- | --- |
 | 追加 | 0 | Options 節は 42 語で前回固定と同じ集合 |
 | 削除 | 0 | 同上 |
-| 表記・意味の変更 | 0 | Commands の 8 行、Environment Variables の 51 語、Built-in Tool Names の 8 語も 1.8.0 と同一の集合 (`evidence/host-1.10.0-help.txt` と archive の `host-1.8.0-help.txt` を集合で比べた) |
+| 表記・意味の変更 | 0 | Commands の 8 行、Environment Variables の 51 語、Built-in Tool Names の 8 語も 1.10.0 と同一の集合 (`evidence/host-1.12.0-help.txt` と archive の `host-1.10.0-help.txt` を集合で比べた。差分は先頭の `Warning: No models available…` 3 行のみ) |
 
 差分 0 語なので、判定表は無い (`GUARDED_OPTIONS` も `commandWords` も変えていない)。したがって 5. と 7. の再生成も `spirits <語>` / `<host> <語>` の再実測も要らない。
 
@@ -507,7 +519,7 @@ sha256sum dist/spirits-linux-x64 dist/spirits-bootstrap-linux-x64
 stat -c '%n %s bytes' dist/spirits-linux-x64 dist/spirits-bootstrap-linux-x64
 # 現行表の起動役行が新形式で一意にあり、Bootstrap 行もあることを確認する。
 # 旧コンパイル済みの起動役行が残っていると、件数か形式の検査が失敗する。
-current_record=$(sed -n '/^## 実測の記録 (Pi 1.10.0)$/,/^## 実測の記録 (Pi 1.8.0)$/p' docs/spirits-host-upgrade.md)
+current_record=$(sed -n '/^## 実測の記録 (Pi 1.12.0)$/,/^## 実測の記録 (Pi 1.10.0)$/p' docs/spirits-host-upgrade.md)
 printf '%s\n' "$current_record" | rg -n '^\| 起動役 \|.*シェル入口'
 printf '%s\n' "$current_record" | rg -n '^\| Bootstrap \|.*spirits-bootstrap-linux-x64'
 test "$(printf '%s\n' "$current_record" | rg -c '^\| 起動役 \|')" = 1
@@ -527,7 +539,7 @@ rg -n "pi-npm-|pi-node-modules|bunfig.toml" \
 
  3 件目の検索は、npm の artifact・layout・set id が 4 つの文書に残っていることの確認 (各 1 件以上) である。
 
- 2 件目の検索は、`packages/spirits/test/fixtures/architecture/**` の fixture リテラルと「1.5.0 で観測した」と明記した歴史的注記だけが残ってよい (design D5)。
+ 2 件目の検索は、据え置く現行 Bun 版 `1.5.0` に由来する固定値 (`packages/spirits/src/constants.ts` の `PINNED_PI.bunVersion`)、独立した Bun 版の期待値を持つテスト (`packages/spirits/test/bun-gate.test.ts`、`managed-pi-manifest.test.ts`、`managed-pi-compat-evidence.test.ts`、`managed-pi-compat-runner.test.ts` など) と Bun 1.5.0 の挙動注記 (`packages/spirits/src/managed-pi/host.ts`)、ならびに旧 Pi 版 `1.5.0` の `packages/spirits/test/fixtures/architecture/**` fixture リテラルと「1.5.0 で観測した」と明記した歴史的注記だけが残ってよい (design D5)。それ以外は 0 件。
 
  また、日本語の語を中国語簡体字で書いた字形 («隔離» を簡体で書いた語、«証拠» を簡体で書いた語、«失敗» を簡体で書いた語) が混ざっていないかを、エディタ側の検索で確認する。検索コマンドに字形そのものを書くと自分の行に当たるため、本書のコマンドには載せない。
 
@@ -687,9 +699,81 @@ bun scripts/build-binaries.ts --version 0.7.2-fork
 - **`SPIRITS_ROUTE=fork`**: 廃止した。設定してもフォークは起動しない。単一の managed 経路のみである。
 - **ホスト型の書き写し**: 手写しの `.d.ts` とその検査スクリプトは廃止した。型検査は devDependencies の公式パッケージの宣言に対する `tsc --noEmit` に一本化した。
 
+## 実測の記録 (Pi 1.12.0)
+
+**現在の固定ホストは `1.12.0`**。前回固定の `1.10.0` の記録は下の「実測の記録 (Pi 1.10.0)」にそのまま残す。`1.11.0` は中間版として踏んでいない (A2)。
+
+固定した値:
+
+| 値 | 実測 |
+| --- | --- |
+| ホストの版 | `1.12.0` (リリース `v1.12.0` 公開 `2026-12-25T18:51:28Z`、`isPrerelease` 偽) |
+| 型の pin | `@earendil-works/pi-coding-agent@1.12.0` (公開 `2026-12-25T18:49:48.034Z`)、`@earendil-works/pi-tui@1.12.0` (公開 `2026-12-25T18:46:43.392Z`)。`minimumReleaseAge` 172800 秒の門は不成立 (17.61 / 17.66 時間経過)。利用者の決定による今回限りの例外として `/tmp` の config 写しだけで導入し、リポジトリの `bunfig.toml` は無変更 |
+| Pi の npm ツリー | `pi-node-modules.tar.gz` 26,887,932 バイト、SHA256 `f26b19f37144b68d07688756d361b20aaadc39663a0b1d8ac825fdca26ae2163` (検証用ビルド `0.9.15-verify`。展開後の `pi/` は 125,543,384 バイト) |
+| 同梱 Bun | `bun.tgz` 80,756,368 バイト、SHA256 `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` (`@oven/bun-linux-x64-1.5.0.tgz` そのもの、据え置き)。展開して `<set>/bun` に置く (159,201,928 バイト) |
+| overlay | `1.12.0-spirits.1`、SHA256 `9723562331b8ebdb0bac21e5bd5e07bb204e80f19538ad280756f4db1d5f1127` (`readAndCreateOverlay` の実関数で生成した本文から実測。identity のみで版の `n` は上げない) |
+| 拡張 bundle | `spirits-managed-pi-extension.js` 767,358 バイト、SHA256 `740f93c0a855601c26318adfac978f6569ff1e113fc22107be3515f1c77672c1` (検証用版 `0.9.15-verify`) |
+| 起動役 | `spirits-linux-x64` 118,751 バイト、SHA256 `e86b89541cc1186d0046b1829b812e789a48774ac9a97744f6a9f5ea3fe3e9c0` (POSIX sh のシェル入口と自己完結の JS payload、検証用版 `0.9.15-verify`) |
+| Bootstrap | `spirits-bootstrap-linux-x64` 161,196,560 バイト、SHA256 `7d3d49f465c6174b42ae23ba0c08deb12cfde970aa0ec65b38fb33e4c32c6401` (移行専用のコンパイル済み helper、検証用版 `0.9.15-verify`) |
+| manifest | `setId` = `pi-npm-1.12.0`、`pi.version` / `pi.artifact.sha256` / `bun.artifact.sha256` / `overlay` は上の値と一致、`extension.version` = `0.9.15-verify` |
+
+直前の固定記録 (`1.10.0`) との tarball digest 比較: `pi.artifact.sha256` は `62dced9b61e90a8f69fb379e0c156150285d58947ccceb622689d8bbdf0651c0` → `f26b19f37144b68d07688756d361b20aaadc39663a0b1d8ac825fdca26ae2163` へ変化 (サイズ 26,500,724 → 26,887,932 バイト)、`bun.artifact.sha256` は `ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6` のまま不変。公開済み `spirits-v0.9.14` の manifest は旧形式 (`setId = pi-1.10.0`、`pi.artifact.sha256 = 9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82`、`bun` メンバ無し) で別系統。
+
+型の export 差分 (`1.10.0` → `1.12.0`): `@earendil-works/pi-coding-agent` 473 → 473 (追加 0 / 削除 0)、`@earendil-works/pi-tui` 184 → 184 (追加 0 / 削除 0)。内部宣言・型メンバの追加は `ModelRuntime.dispose()`、`ToolDefinition.directCallError`、`core/billing.d.ts`、`core/model-config.d.ts` の decision / image override、`core/tools/path-utils.d.ts` の `PathCandidate` 系、`core/radius.d.ts` の `CreditPool` 系など、削除は `core/preferred-providers.d.ts` (`PREFERRED_PROVIDER_IDS` / `isPreferredProvider` / `compareProviders`) と `resolveReadPathAsync`。いずれの新 API も採用していない (out of scope)。
+
+推移依存の移動 (`bun.lock`): host pin 8 件 (`pi-agent-core` / `pi-ai` / `pi-codemode` / `pi-coding-agent` / `pi-mcp` / `pi-schema` / `pi-telemetry` / `pi-tui`) が `1.10.0` → `1.12.0`、推移の `minimatch` `11.0.9` → `11.0.13`、`semver` `7.8.5` → `7.8.6`。`git diff --numstat -- bun.lock` は **12 追加・12 削除** で、host とこの 2 件以外の移動・追加・削除は 0 件。撤回条件 (公式 Linux x64 配布物の導入または起動失敗、導入後の容量の 2 割超、公式モードの `failed`、tmux 検証の描画・対話の壊れ) はいずれも該当しない (導入成功、容量 391,536,663 → 393,158,289 バイトで +0.414%、`failed` 0 件、tmux 検証 8 run で壊れ無し)。
+
+`1.11.0` と `1.12.0` の利用者に見える上流変更 (Pi の CHANGELOG を実測で確認。host API の採用はしない):
+
+- `1.11.0` の **Breaking / Fixed**: file tools がパス先頭の `@` を外さなくなり (`@types/global.d.ts` を `types/global.d.ts` として読む失敗・`write` の誤ディレクトリ作成を修正)、Unicode スペース (`会議　メモ.md`、U+3000) も保持する。あわせて `@` ファイル補完は `@` を付けない平文パスを挿入する。これに合わせ `packages/spirits/src/harness/intent/target.ts` の `observedPath` から先頭 `@` の除去をやめた (A6)。
+- `1.11.0` の New Features / Changed: `models.json` での decision / image model 宣言 (`type: "classifier"` / `"image"`、`imageModelOverrides` / `classifierModelOverrides`)、Radius の推奨既定モデル選択とフッタの `(sub)` / `(payg)` 表示、Claude Opus / Sonnet 5.6 と Google AI Ultra の既定 Gemini Helium、Markdown のファイルリンクが `file://` で開くことと `markdown.showLinkUrls`、長いトランスクリプト・長いプロンプトの描画高速化 (1,000 行プロンプトで Up が 365 ms → 0.5 ms)、thinking level 選択肢からトークン予算表記を外したこと、compact 後に「以前のメッセージは要約された」案内 box を出すこと、`read` の画像結果にファイル名を出すこと。
+- `1.12.0` の Changed / Fixed:Radius MCP のインストール説明と Google AI Ultra のサインイン文言 (`"Please sign in again"`)、`semver` 7.8.6 への更新による ReDoS 修正 (GHSA-rfgr-cjwv-66j6)、既に終了したシェルの `bash` ツール timeout メッセージの修正 (#11613)。
+
+導入 (隔離 HOME `/tmp/h1120-iso`、`installManagedSet` を loopback HTTP で実行):
+
+- 導入後の容量: **393 MB** (`du -sb` で 393,158,289 バイト。内訳は展開した `pi/` 125,543,405 バイト、`<set>/bun` 159,201,928 バイト、取得した `pi-node-modules.tar.gz` と `bun.tgz` の 2 tarball)。`1.10.0` の 391,536,663 バイトから +0.414%。
+- `spirits -- --version` は **`1.12.0`**、`spirits --version` は検証用版 `spirits 0.9.15-verify (Bun 1.5.0)` を返す。
+- npm の layout は `<set>/pi/pi`、`<set>/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`、空の `<set>/bunfig.toml`、`<set>/bun`。起動は同梱 Bun で `cli.js` を `--no-env-file --config=<set>/bunfig.toml` 付きで実行する。
+
+tmux 対話検証 (`/tmp/h1120-iso`、`TMUX_TMPDIR` と `SPIRITS_VERIFY_STATE_DIR` は隔離先):
+
+| run (`session=` の実名) | 目的 |
+| --- | --- |
+| `u1120-a-bc6176b8-24701c79` (port 41883) | 起動 art と `spirits v0.9.15-verify`、`/spirits-clear` の会話境界、`tsrepl` のセル実行 (`[value]` / `5`)、拡張コマンドの Enter 1 回 |
+| `u1120-a2-3973583c-c672e731` (port 44371) | TODO の展開行 (`○ #1` / `○ #2`)、`ctrl+alt+p` での `2 pending` 集約と再展開、provider 要求本文での会話境界、CSI-u で `/model son` の初期値末尾へ追記 (`/model sonic`) |
+| `u1120-b-863ca038-c386d51a` (port 42889) | `/spirits-role` Enter 1 回の一覧行順 (`→ role lock` / `normal model` / `normal thinking` / `strong model` / `strong thinking` / 各 step / `(1/21)`)、role lock 変更で badge `[normal medium] fake-model` → `[strong medium] fake-strong` |
+| `u1120-c-ce302f86-be193d58` (port 47129) | `spirits/auto` 既定 + `models.normal` 解決可で警告 0 件 |
+| `u1120-d-d4081574-dee9c120` (port 32963) | `--models 'nomatch*/*'` で `Warning: No models match pattern "nomatch*/*"` が起動時 1 行だけ、`/new` 後も再掲なし |
+| `u1120-e2-c3fbb8de-c4da641e` (port 34473) | `-- --session-dir <dir>`。prompt → `/new` → prompt で同じ dir に 2 本、既定 session dir は増えない |
+| `u1120-f2-00d367d5-b1f5a629` (port 36579) | program resume トークン無し (`token=[unset]`、`ESC ] 7577` 0 件、印字コマンドに `-e <bundle>` なし) |
+| `u1120-g3-1ade501b-03248cf0` (port 45163) | `OSC7577_TOKEN=verifytoken123`。報告 1 本と終了時 `clear=1`、argv に `--agent-dir` / `--session` / `-e <bundle>`、印字コマンドには `-e` なし |
+
+全 8 run の `run-exit=` = 0 を各 `session=` の実名で `evidence/tmux/<session>.exit` に記録、同じ `SPIRITS_VERIFY_STATE_DIR=/tmp/h1120-iso/verify-state` で全 8 件 `check --session <session>` が `clean` (終了 0)、予約ポート 8 本すべて非 listen。a・a2・c の 3 件は実名で再実行して直後に保存し、b・d・e2・f2・g3 の 5 件は `/tmp/h1120-replay-<tag>.log` の `session=`・`run-exit=` と状態記録を照合して基底名から実名へ訂正した (基底名だけの旧 `.exit` は廃止)。別コマンドで `--agent-dir <dir>` の既定経路透過 (dir に `auth.json` / `models-store.json` / `bundled-skills`、既定 agent dir の session 不変) と `spirits managed-pi --agent-dir <dir>` の拒否 (exit 1、`Rejected: --agent-dir`、dir は作られない) を実測した。
+
+host コマンド語と起動引数の照合 (`evidence/host-1.12.0-help.txt`、198 行):
+
+| 項目 | 実測 |
+| --- | --- |
+| `1.10.0` → `1.12.0` の差分 | 先頭の `Warning: No models available…` 3 行のみ。Commands (8 行) / Options (42 語) / Environment Variables (51 語) / Built-in Tool Names (8 語) は追加 0・削除 0・表記意味変更 0 |
+| `OFFICIAL_PI_HOST.commandWords` | `install` / `remove` / `uninstall` / `list` / `config` / `auth` / `mcp` (変更なし) |
+| `GUARDED_OPTIONS` | `--session` / `--fork` / `--session-dir` / `--export` / `--agent-dir` (変更なし) |
+| 照合漏れ / 反映漏れ | **0 件 / 0 件**。変化語が無いため起動役の再生成と `spirits <語>` / `<host> <語>` の再実測は不要 |
+
+互換性ランナー (公式モード、一次):
+
+- `openspec/changes/upgrade-pi-host-1-12-0/evidence/primary-result.json` (人の可読な要約は同じ場所の `managed-pi-compat-result.md`)。`confirmed=46`、`limited=0`、`unavailable=0`、`not-run=3` (必須一覧外の 3 件)、`failed=0`、`Compatibility met` 真、`## Required observations not confirmed` は **none** (必須観測 32 件すべて `confirmed`)。
+- `upgrade-pi-host-1-10-0` の一次結果との観測内訳は 49 観測すべてで状態一致 (追加・削除・状態変化 0 件)。`tsrepl` 子プロセス観測 5 件 (固定版 Bun での `.ts` 起動、`.env` / preload の隔離、親 SIGKILL 時の孤児なし 5 ms、timeout、escaped failure) も `confirmed`。
+- fit gate の fixture は 12/23 の usage 基準 `measureFit` への変更に追従していなかったため、`scripts/managed-pi-compat/fit-gate.ts` の会話要求 `usage` を `messages` の JSON 長 ÷ 4 切り上げへ直す修正を、版上げの差分から分離した独立コミット `b31d8ed9e7d4cd926bef8a0105bca5ca0725ff37` (`fix(compat): fit gate の fixture が実際の会話量を usage で報告する`、1 ファイルのみ) として先に反映済み (要約要求は `fake-provider.ts` の既定小値 2/2/4 を維持)。そのコミットを `targetCommit` にした一次測定で fit gate 3 件すべて `confirmed` (判定関数・しきい値定数・`fake-provider.ts`・`fit.ts` は未変更)。
+
+テストと自己更新:
+
+- `bun run check` は biome / `tsc -p tsconfig.scripts.json` / `packages/spirits` の型検査が 0 件 (`2026-12-27T03:19Z` 再実行)。`cd packages/spirits && bun test` は **2727 pass / 0 fail** (169 files、12395 expect()、skip 0、`2026-12-27T03:21Z` 再実行)。`bash scripts/test-clean-env.sh` は 4 suite すべて exit 0、`ok - all suites passed with no spirits or pi variables in the environment` (`2026-12-27T03:24Z` 再実行)。
+- `bash scripts/test-clean-env.sh` (CI と同じ環境、`XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS` を保持した `env -i`) は 4 suite すべて exit 0、最終行 `ok - all suites passed with no spirits or pi variables in the environment`。内訳は check 0 件、test 2727 pass / 0 fail、install suite 171 passed / 0 failed、tmux-verify suite 185 passed / 0 failed (スキップなし)。
+- 自己更新 smoke は **実行済み・終了コード 0** (公開済み `spirits-v0.9.14` の実コンパイル済み `spirits-linux-x64` 81,405,408 バイト、`sha256sum -c` OK、旧起動役 `spirits 0.9.14 (Bun 1.4.2)` → 検証用版 `0.9.15-verify`)。最終行 `Self-update and first-launch smoke passed: spirits 0.9.15-verify (Bun 1.5.0)`、`Managed set verified [after-update]: current -> releases/pi-npm-1.12.0, Bun 1.5.0`、既定・隔離経路の Pi 版 `1.12.0`、無 set の既定/隔離初回起動を確認。
+
 ## 実測の記録 (Pi 1.10.0)
 
-**現在の固定ホストは `1.10.0`**。前回固定の `1.8.0` の記録は下の「実測の記録 (Pi 1.8.0)」にそのまま残す。
+**この節は `1.10.0` を固定していたときの歴史的な記録**。前回固定の `1.8.0` の記録は下の「実測の記録 (Pi 1.8.0)」にそのまま残す。
 
 固定した値:
 
