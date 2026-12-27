@@ -87,9 +87,11 @@ export interface FitGateProvider {
  * A request whose prompt carries the fill marker is answered with a long filler text — that answer
  * is what accumulates past the small window. Pi's own summarization prompts are answered briefly
  * (and are classified as summarizations, never as conversation), and everything else, including the
- * transition prompt, gets a short answer. Usage stays the default small value everywhere: pi's
- * own threshold compaction is usage-driven, and the only compaction these scenarios want is the
- * gate's.
+ * transition prompt, gets a short answer. Conversation replies report `prompt_tokens` from the
+ * request's messages (JSON length / 4, rounded up), so the usage-based fit measurement sees the
+ * context the conversation actually accumulated. Summarization replies keep the fake endpoint's
+ * small default usage: pi's own threshold compaction is usage-driven, and the only compaction
+ * these scenarios want is the gate's.
  */
 export function startFitGateProvider(fillerChars: number): FitGateProvider {
 	let filled = 0;
@@ -106,6 +108,12 @@ export function startFitGateProvider(fillerChars: number): FitGateProvider {
 					return { kind: "text", text: `compat filler ${++filled} ${"x".repeat(fillerChars)}` };
 				}
 				return { kind: "text", text: "ok" };
+			},
+			usage: (body) => {
+				if (isSummarizationBody(body)) return { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 };
+				const messages = (body as { messages?: unknown } | undefined)?.messages;
+				const promptTokens = Math.ceil(JSON.stringify(messages ?? []).length / 4);
+				return { prompt_tokens: promptTokens, completion_tokens: 1, total_tokens: promptTokens + 1 };
 			},
 		},
 	);
