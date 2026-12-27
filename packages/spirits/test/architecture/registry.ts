@@ -42,13 +42,14 @@ interface ConventionSection {
 	body: string;
 }
 
-function extractBlocks(markdown: string): Map<RegistryBlockName, string> {
-	const blocks = new Map<RegistryBlockName, string>();
+/** Extract the requested `json registry:<name>` blocks from the registry markdown. */
+export function extractBlocks<T extends string>(markdown: string, blockNames: readonly T[]): Map<T, string> {
+	const blocks = new Map<T, string>();
 	const pattern = /```json registry:([\w-]+)\n([\s\S]*?)```/g;
 	for (const match of markdown.matchAll(pattern)) {
-		const name = match[1] as RegistryBlockName;
-		if ((REGISTRY_BLOCKS as readonly string[]).includes(name)) {
-			blocks.set(name, match[2]);
+		const name = match[1];
+		if ((blockNames as readonly string[]).includes(name)) {
+			blocks.set(name as T, match[2]);
 		}
 	}
 	return blocks;
@@ -112,7 +113,7 @@ export function loadRegistry(registryPath: string, requiredRuleIds: readonly str
 	}
 
 	const violations = validateConventionSections(markdown, requiredRuleIds);
-	const blocks = extractBlocks(markdown);
+	const blocks = extractBlocks(markdown, REGISTRY_BLOCKS);
 	for (const name of REGISTRY_BLOCKS) {
 		if (!blocks.has(name)) {
 			violations.push({ message: `REGISTRY: required block missing: registry:${name}` });

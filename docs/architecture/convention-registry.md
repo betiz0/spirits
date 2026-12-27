@@ -1,6 +1,6 @@
 # アーキテクチャ規約正本
 
-この文書はリポジトリのアーキテクチャ規約の**正本**である。各規約は ID で参照され、検査(`packages/spirits/test/architecture-conventions.test.ts`)は本文書の機械可読部(JSON ブロック)から許可表・所属表・循環の許可リスト・重複の基数を読む。検査側はこれらの複製を持たない。
+この文書はリポジトリのアーキテクチャ規約の**正本**である。各規約は ID で参照され、検査(`packages/spirits/test/architecture-conventions.test.ts`)は本文書の機械可読部(JSON ブロック)から許可表・所属表・循環の許可リスト・重複の基数を読む。認知的複雑度の ratchet は別入口(`packages/spirits/test/architecture/complexity.ts`)が `registry:complexity` を読む。検査側はこれらの複製を持たない。
 
 **規約を変更するときは、正本と検査を同一変更で更新する。** 層やディレクトリを足す変更は、同じ変更で `registry:layer-members` を更新しない限り検査が通らない。
 
@@ -82,6 +82,10 @@
 { "baseline": 0 }
 ```
 
+```json registry:complexity
+{ "threshold": 15, "count": 59, "max": 54 }
+```
+
 ## 記録(検査なし)
 
 - 継承の深さの実測値は **3**(2026-10 時点)。一般則としては規約化せず、記録のみ置く。
@@ -157,3 +161,11 @@
 - **例外**: なし。群の件数が多いときは増加、少ないときは基数を下げるよう報告する。
 - **判定方法**: src の AST から対象ノードを集めて正規化し、本文ごとに群を作る。群の件数が基数と一致しないとき、超過時は現在の全群をファイルの場所つきで、減少時は基数の更新を報告する。
 - **根拠**: 重複の増加は黙って進むため、ratchet で検知する。design decision 7。
+
+## ARCH-COMPLEXITY: 関数の認知的複雑度の ratchet
+
+- **強度**: SHALL
+- **内容**: `packages/spirits/src` 配下の `.ts` の関数について、しきい値 15 を超える認知的複雑度の件数と最大値を数え、`registry:complexity` の 3 値(しきい値・件数・最大値)と一致させなければならない。件数または最大値が正本と一致しないときは失敗する。
+- **例外**: 件数・最大値を上げてよいのは、1 回直しても収まらず、その理由を change の `design.md` に書いたときだけである。下回ったときは正本の該当値を下げる。
+- **判定方法**: 検査専用の Biome 設定(`packages/spirits/test/architecture/biome-complexity.json`)で `noExcessiveCognitiveComplexity` のみを有効にし、`packages/spirits/src` を計測する。正本の形式の誤りと Biome の計測失敗は 0 件と数えず失敗とする。超過時は規約 ID、正本の値と現在の値、15 を超える全関数の場所と値を報告し、下回時は `ARCH-DUP` と同じく正本の値を下げるよう報告する。
+- **根拠**: 関数の複雑さは 1 つずつの変更では目立たず増え続けるため、apply の全件テストで増加を検知して直せるようにする(deep verify は同じ結果を使う)。design decision 1・2・3・4・5・6。
