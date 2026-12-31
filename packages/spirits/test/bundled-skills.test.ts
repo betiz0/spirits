@@ -630,7 +630,7 @@ test("sprt-opsx-verify-deep body carries the save route and the report exclusion
 test("sprt-opsx-verify-deep body carries the save-always rule, the unverified verdict, the existing-mismatch column, and the opening check", () => {
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep");
 	const content = skill?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.21"');
+	expect(content).toContain('version: "1.22"');
 	const body = skillBody("sprt-opsx-verify-deep");
 	// No stray Chinese wording.
 	expect(body).not.toContain("归档");
@@ -876,7 +876,7 @@ test("sprt-opsx-review-change splits only Phase 1 into three read-only children"
 test("sprt-opsx-verify-deep splits only normal mode into three read-only children", () => {
 	const content =
 		createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-verify-deep")?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.21"');
+	expect(content).toContain('version: "1.22"');
 	const split = section(skillBody("sprt-opsx-verify-deep"), "### Normal-Mode Split", "\n## ");
 	for (const phrase of [
 		"In normal mode",
@@ -936,6 +936,55 @@ test("sprt-opsx-verify-deep carries the failure-pattern section in re-verificati
 	expect(reverify).toContain("Use that list only for picking this section's names, never as evidence for a finding or a verdict");
 	expect(reverify).toContain("`None`");
 	expect(reverify).toContain("A normal-mode report does not carry this section");
+});
+
+// spec `sprt-opsx-verify-deep` / 修正指示と次の手順, 修正指示の文の形, 再検証モードで判定に数える範囲
+// (converge-deep-verify-fixes): the four rules live in the SKILL.md body — a CRITICAL item carries a
+// regression test (with the fixed sentence kept and the exclusion), a CRITICAL unresolved or worsened
+// twice gets the structural write-up with the input/path list as the regression-test target, a cause
+// finding integrates into its CRITICAL, and an unverified check puts the suite-run.log creation with
+// the Phase B-1 fingerprint command into `## When done`.
+test("sprt-opsx-verify-deep body carries the converge-deep-verify-fixes rules", () => {
+	const body = skillBody("sprt-opsx-verify-deep");
+	// Rule 1 (修正指示と次の手順, 修正指示の文の形): the regression test rides the CRITICAL item, the
+	// fixed sentence keeps the prohibition, the written test is a listed addition, and the exclusion
+	// names the three cases with the reason only in the last one.
+	const instructions = section(body, "### Fix Instructions", "\n```");
+	expect(instructions).toContain("A CRITICAL item carries a regression test that fails before the fix and passes after it");
+	expect(instructions).toContain("do not make any fix, refactor, or test addition not listed below");
+	expect(instructions).toContain("a test written in an item is a listed addition, not covered by the prohibition");
+	expect(instructions).toContain("skips a documents-only fix, a scenario realized by instructions to the model, and what an automated test cannot verify");
+	expect(instructions).toContain("in the last case only, write the reason");
+	// Rule 2 (再検証モードで判定に数える範囲): no per-counterexample fix for a CRITICAL unresolved or
+	// worsened twice; the structure, the replacement, the behaviour to maintain, and the input/path list
+	// are written, and the list is the regression-test target with the same exclusion.
+	const reverify = section(body, "## Reverification Mode", "\n## Severity");
+	expect(reverify).toContain("write no per-counterexample fix");
+	expect(reverify).toContain("the structure of the cause, the replacement, the behaviour to maintain");
+	expect(reverify).toContain("the list of the inputs and paths that can break the same condition");
+	expect(reverify).toContain("make the list the target of regression tests");
+	expect(reverify).toContain("The exclusion for test additions");
+	// Rule 3 (再検証モードで判定に数える範囲): a new finding that is the cause of an unresolved CRITICAL
+	// is integrated into that CRITICAL and counted in the verdict, never put out of reverification scope.
+	expect(reverify).toContain("a new finding that is the cause of an unresolved CRITICAL");
+	expect(reverify).toContain("do not put it out of reverification scope");
+	expect(reverify).toContain("integrate it into that CRITICAL and count it in the verdict");
+	// Rule 4 (修正指示の文の形): only an unverified check keeps the When done text, which runs the suite
+	// after all other changes are finished, matches the fingerprint before and after, creates
+	// suite-run.log with the fingerprint on its first line, then the command and its result.
+	expect(instructions).toContain("when only an unverified check remains, make the text with the `## When done` part that creates `suite-run.log` and records the fingerprint");
+	const whenDone = section(instructions, "## When done", "Do not run git operations, openspec archive, or openspec sync");
+	expect(whenDone).toContain("run it after all other changes are finished");
+	// The command's definition stays single-source at step B-1: the text expands the full command from there
+	// at generation time, and only the reads inside that computation are exempt from the git prohibition.
+	expect(whenDone).toContain("Expand the full fingerprint command from step B-1 at generation time");
+	expect(whenDone).toContain("compute the Phase B-1 fingerprint before and after the run");
+	expect(whenDone).toContain("change=<change>");
+	expect(whenDone).toContain("Only the reads inside that computation are exempt from the git prohibition");
+	expect(whenDone).toContain("every other git operation, openspec archive, and openspec sync stay prohibited");
+	expect(whenDone).toContain("Only when both fingerprints match, create `suite-run.log` in the change's directory with the fingerprint on its first line, then the command and its result");
+	// No duplicated command text (git rev-parse and the like stay in step B-1 only).
+	expect(whenDone).not.toContain("git rev-parse");
 });
 
 test("sprt-opsx-verify-deep is hidden from the model-facing skill list", async () => {

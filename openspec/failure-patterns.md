@@ -30,3 +30,6 @@ CRLF の改行 | propose, review, apply | 本文を行で扱う処理は、LF �
 指定名と実行時識別子の混同 | apply | 実行ごとに生成される識別子をログから取得し、証跡の保存名と回収確認のキーを同じ実名に揃える。 | upgrade-pi-host-1-12-0 | 2026-12-27
 未認識の診断と正常なゼロ件の混同 | review, apply | 解析できた件数がゼロでも診断と集計が正常な無警告出力かを確認してから比較する。 | add-complexity-ratchet | 2026-12-27
 複数指標の逆方向変動時の報告漏れ | review, apply | 指標ごとの増減を独立に判定し、一方の超過が他方の引き下げ指示を消さないことを確かめる。 | add-complexity-ratchet | 2026-12-27
+全件実行時だけの子プロセス起動失敗 | apply | 子プロセスを使う検査は単体成功で済ませず隔離環境の全件実行で終了理由と結果を確認する。 | converge-deep-verify-fixes | 2026-12-31
+必須コマンドと一律禁止の競合 | propose, review, apply | 貼付文の必須操作を禁止事項と突き合わせ、必要な読み取りだけを例外としコマンドは単一定義から展開する。 | converge-deep-verify-fixes | 2026-12-30
+原因統合より先に行う計上先の振り分け | propose, review, apply | 変更有無や基点の取得可否で分ける前に未解消指摘への原因統合を適用する。 | converge-deep-verify-fixes | 2026-12-31
