@@ -452,7 +452,7 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	const skill = createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change");
 	expect(skill).toBeDefined();
 	const content = skill!.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.11"');
+	expect(content).toContain('version: "1.12"');
 
 	const template = section(skillBody("sprt-opsx-review-change"), "## User Decisions", "## Viewpoint Check");
 	// The shape the parser splits on, named in full.
@@ -468,6 +468,33 @@ test("sprt-opsx-review-change keeps the choice form to one numbered line each", 
 	expect(fixInstructions).toContain("Do not put a `needs decision` finding among the items to fix");
 	expect(fixInstructions).toContain("leave an item with no answer unreflected");
 	expect(fixInstructions).toContain("Do not run git operations, openspec archive, or openspec sync");
+});
+
+// spec `sprt-opsx-review-change` / タスクの順序の確認, 修正指示でのタスクの順序の制限: the review finds an
+// order that cannot run top to bottom, and its own fix text must not create one.
+test("sprt-opsx-review-change keeps tasks in dependency order", () => {
+	const body = skillBody("sprt-opsx-review-change");
+	const d6 = section(body, "- **D6**", "\n- **D7**");
+	expect(d6).toContain("within each `## N.` group and across groups");
+	expect(d6).toContain("something a later task creates");
+	expect(d6).toContain("do not raise a dependency the wording does not show");
+	expect(d6).toContain("task labels ascend in file order");
+	expect(d6).toContain("name only earlier groups");
+	expect(d6).toContain("`Major` finding");
+	expect(d6).toContain("make the ruling mechanical, and do not make it a Q");
+
+	// A fix is what usually breaks the order, so the later pass looks at the whole file again.
+	expect(section(body, "## Review Phases", "\n## ")).toContain("run D6 over the whole file again");
+
+	const fix = section(body, "## Fix Instructions", "\n```");
+	expect(fix).toContain("except `## Task order`, which every text carries");
+	expect(fix).toContain("write its place in the item");
+	expect(fix).toContain("Do not default to the last group or the end of the file");
+	const order = section(fix, "\n## Task order\n", "\n## Not Fixing");
+	expect(order).toContain("behind the tasks it depends on and before the tasks that depend on it");
+	expect(order).toContain("update every reference to it");
+	expect(order).toContain("Keep every checkbox state");
+	expect(order).toContain("Move or renumber only the tasks an item names and the ones this order requires");
 });
 
 // spec `sprt-opsx-verify-deep` / 範囲の基準と判定に数えない指摘, CRITICAL の認定範囲,
@@ -854,7 +881,7 @@ test("the two review skills share the parallel read-only child rules", () => {
 test("sprt-opsx-review-change splits only Phase 1 into three read-only children", () => {
 	const content =
 		createBundledSkills().find((candidate) => candidate.name === "sprt-opsx-review-change")?.files.find((file) => file.path === "SKILL.md")?.content ?? "";
-	expect(content).toContain('version: "1.11"');
+	expect(content).toContain('version: "1.12"');
 	const body = skillBody("sprt-opsx-review-change");
 	expect(section(body, "## Review Phases", "\n## ")).toContain("`## Parallel Read-Only Viewpoints`");
 	const split = section(body, "### Phase 1 Split", "\n## ");

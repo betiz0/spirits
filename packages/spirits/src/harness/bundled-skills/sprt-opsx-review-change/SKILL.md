@@ -4,7 +4,7 @@ description: Read-only skill that reviews an OpenSpec change (openspec/changes/<
 license: MIT
 compatibility: Requires the openspec CLI (@fission-ai/openspec) and shell access. Review criteria are not pinned to a version. They are read from the installed CLI's own `openspec instructions` output on every run, so a CLI upgrade moves the criteria with it. The retire_capabilities check (B13) requires the CLI to be 1.8.0 or later. Falls back to file reading only when the CLI is unavailable.
 metadata:
-  version: "1.11"
+  version: "1.12"
   targets: "spirits, pi.dev, oh-my-pi"
 ---
 
@@ -68,6 +68,8 @@ Whether a previous review result was accepted decides the phase.
 1. The confirmation of every previous R-n (see `Previous Findings` in the output format).
 2. The changed artifacts: among the change's planning artifacts (`proposal.md`, `design.md`, `tasks.md`, and every file under `specs/`), the ones whose mtime is newer than the previous `reviewN.md`, compared with `ls -l`. `review.html` and `reviewN.md` are generated files and never changed artifacts. When the times cannot be compared, or an equal value down to the minute leaves the order undecidable, take every planning artifact instead.
 3. `openspec validate "<name>" --strict`.
+
+When `tasks.md` is among the changed artifacts of item 2, run D6 over the whole file again, because a fix that adds or moves a task can put the order out of line anywhere in it.
 
 In Pre-collection, run steps 1 to 5; with step 6, read the scope baseline and every changed artifact selected in Phase 2 step 2 even when there is no previous R-n to confirm, and run steps 7 to 10 only when a confirmation of step 1 or a selected artifact needs them. The "every file under the change" reading is Phase 1's.
 Phase 2 keeps the scope baseline and the `Findings Not Counted` rules unchanged. A defect that becomes known while confirming, a Blocker included, is classified with the same severity rules and stop conditions as Phase 1; put only new requirements and rare-configuration counter-examples into `Findings Not Counted`, and never move a found defect into that column to keep it out of the verdict.
@@ -256,9 +258,14 @@ When design.md does not exist
     - Races, swaps, and rare configurations that do not happen in ordinary use are out of scope, and so is a scenario realized as model instructions under D2.
 - **D4** Is there a task for the design's Decisions and Migration Plan?
 - **D5** Is there a task with no basis in specs or design (scope creep)?
-- **D6** Is prerequisite work (a schema change, a setting, a shared component) placed after the task that uses it?
-  - Check per `## N.` group as well. Does a task in one group implement or verify something a later group's task creates (a file, function, type, constant, registration, test)? Judge by the names written in tasks, and do not raise a dependency the wording does not show.
-  - Decide this finding with rule 4 of the `Deciding Rules`, make the ruling mechanical, and do not make it a Q. In `- Fix direction:` write exactly one thing: move the dependent task behind the task it depends on and relabel the moved task with the number of the group it moved into. Move, together with it, any task of the same group that depends on the moved one.
+- **D6** Is `tasks.md` in an order that can be run from top to bottom? Apply takes the groups and tasks in file order, so check all three, within each `## N.` group and across groups:
+  - Does a task implement, use, or verify something a later task creates (a file, function, type, constant, schema change, setting, registration, test)? Judge by the names written in tasks, and do not raise a dependency the wording does not show.
+  - Do the group numbers and the task labels ascend in file order, and does each label start with the number of its own group?
+  - When a group carries a line naming the groups it waits for, does that line name only earlier groups?
+  - Report an order defect as a `Major` finding. Decide it with rule 4 of the `Deciding Rules`, make the ruling mechanical, and do not make it a Q. In `- Fix direction:` write exactly one thing:
+    - Dependency: move the dependent task behind the task it depends on, together with any task that depends on the moved one, and relabel the moved tasks with the number of the group they end up in.
+    - Labels only: renumber in file order without moving a task.
+    - Waiting line only, with no dependency behind it: correct that line.
   Apply a convention about test order only when config.yaml's rules or an existing practice states one.
 - **D7** Is the granularity right?
   - Too large: it will not finish in one session and one verification cannot confirm completion.
@@ -440,7 +447,9 @@ List the viewpoints of A1 to F6 with no finding. For a viewpoint skipped because
   (including the INFO that archive merge conflicts could not be checked, the artifacts whose `openspec instructions` could not be obtained, and having no convention registry)
 
 ## Fix Instructions
-Write the fixes as one text you can paste straight into the input field. The items to fix are every finding whose ruling is `mechanical`, and the ERROR and WARNING V-n lines when validate exited with an error. Do not put a `needs decision` finding among the items to fix; write its Q's question and options under `Items needing a user decision`. Do not fix `Findings Not Counted`; list only their IDs under `Not Fixing`. When there is neither an item to fix nor an item needing a user decision, do not make the text and say so. Leave a section with no match out of the text.
+Write the fixes as one text you can paste straight into the input field. The items to fix are every finding whose ruling is `mechanical`, and the ERROR and WARNING V-n lines when validate exited with an error. Do not put a `needs decision` finding among the items to fix; write its Q's question and options under `Items needing a user decision`. Do not fix `Findings Not Counted`; list only their IDs under `Not Fixing`. When there is neither an item to fix nor an item needing a user decision, do not make the text and say so. Leave a section with no match out of the text, except `## Task order`, which every text carries: an answer to a Q or a fix to another artifact can change `tasks.md` too.
+
+For an item that adds, moves, or splits a task, write its place in the item: the group, and the label of the task it goes right after (or "first in the group"). The place is behind every task it depends on and before every task that depends on it. Do not default to the last group or the end of the file. Check the places of all items together, so that applying every item leaves the order of D6 intact.
 
 ~~text
 /opsx-update <name>
@@ -452,6 +461,12 @@ Of the review findings, reflect only the items below in the change's artifacts. 
 ## Items needing a user decision
 - [Q-1] (R-n) <question> 1. <option name>: <description> 2. <option name>: <description> (recommendation: <option name>)
 - If an answer is written after this text, treat it as the user's decision and reflect it, and leave an item with no answer unreflected.
+## Task order
+- When `tasks.md` changes, keep it runnable from top to bottom: put every task behind the tasks it depends on and before the tasks that depend on it, within a group and across groups. Do not append a task to the end when an earlier task needs it.
+- Keep group numbers and task labels ascending in file order. When a label changes, update every reference to it in the change's artifacts except intent.md, including the lines naming the groups to wait for, which may name only earlier groups.
+- Keep every checkbox state. Move or renumber only the tasks an item names and the ones this order requires.
+- When the place written in an item breaks this order, follow the order and report the difference.
+- After the edits, read `tasks.md` from top to bottom once and report that no task depends on a later one.
 ## Not Fixing
 - <the X-n IDs>
 ## When done
