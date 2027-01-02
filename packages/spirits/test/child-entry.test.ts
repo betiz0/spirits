@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChildSupervisor } from "../src/repl/supervisor.ts";
@@ -549,6 +549,33 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		expect(after.result.text).not.toContain("999");
 	});
 
+	test("`use()` は編集前のモジュールをキャッシュして返す", async () => {
+		// The spec scenario 「オプションなしはキャッシュを使い回す」 with a real child: the module cache is the
+		// child's, so an edit is invisible to a second `use()` of the same specifier. The fresh tests below
+		// change only what `fresh: true` does.
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "cache-m.ts"), "export const v = 1;\n");
+		const first = await child.run('return (await use("./cache-m.ts")).v');
+		expect(first.result.isError).toBe(false);
+		expect(first.result.text).toContain("1");
+
+		writeFileSync(path.join(sessionDir, "cache-m.ts"), "export const v = 2;\n");
+		const second = await child.run('return (await use("./cache-m.ts")).v');
+		expect(second.result.text).toContain("1");
+		expect(second.result.text).not.toContain("2");
+
+		writeFileSync(path.join(sessionDir, "cache-dep.ts"), "export const dep = 1;\n");
+		writeFileSync(
+			path.join(sessionDir, "cache-main.ts"),
+			'import { dep } from "./cache-dep.ts";\nexport const v = dep;\n',
+		);
+		const mainFirst = await child.run('return (await use("./cache-main.ts")).v');
+		expect(mainFirst.result.text).toContain("1");
+		writeFileSync(path.join(sessionDir, "cache-dep.ts"), "export const dep = 2;\n");
+		const mainSecond = await child.run('return (await use("./cache-main.ts")).v');
+		expect(mainSecond.result.text).toContain("1");
+	});
+
 	test("セルが書いた環境変数は親の `sh` に届かない", async () => {
 		// The spec scenario 「子の `process.env` の変更は子に留まる」. `sh()` runs the tool in the Pi process, so a
 		// write a cell made to its own environment must not reach the command that runs there.
@@ -682,5 +709,181 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		// The process is gone: signalling it fails once it has stopped.
 		expect(() => process.kill(childPid, 0)).toThrow();
+	});
+
+	test("`use(..., { fresh: true })` re-reads the body and its relative dependencies in the child", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "fresh-dep.ts"), "export const dep = 1;\n");
+		writeFileSync(
+			path.join(sessionDir, "fresh-indirect.ts"),
+			'import { dep } from "./fresh-dep.ts";\nexport const v = dep;\n',
+		);
+		writeFileSync(
+			path.join(sessionDir, "fresh-main.ts"),
+			'import { v } from "./fresh-indirect.ts";\nexport const value = v;\n',
+		);
+		writeFileSync(path.join(sessionDir, "fresh-body.ts"), "export const v = 1;\n");
+
+		// Prime the normal cache, then edit only the indirect dependency.
+		expect((await child.run('return (await use("./fresh-main.ts")).value')).result.details.value).toBe("1");
+		expect((await child.run('return (await use("./fresh-body.ts")).v')).result.details.value).toBe("1");
+		writeFileSync(path.join(sessionDir, "fresh-dep.ts"), "export const dep = 2;\n");
+		expect(
+			(await child.run('return (await use("./fresh-main.ts", { fresh: true })).value')).result.details.value,
+		).toBe("2");
+
+		// The direct dependency is re-read too.
+		writeFileSync(
+			path.join(sessionDir, "fresh-indirect.ts"),
+			'import { dep } from "./fresh-dep.ts";\nexport const v = dep + 10;\n',
+		);
+		expect(
+			(await child.run('return (await use("./fresh-main.ts", { fresh: true })).value')).result.details.value,
+		).toBe("12");
+
+		// The body is re-read, and the normal cache is not replaced by fresh.
+		writeFileSync(path.join(sessionDir, "fresh-body.ts"), "export const v = 3;\n");
+		expect((await child.run('return (await use("./fresh-body.ts", { fresh: true })).v')).result.details.value).toBe(
+			"3",
+		);
+		expect((await child.run('return (await use("./fresh-main.ts")).value')).result.details.value).toBe("1");
+	});
+
+	test("concurrent fresh and plain `use()` calls keep their own values in the child", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "fresh-a-dep.ts"), "export const dep = 1;\n");
+		writeFileSync(path.join(sessionDir, "fresh-b-dep.ts"), "export const dep = 1;\n");
+		writeFileSync(
+			path.join(sessionDir, "fresh-a.ts"),
+			'import { dep } from "./fresh-a-dep.ts";\nexport const v = dep;\n',
+		);
+		writeFileSync(
+			path.join(sessionDir, "fresh-b.ts"),
+			'import { dep } from "./fresh-b-dep.ts";\nexport const v = dep;\n',
+		);
+		await child.run('await use("./fresh-a.ts"); await use("./fresh-b.ts");');
+		writeFileSync(path.join(sessionDir, "fresh-a-dep.ts"), "export const dep = 2;\n");
+		writeFileSync(path.join(sessionDir, "fresh-b-dep.ts"), "export const dep = 2;\n");
+
+		const result = await child.run(
+			'const [a, b, plain] = await Promise.all([use("./fresh-a.ts", { fresh: true }), use("./fresh-b.ts", { fresh: true }), use("./fresh-a.ts")]); return [a.v, b.v, plain.v].join(",");',
+		);
+		expect(result.result.isError).toBe(false);
+		expect(result.result.details.value).toBe('"2,2,1"');
+	});
+
+	test("a fresh import cut off by timeout does not block the next cell's fresh", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "fresh-hang.ts"), "await new Promise(() => {});\nexport const v = 1;\n");
+		writeFileSync(path.join(sessionDir, "fresh-after-hang.ts"), "export const v = 5;\n");
+		const cut = await child.run('await use("./fresh-hang.ts", { fresh: true })', { timeout: 500 });
+		expect(cut.result.isError).toBe(true);
+		const next = await child.run('return (await use("./fresh-after-hang.ts", { fresh: true })).v', { timeout: 5000 });
+		expect(next.result.isError).toBe(false);
+		expect(next.result.details.value).toBe("5");
+	});
+
+	test("a fresh import of a syntax error reports the path and a later fresh returns the fix", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "fresh-syntax.ts"), "export const v = ;\n");
+		const bad = await child.run('await use("./fresh-syntax.ts", { fresh: true })');
+		expect(bad.result.isError).toBe(true);
+		expect(bad.result.text).toContain("./fresh-syntax.ts");
+		writeFileSync(path.join(sessionDir, "fresh-syntax.ts"), "export const v = 3;\n");
+		const fixed = await child.run('return (await use("./fresh-syntax.ts", { fresh: true })).v');
+		expect(fixed.result.details.value).toBe("3");
+	});
+
+	test("fresh keeps `globalThis` and `_`", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "fresh-state.ts"), "export const v = 1;\n");
+		await child.run("globalThis.freshKept = 7;");
+		expect((await child.run("return 5;")).result.details.value).toBe("5");
+		const result = await child.run(
+			'await use("./fresh-state.ts", { fresh: true }); return [freshKept, _].join(",");',
+		);
+		expect(result.result.details.value).toBe('"7,5"');
+	});
+
+	test("a bare package inside a fresh graph is evaluated once in the child", async () => {
+		const child = createHarness();
+		const packageDir = path.join(sessionDir, "node_modules", "fresh-pkg");
+		mkdirSync(packageDir, { recursive: true });
+		writeFileSync(
+			path.join(packageDir, "package.json"),
+			JSON.stringify({ name: "fresh-pkg", version: "1.0.0", main: "index.js" }),
+		);
+		writeFileSync(
+			path.join(packageDir, "state.js"),
+			'import { appendFileSync } from "node:fs";\nimport path from "node:path";\nappendFileSync(path.join(import.meta.dir, "count.txt"), "x\\n");\nexport const n = 1;\n',
+		);
+		writeFileSync(
+			path.join(packageDir, "index.js"),
+			'import { n } from "./state.js";\nexport const value = n;\n',
+		);
+		writeFileSync(
+			path.join(sessionDir, "fresh-pkg-main.ts"),
+			'import { value as pkg } from "fresh-pkg";\nexport const value = pkg;\n',
+		);
+		expect(
+			(await child.run('return (await use("./fresh-pkg-main.ts", { fresh: true })).value')).result.details.value,
+		).toBe("1");
+		expect(
+			(await child.run('return (await use("./fresh-pkg-main.ts", { fresh: true })).value')).result.details.value,
+		).toBe("1");
+		// A plain read of the package's own file must not evaluate it again either.
+		expect((await child.run('await use("./node_modules/fresh-pkg/state.js"); return "ok"')).result.isError).toBe(false);
+		const count = readFileSync(path.join(packageDir, "count.txt"), "utf8").trim().split("\n").length;
+		expect(count).toBe(1);
+	});
+
+	test("fresh on a node builtin returns the builtin", async () => {
+		const child = createHarness();
+		const result = await child.run(
+			'const fs = await use("node:fs", { fresh: true }); return typeof fs.readFileSync',
+		);
+		expect(result.result.details.value).toBe('"function"');
+	});
+
+	test("fresh does not widen the import allowlist", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(path.dirname(sessionDir), "outside.ts"), "export const v = 1;\n");
+		const result = await child.run('await use("../outside.ts", { fresh: true })');
+		expect(result.result.isError).toBe(true);
+		expect(result.result.text).toContain("outside the session cwd");
+	});
+
+	test("a plain `use()` from a cell that returned without awaiting still completes", async () => {
+		const child = createHarness();
+		writeFileSync(
+			path.join(sessionDir, "fresh-slow.ts"),
+			'await new Promise((resolve) => setTimeout(resolve, 150));\nexport const v = 1;\n',
+		);
+		const started = await child.run(
+			'use("./fresh-slow.ts").then((m) => { globalThis.freshBg = "loaded " + m.v }); return "started"',
+		);
+		expect(started.result.isError).toBe(false);
+		expect(started.result.details.value).toBe('"started"');
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		const bg = await child.run("return globalThis.freshBg");
+		expect(bg.result.isError).toBe(false);
+		expect(bg.result.details.value).toBe('"loaded 1"');
+		// The import finished after its cell, and that is not an escaped failure.
+		expect(bg.metrics.captures).toEqual([]);
+		expect(bg.result.text).not.toContain("uncaughtException");
+	});
+
+	test("a plain `use()` called after the cell ended still returns the module", async () => {
+		const child = createHarness();
+		writeFileSync(path.join(sessionDir, "fresh-late.ts"), "export const v = 1;\n");
+		// The delay must outlast the cell: a 0 ms timer fires before the cell's signal is aborted.
+		const scheduled = await child.run(
+			'setTimeout(async () => { globalThis.freshLate = "ok " + (await use("./fresh-late.ts")).v }, 80); return "scheduled"',
+		);
+		expect(scheduled.result.isError).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		const late = await child.run("return globalThis.freshLate");
+		expect(late.result.isError).toBe(false);
+		expect(late.result.details.value).toBe('"ok 1"');
 	});
 });

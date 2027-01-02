@@ -137,6 +137,13 @@ test("description states the new limits", () => {
 		expect(description).toContain(needle);
 	}
 });
+test("description explains the fresh re-import", () => {
+	const description = createTsreplTool().description;
+	expect(description).toContain('await use("./m.ts", { fresh: true })');
+	expect(description).toContain("編集した後");
+	expect(description).toContain("編集前");
+});
+
 
 // What the model has to know about a cell that runs beside it: where it runs, what happens to a failure that
 // escapes it, what a lost child takes with it, and what a cutoff costs.

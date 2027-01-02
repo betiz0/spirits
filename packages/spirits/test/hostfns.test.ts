@@ -123,6 +123,49 @@ test("use allows dot-prefixed in-cwd path", async () => {
 	}
 });
 
+test("use fresh re-reads the edited module", async () => {
+	const dir = mkdtempSync(path.join(tmpdir(), "spirits-use-fresh-"));
+	try {
+		writeFileSync(path.join(dir, "m.ts"), "export const v = 1;\n");
+		const { repl, ctx } = newRepl(makeToolContext({ cwd: dir }));
+		const first = await repl.run({ code: 'return (await use("./m.ts", { fresh: true })).v' }, ctx);
+		expect(first.details.value).toBe("1");
+		writeFileSync(path.join(dir, "m.ts"), "export const v = 2;\n");
+		const second = await repl.run({ code: 'return (await use("./m.ts", { fresh: true })).v' }, ctx);
+		expect(second.details.value).toBe("2");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("use without fresh:true keeps the cached module", async () => {
+	const dir = mkdtempSync(path.join(tmpdir(), "spirits-use-cached-"));
+	try {
+		writeFileSync(path.join(dir, "m.ts"), "export const v = 1;\n");
+		const { repl, ctx } = newRepl(makeToolContext({ cwd: dir }));
+		await repl.run({ code: 'await use("./m.ts")' }, ctx);
+		writeFileSync(path.join(dir, "m.ts"), "export const v = 2;\n");
+		const plain = await repl.run({ code: 'return (await use("./m.ts")).v' }, ctx);
+		expect(plain.details.value).toBe("1");
+		const falsy = await repl.run({ code: 'return (await use("./m.ts", { fresh: false })).v' }, ctx);
+		expect(falsy.details.value).toBe("1");
+		const nonObject = await repl.run({ code: 'return (await use("./m.ts", "fresh")).v' }, ctx);
+		expect(nonObject.details.value).toBe("1");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("use node builtin with fresh returns the builtin", async () => {
+	const { repl, ctx } = newRepl();
+	const result = await repl.run(
+		{ code: 'const fs = await use("node:fs", { fresh: true }); return typeof fs.readFileSync' },
+		ctx,
+	);
+	expect(result.isError).toBe(false);
+	expect(result.details.value).toBe('"function"');
+});
+
 test("resolveImportTarget allows builtins and cwd paths", () => {
 	expect(resolveImportTarget("node:fs", "/tmp/work")).toBe("node:fs");
 	expect(resolveImportTarget("bun:ffi", "/tmp/work")).toBe("bun:ffi");

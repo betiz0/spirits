@@ -413,7 +413,7 @@ SPIRITS_DEV=1 bun packages/spirits/bin/spirits.ts
 
 - `await` の後に始まる同期ループは中断できない。timeout も効かず、プロセス全体が応答しなくなる。`reset` では回復できず、プロセスの再起動が必要。
 - 実行時エラーの行番号と抜粋は、TypeScript を JavaScript へ変換した後のコード基準。元の TS の行番号とは一致しない場合がある。
-- `use()` が許可するのは `node:` / `bun:` の組込と、セッション cwd 配下に収まる `./` / `../` の相対パスだけ。リモート URL と同梱依存(ベア指定子)は M1 では未対応。
+- `use()` が許可するのは `node:` / `bun:` の組込と、セッション cwd 配下に収まる `./` / `../` の相対パスだけ。リモート URL と同梱依存(ベア指定子)は M1 では未対応。`use(spec, { fresh: true })` は、cwd 相対の本体と相対 import の依存先を編集後の内容で読み直す。`node_modules` 配下のモジュールが import する先(`node_modules` 内を直接 `use()` で読む場合も含む)と読み込み後の動的 import は対象外で、通常の `use()` のキャッシュも置き換えない。`fresh` を繰り返すとモジュールインスタンスが残り、子プロセスのメモリが増える。
 
 ## The managed route (default) and the isolated route
 

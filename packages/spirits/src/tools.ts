@@ -29,6 +29,7 @@ export const TSREPL_DESCRIPTION = [
 	"- セルをまたいで残るのは `globalThis` への代入(`globalThis.x = ...` または宣言なしの `x = ...`)だけです。`const` / `let` / `function` / `class` はセル内に閉じます。",
 	"- 値は `return <式>` または `out(<式>)` で返します。文字列の出力には `print(...)` を使ってください(`console` は提供していません)。",
 	'- `await use("node:fs")` / `await use("bun:ffi")` の組込と、cwd 相対の `await use("./m.ts")` を import できます。`use()` は Promise を返すので `await` が要ります。それ以外は拒否されます。',
+	'- ファイルを編集した後は `await use("./m.ts", { fresh: true })` で読み直せます。`fresh` を付けない `use()` は編集前の結果を返します。',
 	// The names come from the same list the runtime error suggests from, so the description and the
 	// proposal cannot disagree about what a cell does not have.
 	`- セルに無いもの: ${MISSING_GLOBALS.map((entry) => `\`${entry.name}\``).join(" / ")}。代わりはそれぞれ \`await use("node:...")\` で、実行時エラーの提案にも同じ文が出ます。`,

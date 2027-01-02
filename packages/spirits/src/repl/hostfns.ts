@@ -9,6 +9,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { formatValue } from "./format.ts";
+import { importCwdModule } from "./fresh-import.ts";
 import { isRecord } from "./guards.ts";
 import { readExitCode, type ToolCallRecord } from "./metrics.ts";
 import type { HostFnCallable, HostFnEntry, HostFnScope } from "./registry.ts";
@@ -105,11 +106,15 @@ function useEntry(): HostFnEntry {
 		name: "use",
 		description: "Import a node:/bun: builtin or a cwd-relative module.",
 		create(scope: HostFnScope): HostFnCallable {
-			return async (specifier: unknown): Promise<unknown> => {
+			return async (specifier: unknown, options?: unknown): Promise<unknown> => {
 				const spec = String(specifier);
 				const target = resolveImportTarget(spec, scope.toolContext.cwd);
+				const fresh = isRecord(options) && options.fresh === true;
 				try {
-					return await import(target);
+					if (target.startsWith("node:") || target.startsWith("bun:")) {
+						return await import(target);
+					}
+					return await importCwdModule(target, fresh, scope.signal);
 				} catch (error) {
 					throw new Error(`use("${spec}") failed: ${errorMessage(error)}`);
 				}
