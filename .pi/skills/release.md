@@ -1,52 +1,119 @@
 ---
 name: release
-description: Prepare, publish, verify, and recover pi releases. Use for release preparation, local release smoke tests, publishing, and failed release CI or announcements.
+description: Prepare, publish, verify, and recover spirits releases. Use for choosing the next version, tagging, watching the release workflow, checking published assets, and failed releases.
 ---
 
-# Releasing pi
+# Releasing spirits
 
-Run repository commands from the repo root (two directories above this skill), unless instructed otherwise.
+Run commands from the repo root. A release is one annotated tag, `spirits-v<version>`, on a commit of
+`main`. Pushing the tag starts `.github/workflows/spirits-release.yml`, which tests, builds, and
+publishes the GitHub Release. There is no npm publish, no `CHANGELOG.md`, and no version bump commit:
+the version comes from the tag name, and the `version` fields in `package.json` are not used.
 
-**Lockstep versioning**: all packages share one version; every release updates all together. `patch` = fixes + additions, `minor` = breaking changes. No major releases.
+Release only when the user asks. Pushing the tag publishes to every user who runs `spirits update` or
+the installer.
 
-1. **Update CHANGELOGs**: ask the user whether they ran the `/cl` prompt on the latest commit on `main`. If not, they must run `/cl` first to audit and update each package's `[Unreleased]` section before releasing.
+`git tag` also lists `v*` tags. Those belong to upstream Pi; never create or use one here. Pass
+`-R betiz0/spirits` to every `gh` command, because this checkout also has an `upstream` remote.
 
-2. **Local smoke test**: build an unpublished release and smoke test from outside the repo (so it can't resolve workspace files):
-   ```bash
-   npm run release:local -- --out /tmp/pi-local-release --force
-   cd /tmp
+## 1. Choose the version
 
-   # Node package install smoke tests
-   /tmp/pi-local-release/node/pi --help
-   /tmp/pi-local-release/node/pi --version
-   /tmp/pi-local-release/node/pi --list-models
-   /tmp/pi-local-release/node/pi -p "Say exactly: ok"
-   /tmp/pi-local-release/node/pi
+```bash
+git fetch origin --tags
+git tag -l 'spirits-v*' --sort=-v:refname | head -3
+gh release list -R betiz0/spirits --limit 3
+```
 
-   # Bun binary smoke tests
-   /tmp/pi-local-release/bun/pi --help
-   /tmp/pi-local-release/bun/pi --version
-   /tmp/pi-local-release/bun/pi --list-models
-   /tmp/pi-local-release/bun/pi -p "Say exactly: ok"
-   /tmp/pi-local-release/bun/pi
-   ```
-   Verify both Node and Bun startup, model/account listing, interactive startup, and at least one real prompt with the intended default provider. The bare commands `/tmp/pi-local-release/node/pi` and `/tmp/pi-local-release/bun/pi` start interactive mode; run each in tmux, submit a prompt, and wait for the model reply before considering the interactive smoke test passed. Failures are release blockers unless the user explicitly accepts the risk.
+"Next patch" means the newest stable version with its last number plus one (`0.10.9` to `0.10.10`).
+Ask the user before raising the minor or major number. A version containing `-` (`0.11.0-rc.1`) is
+published as a prerelease, and the installer and `spirits update` skip it.
 
-   Load and follow [interactive-testing.md](interactive-testing.md) for the tmux workflow. Start each release binary from `/tmp`, not the repo root.
+## 2. Commit and push
 
-3. **Run the release script**:
-   ```bash
-   PI_ALLOW_LOCKFILE_CHANGE=1 npm_config_min_release_age=0 npm run release:patch    # fixes + additions
-   PI_ALLOW_LOCKFILE_CHANGE=1 npm_config_min_release_age=0 npm run release:minor    # breaking changes
-   ```
-   If the test suite already passed in `npm run release:local` and only fails from machine load, `PI_RELEASE_SKIP_TESTS=1` skips `./test.sh` in the release script; checks and the packed install check still run. Use it only with the user's approval.
+Follow the Git rules in `AGENTS.md`. If the working tree also holds other work, stage only the release
+content, and test that content by itself in a temporary clone: a green run of the mixed tree does not
+show that the commit works alone.
 
-   Use `npm_config_min_release_age=0` only for the release command. The repo's normal npm age gate can otherwise block the release lockfile refresh when the current workspace package version was published recently. Review any lockfile or install lock diffs the release creates before push.
+Before pushing, run every suite (type check, tests, installer, tmux runner):
 
-   The release script refreshes the Nix model catalog pin (`nix/model-catalog.json`) if stale, bumps all package versions, updates changelogs, regenerates release artifacts, runs `npm run check`, commits `Release vX.Y.Z`, tags `vX.Y.Z`, adds fresh `## [Unreleased]` changelog sections, commits `Add [Unreleased] section for next cycle`, then pushes `main` and the tag. Do not rerun the release script after a tag was pushed.
+```bash
+bash scripts/test-clean-env.sh
+```
 
-4. **CI verifies and announces the npm release**: pushing the `vX.Y.Z` tag triggers `.github/workflows/build-binaries.yml`. The `publish-npm` job uses npm trusted publishing through GitHub Actions OIDC with environment `npm-publish`; no local `npm publish`, `npm whoami`, OTP, or WebAuthn flow is required. After publishing, `announce-pi-dev-release` verifies every public workspace package resolves at the exact release version and that its npm tarball is available, then writes the verified release marker to R2. `pi.dev/api/latest-version` reads that marker; it must never announce a release from npm before this job succeeds.
+Do not run two test suites at once with the same `TMPDIR`. `tools.test.ts` counts directories in the
+shared temporary directory, so a concurrent run can make it fail. Give each run its own `TMPDIR`.
 
-5. **CI builds the Nix release**: the tag push also triggers `.github/workflows/nix.yml`, which builds the tagged flake on Linux and macOS and then fast-forwards the `stable` branch to the release commit. `nix run github:earendil-works/pi/stable` runs the latest release. If the Nix build fails, `stable` stays on the previous release; the tag cannot be fixed, so fix `main` and ship the fix in the next release.
+If the release changes the pinned host, complete
+[docs/spirits-host-upgrade.md](../../docs/spirits-host-upgrade.md) first. If it changes startup or the
+interactive UI, check the built launcher with [interactive-testing.md](interactive-testing.md).
 
-6. **If CI publish or announcement fails**: inspect the failed job. The publish helper is idempotent and skips package versions already present on npm; the announcement job rechecks availability before updating the R2 marker. Rerun the failed job or workflow after fixing CI or transient npm issues. Do not rerun `npm run release:patch` or `npm run release:minor` for the same version.
+```bash
+git push origin main
+```
+
+## 3. Wait for CI on that commit
+
+```bash
+sha=$(git rev-parse HEAD)
+gh run list -R betiz0/spirits --workflow "Spirits CI" --commit "$sha"
+gh run watch <run-id> -R betiz0/spirits --exit-status
+```
+
+Do not tag until CI passes. CI has a path filter, so a commit that only touches other files (most
+documentation, `openspec/`) starts no run. In that case, check that the newest commit that did start
+one passed.
+
+## 4. Tag and push the tag
+
+```bash
+version=<version>
+git tag -a "spirits-v$version" -m "spirits $version" "$sha"
+git push origin "spirits-v$version"
+```
+
+Push the one tag by name, never `git push --tags`.
+
+## 5. Watch the release workflow
+
+```bash
+gh run list -R betiz0/spirits --workflow "Spirits Release" --branch "spirits-v$version"
+gh run watch <run-id> -R betiz0/spirits --exit-status
+```
+
+The workflow runs the tests and type check, builds the managed inputs and the launcher, checks the
+version and checksums, installs the result into an isolated `HOME`, and updates the real `0.9.14`
+launcher to the new build. Creating the GitHub Release is its last step, so a failure before that
+step publishes nothing.
+
+## 6. Verify what was published
+
+```bash
+gh release view "spirits-v$version" -R betiz0/spirits
+dir=$(mktemp -d)
+gh release download "spirits-v$version" -R betiz0/spirits -D "$dir"
+(cd "$dir" && sha256sum -c ./*.sha256)
+grep '"version"' "$dir/spirits-managed-pi-manifest.json"
+```
+
+Check that:
+
+- the release is neither a draft nor, for a stable version, a prerelease, and a stable one is `Latest`;
+- it has 16 assets (8 files, each with a `.sha256`) and every checksum passes;
+- the manifest contains the new spirits version and the expected Pi version.
+
+The workflow writes only `Embedded Bun: <version>` as the release notes. To add a description, keep
+that line and run `gh release edit "spirits-v$version" -R betiz0/spirits --notes-file <file>`.
+
+Report the version, commit, release URL, and the results of these checks.
+
+## If something fails
+
+Read the failed step first: `gh run view <run-id> -R betiz0/spirits --log-failed`.
+
+- **Temporary failure (network, runner), nothing published:** `gh run rerun <run-id> -R betiz0/spirits --failed`.
+- **The code or workflow is wrong:** fix it on `main` and release the next patch version. A rerun uses
+  the tagged commit, so it cannot pick up the fix. Do not move or reuse a pushed tag.
+- **The release step failed partway:** look at the release before rerunning. `gh release create` fails
+  if the release already exists. Ask the user before deleting a release or a tag.
+- **A published release is broken:** release a fixed patch version. `spirits update` does not install an
+  older version on its own; to go back by hand, use the Rollback section of `docs/spirits-host-upgrade.md`.
