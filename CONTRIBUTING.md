@@ -32,6 +32,10 @@ cd packages/spirits && bun test
 
 All three must pass. `bun run check` does not rewrite files; formatting fixes come from `bun run fix`.
 
+`bun run check:fast` is a faster local type check for Bun 1.5.0 or newer. It runs the same Biome check and both projects through Bun's built-in checker and stops at the first failure, but it is not the source of truth: CI and releases keep running `bun run check` with `tsc`.
+
+When building the managed inputs locally, `--cache-dir <dir>` (or `--cache-dir=<dir>`) reuses a verified Pi npm tree and Bun tarball. Use a cache directory you control, keep it separate from `--out`, and do not attach its metadata to a release.
+
 CI runs with no spirits or pi variables in its environment, and a run started from a live spirits does
 not. `packages/spirits/test/preload.ts` pins the host identity, the agent directory, and the host's own
 knobs so both cases measure the same thing; `bash scripts/test-clean-env.sh` re-runs the suites with

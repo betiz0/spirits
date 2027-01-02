@@ -10,6 +10,7 @@
 		"check": "biome check --error-on-warnings . && bun run check:scripts && bun run check:spirits",
 		"check:scripts": "tsc -p tsconfig.scripts.json --noEmit",
 		"check:spirits": "cd packages/spirits && bun run check",
+		"check:fast": "bun scripts/check-fast.ts",
 		"fix": "biome check --write --error-on-warnings .",
 		"test": "cd packages/spirits && bun run test",
 		"prepare": "husky"

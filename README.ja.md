@@ -195,6 +195,7 @@ git clone https://github.com/betiz0/spirits.git
 cd spirits
 bun install --frozen-lockfile   # workspace は 1 つ、lock も bun.lock 1 本
 bun run check                   # biome + scripts の tsc + packages/spirits の tsc、書き換えはしない
+bun run check:fast              # 高速なローカル型検査(Bun >= 1.5.0)。正本の check は維持
 bun run fix                     # 書き換える側
 cd packages/spirits && bun test
 ```
@@ -214,7 +215,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-ホストの型は pin した `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の devDependencies から取るため、`tsc` は拡張をホストと同じ宣言に対して検査します。起動役のビルドは Pi のソースを必要としません (`bun scripts/build-managed-pi-inputs.ts --version <version> --out dist` のあと `bun scripts/build-binaries.ts --version <version> --inputs dist` を実行します)。通常の起動役はシェル入口＋JS で、移行用 Bootstrap だけをコンパイルします。
+ホストの型は pin した `@earendil-works/pi-coding-agent` と `@earendil-works/pi-tui` の devDependencies から取るため、`tsc` は拡張をホストと同じ宣言に対して検査します。起動役のビルドは Pi のソースを必要としません (`bun scripts/build-managed-pi-inputs.ts --version <version> --out dist` のあと `bun scripts/build-binaries.ts --version <version> --inputs dist` を実行します)。通常の起動役はシェル入口＋JS で、移行用 Bootstrap だけをコンパイルします。`build-managed-pi-inputs.ts` は `--cache-dir <dir>`(`--cache-dir=<dir>` も可)で、利用者が管理するローカル領域の検証済み Pi npm ツリーと Bun tarball を再利用できます。`--out` とは分離し、メタデータは配布物に含まれません。
 
 `SPIRITS_DEV=1` で、各セルの description・実行時間・結果種別を stderr に出力します。
 

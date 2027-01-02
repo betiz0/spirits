@@ -195,6 +195,7 @@ git clone https://github.com/betiz0/spirits.git
 cd spirits
 bun install --frozen-lockfile   # 一个 workspace，一个 bun.lock
 bun run check                   # biome + scripts 的 tsc + packages/spirits 的 tsc，不改写文件
+bun run check:fast              # 快速本地类型检查（Bun >= 1.5.0）；check 仍是正本
 bun run fix                     # 会改写文件的版本
 cd packages/spirits && bun test
 ```
@@ -214,7 +215,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-主机类型取自被钉住的 `@earendil-works/pi-coding-agent` 与 `@earendil-works/pi-tui` devDependencies，所以 `tsc` 是针对主机自带的声明检查扩展。构建启动器不需要 Pi 源码：先运行 `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`，再运行 `bun scripts/build-binaries.ts --version <version> --inputs dist`。普通启动器是 shell 加 JS，只有迁移 Bootstrap 会被编译。
+主机类型取自被钉住的 `@earendil-works/pi-coding-agent` 与 `@earendil-works/pi-tui` devDependencies，所以 `tsc` 是针对主机自带的声明检查扩展。构建启动器不需要 Pi 源码：先运行 `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`，再运行 `bun scripts/build-binaries.ts --version <version> --inputs dist`。普通启动器是 shell 加 JS，只有迁移 Bootstrap 会被编译。`build-managed-pi-inputs.ts` 还接受 `--cache-dir <dir>`（或 `--cache-dir=<dir>`），从你控制的本地目录复用已验证的 Pi npm 树和 Bun tarball；它必须与 `--out` 分离，其元数据不会写入发行物。
 
 设置 `SPIRITS_DEV=1` 可将每个单元格的 description、耗时和结果类型输出到 stderr。
 

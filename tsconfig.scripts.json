@@ -29,6 +29,7 @@
 		"scripts/build-binaries.ts",
 		"scripts/build-managed-pi-inputs.ts",
 		"scripts/check-managed-pi-bundle-version.ts",
+		"scripts/check-fast.ts",
 		"scripts/free-port.ts",
 		"scripts/serve-static.ts",
 		"scripts/managed-pi-compat/**/*.ts"

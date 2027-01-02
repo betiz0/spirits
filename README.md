@@ -201,6 +201,7 @@ git clone https://github.com/betiz0/spirits.git
 cd spirits
 bun install --frozen-lockfile   # one workspace, one bun.lock
 bun run check                   # biome + scripts tsc + packages/spirits tsc, never rewrites
+bun run check:fast              # fast local type check (Bun >= 1.5.0); check stays canonical
 bun run fix                     # the rewriting variant
 cd packages/spirits && bun test
 ```
@@ -220,7 +221,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-The host types come from the pinned `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` devDependencies, so `tsc` checks the extension against the same declarations the host ships. Building the launcher needs no Pi sources: first run `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`, then `bun scripts/build-binaries.ts --version <version> --inputs dist`. The normal entry is shell plus JS; only the migration Bootstrap is compiled.
+The host types come from the pinned `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` devDependencies, so `tsc` checks the extension against the same declarations the host ships. Building the launcher needs no Pi sources: first run `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`, then `bun scripts/build-binaries.ts --version <version> --inputs dist`. The normal entry is shell plus JS; only the migration Bootstrap is compiled. `build-managed-pi-inputs.ts` also accepts `--cache-dir <dir>` (or `--cache-dir=<dir>`) to reuse a verified Pi npm tree and Bun tarball from a local directory you control; keep it separate from `--out`, and its metadata is never written to the distribution.
 
 Set `SPIRITS_DEV=1` to log each cell's description, duration, and result kind to stderr.
 

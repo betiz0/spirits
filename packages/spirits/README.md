@@ -381,10 +381,14 @@ SPIRITS_MANAGED_PI_MANIFEST_URL=file:///tmp/managed/spirits-managed-pi-manifest.
 ### 検証
 
 ```sh
+# リポジトリルートから
+bun run check:fast  # 高速なローカル型検査（Bun >= 1.5.0）。正本の check は維持
 cd packages/spirits
 bun test          # 全テスト
 bun run check     # tsc --noEmit(pi の型は devDependencies の公式パッケージで解決)
 ```
+
+`check:fast` は Bun 1.5.0 以上でのみ使え、Biome と 2 プロジェクトの型検査を最初の失敗で止めて実行します。CI とリリースは従来どおり `tsc` を使う `bun run check` を実行します。
 
 リポジトリルートからのインストーラ検証:
 
@@ -394,6 +398,8 @@ sh scripts/install.test.sh
 bun scripts/build-managed-pi-inputs.ts --version 0.0.0 --out /tmp/managed
 bun scripts/build-binaries.ts --version 0.0.0 --inputs /tmp/managed
 ```
+
+`build-managed-pi-inputs.ts` に `--cache-dir <dir>`(`--cache-dir=<dir>` も可)を渡すと、利用者が管理するローカル領域の検証済み Pi npm ツリーと Bun tarball を再利用します。`--out` とは分離し、キャッシュのメタデータは配布物に含まれません。
 
 ### 開発時ログ
 

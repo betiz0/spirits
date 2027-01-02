@@ -197,6 +197,7 @@ git clone https://github.com/betiz0/spirits.git
 cd spirits
 bun install --frozen-lockfile   # ein Workspace, eine bun.lock
 bun run check                   # biome + tsc für scripts + tsc für packages/spirits, ohne Umschreiben
+bun run check:fast              # schnelle lokale Typprüfung (Bun >= 1.5.0); check bleibt maßgeblich
 bun run fix                     # die schreibende Variante
 cd packages/spirits && bun test
 ```
@@ -216,7 +217,7 @@ bun packages/spirits/bin/spirits.ts managed-pi install
 SPIRITS_MANAGED_PI_MANIFEST_URL=http://host/manifest.json bun packages/spirits/bin/spirits.ts -- --version
 ```
 
-Die Host-Typen kommen aus den angepinnten devDependencies `@earendil-works/pi-coding-agent` und `@earendil-works/pi-tui`; `tsc` prüft die Erweiterung gegen dieselben Deklarationen, die der Host mitliefert. Der Launcher-Bau braucht keinen Pi-Quellcode: zuerst `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`, dann `bun scripts/build-binaries.ts --version <version> --inputs dist`. Der normale Einstieg ist Shell plus JS; nur der Migrations-Bootstrap wird kompiliert.
+Die Host-Typen kommen aus den angepinnten devDependencies `@earendil-works/pi-coding-agent` und `@earendil-works/pi-tui`; `tsc` prüft die Erweiterung gegen dieselben Deklarationen, die der Host mitliefert. Der Launcher-Bau braucht keinen Pi-Quellcode: zuerst `bun scripts/build-managed-pi-inputs.ts --version <version> --out dist`, dann `bun scripts/build-binaries.ts --version <version> --inputs dist`. Der normale Einstieg ist Shell plus JS; nur der Migrations-Bootstrap wird kompiliert. `build-managed-pi-inputs.ts` akzeptiert außerdem `--cache-dir <dir>` (oder `--cache-dir=<dir>`), um einen verifizierten Pi-npm-Baum und ein Bun-Tarball aus einem lokal kontrollierten Verzeichnis wiederzuverwenden; es muss von `--out` getrennt liegen, und seine Metadaten landen nie in der Distribution.
 
 Mit `SPIRITS_DEV=1` werden Beschreibung, Dauer und Ergebnisart jeder Zelle auf stderr protokolliert.
 

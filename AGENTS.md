@@ -49,6 +49,7 @@ source tree exists.
 ## Commands
 
 - After code changes (not docs): `bun run check` from the repo root (full output, no tail). It runs biome, `tsc -p tsconfig.scripts.json`, and the package type check **without rewriting files**. Fix everything it reports before committing. It does not run tests.
+- Local fast type check: `bun run check:fast` (Bun 1.5.0 or newer). It runs the same Biome check and both projects through Bun's built-in checker and stops at the first failure. The canonical `bun run check` (Biome + `tsc`) stays the source of truth and is what CI and releases run; `check:fast` never replaces it.
 - Rewriting/formatting is `bun run fix`, never a `check` variant.
 - Tests: `cd packages/spirits && bun test`. A single file: `cd packages/spirits && bun test test/name.test.ts`.
 - CI has no `PI_*`/`SPIRITS_*` variables and a live spirits session does. `packages/spirits/test/preload.ts` pins the host identity, agent dir, and host knobs for every run; reproduce CI with `bash scripts/test-clean-env.sh` before believing a green suite or after a red CI job.
@@ -58,6 +59,7 @@ source tree exists.
 - Product builds and verification:
   - Launcher: `bun scripts/build-binaries.ts --version <ver>`
   - Extension bundle and manifest: `bun scripts/build-managed-pi-inputs.ts --version <ver> --out dist`
+  - Managed inputs with a trusted local cache: add `--cache-dir <dir>` (or `--cache-dir=<dir>`). The cache is for a local directory you control, must not overlap `--out`, and its metadata is never written to the distribution.
   - Compatibility runner (official mode is the default; it measures the pinned host):
     `bun scripts/managed-pi-compat/run.ts --inputs dist --artifact-root <dir> --commit HEAD --out <file>`
   - Installer shell suite: the shell test beside `scripts/install.sh` (97 assertions)

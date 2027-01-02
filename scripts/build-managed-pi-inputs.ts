@@ -30,9 +30,9 @@
  *   bun scripts/build-managed-pi-inputs.ts --version 0.1.0 [--out dist]
  */
 
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import {
 	MANAGED_PI_BUN_ASSET_NAME,
 	MANAGED_PI_EXTENSION_ASSET_NAME,
@@ -88,6 +88,545 @@ const PI_NPM_LOCKFILE_NAME = ".package-lock.json";
 const PI_NPM_TAR_NAME = "pi-node-modules.tar";
 /** Pin the gzip compression level; the environment's GZIP variable is also cleared at the call site. */
 const PI_GZIP_LEVEL = "-6";
+/** The tar options that are fixed for every build, independent of the temporary paths. */
+const PI_TAR_FIXED_OPTIONS: readonly string[] = [
+	`--format=${PI_TAR_FORMAT}`,
+	`--sort=${PI_TAR_SORT}`,
+	`--mtime=${PI_TAR_MTIME}`,
+	`--owner=${PI_TAR_OWNER}`,
+	`--group=${PI_TAR_GROUP}`,
+	"--numeric-owner",
+	`--mode=${PI_TAR_MODE}`,
+	"--no-acls",
+	"--no-xattrs",
+];
+
+// ---------------------------------------------------------------------------
+// Build input cache
+// ---------------------------------------------------------------------------
+
+/** Bumped when the metadata shape or the key inputs change. */
+const CACHE_FORMAT_VERSION = 1;
+/** The metadata file stored beside a cached artifact. */
+const CACHE_METADATA_NAME = "cache-metadata.json";
+/** Prefix of the unique temporary files written before an atomic rename. */
+const CACHE_TEMP_PREFIX = ".spirits-cache-";
+/** Cache subdirectories, one per artifact kind. */
+const CACHE_PI_SUBDIR = "pi";
+const CACHE_BUN_SUBDIR = "bun";
+/** npm configuration keys that change the installed dependency tree. */
+const NPM_CONFIG_KEYS = [
+	"install-strategy",
+	"bin-links",
+	"legacy-peer-deps",
+	"install-links",
+	"omit",
+	"include",
+	"os",
+	"cpu",
+	"libc",
+] as const;
+
+/** Inputs that identify a cached Pi npm tree. */
+export interface PiCacheInputs {
+	kind: "pi";
+	formatVersion: number;
+	scriptSha256: string;
+	piVersion: string;
+	hostPackageName: string;
+	installerPackageJsonSha256: string;
+	installerPackageLockSha256: string;
+	platform: string;
+	bunVersion: string;
+	npmVersion: string;
+	tarVersion: string;
+	gzipVersion: string;
+	npmCiArgs: string[];
+	npmConfig: Record<string, string>;
+	tarOptions: string[];
+	gzipLevel: string;
+}
+
+/** Inputs that identify a cached Bun tarball. */
+export interface BunCacheInputs {
+	kind: "bun";
+	formatVersion: number;
+	scriptSha256: string;
+	bunVersion: string;
+	bunNpmPackage: string;
+	registryUrl: string;
+}
+
+/** Inputs that identify one cached artifact. */
+export type CacheInputs = PiCacheInputs | BunCacheInputs;
+
+/** Metadata stored beside a cached artifact. */
+export interface CacheMetadata {
+	formatVersion: number;
+	kind: CacheInputs["kind"];
+	key: string;
+	inputs: CacheInputs;
+	assetName: string;
+	size: number;
+	sha256: string;
+	overlayPackageJson?: string;
+	overlaySha256?: string;
+}
+
+/** A verified cache hit. */
+export interface CacheHit {
+	bytes: Uint8Array;
+	sha256: string;
+	/** The host package.json text, present only for a Pi hit. */
+	overlayPackageJson?: string;
+}
+
+/** The subset of `Stats` the trust check reads, so it can be tested without the filesystem. */
+export interface TrustStat {
+	uid: number;
+	mode: number;
+	isSymbolicLink(): boolean;
+	isFile?(): boolean;
+	isDirectory?(): boolean;
+}
+
+function warn(message: string): void {
+	console.warn(`cache: ${message}`);
+}
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** Whether an entry is owned by the runner, is not a symlink, and is not group/other writable. */
+export function isTrustedEntry(entry: TrustStat, uid: number, kind: "file" | "directory"): boolean {
+	if (entry.isSymbolicLink()) return false;
+	if (entry.uid !== uid) return false;
+	if ((entry.mode & 0o022) !== 0) return false;
+	if (kind === "file" && entry.isFile !== undefined && !entry.isFile()) return false;
+	if (kind === "directory" && entry.isDirectory !== undefined && !entry.isDirectory()) return false;
+	return true;
+}
+
+/** Whether `child` is `parent` itself or lies below it, using `path.relative` so `/` is a parent. */
+function isSameOrNested(parent: string, child: string): boolean {
+	const rel = relative(parent, child);
+	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+/** The maximum number of symlinks followed before a path is rejected as a cycle. */
+const MAX_SYMLINK_HOPS = 40;
+
+/**
+ * Resolve every symlink in `path`, including a link whose target does not exist yet.
+ *
+ * `realpath` fails on a dangling link, which would hide a link that points into the output directory.
+ * Walking the components with `lstat` and `readlink` follows such a link anyway and appends whatever
+ * is missing literally. A cycle is rejected: the caller must stop before fetching or writing anything.
+ */
+async function resolvePathFollowingLinks(path: string): Promise<string> {
+	const absolute = resolve(path);
+	let resolved = parse(absolute).root;
+	const pending = absolute
+		.slice(resolved.length)
+		.split(sep)
+		.filter((part) => part.length > 0);
+	let hops = 0;
+	while (pending.length > 0) {
+		const component = pending.shift() as string;
+		// A link target is queued as components instead of being resolved up front: `resolve` would
+		// collapse `..` lexically, before the link it follows has been resolved. `..` therefore moves to
+		// the parent of the path resolved so far, which is what the filesystem does.
+		if (component === ".") continue;
+		if (component === "..") {
+			resolved = dirname(resolved);
+			continue;
+		}
+		const next = join(resolved, component);
+		const stats = await lstatOrNull(next);
+		if (stats === null || !stats.isSymbolicLink()) {
+			resolved = next;
+			continue;
+		}
+		if (++hops > MAX_SYMLINK_HOPS) throw new Error(`too many symbolic links while resolving ${path}`);
+		const target = await readlink(next);
+		// `resolved` is already the link's directory, so a relative target only needs its components.
+		if (isAbsolute(target)) resolved = parse(target).root;
+		pending.unshift(...target.split(sep).filter((part) => part.length > 0));
+	}
+	return resolved;
+}
+
+/** Whether a URL carries credentials. Such a URL is never a cache input. */
+function hasCredentials(url: string): boolean {
+	try {
+		const parsed = new URL(url);
+		return parsed.username.length > 0 || parsed.password.length > 0;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Reject a cache directory that is the same as or nested with the output directory.
+ *
+ * Both the normalized paths and the fully resolved paths are compared. Resolving follows a symlink
+ * whose target is missing too, so a link that points into the output directory is caught before
+ * anything is fetched or written, and a cycle is rejected outright.
+ */
+export async function assertCacheSeparateFromOutput(cacheDir: string, outDir: string): Promise<void> {
+	const normalizedCache = resolve(cacheDir);
+	const normalizedOut = resolve(outDir);
+	const [realCache, realOut] = await Promise.all([
+		resolvePathFollowingLinks(normalizedCache),
+		resolvePathFollowingLinks(normalizedOut),
+	]);
+	for (const [a, b] of [
+		[normalizedCache, normalizedOut],
+		[realCache, realOut],
+	] as const) {
+		if (isSameOrNested(a, b) || isSameOrNested(b, a)) {
+			throw new Error(`--cache-dir (${cacheDir}) must not be the same as or inside --out (${outDir}).`);
+		}
+	}
+}
+
+/** SHA256 of the build script itself, so a changed implementation invalidates every entry. */
+let cachedScriptSha256: string | undefined;
+async function scriptSha256(): Promise<string> {
+	if (cachedScriptSha256 === undefined) {
+		cachedScriptSha256 = sha256Hex(await readFile(new URL(import.meta.url)));
+	}
+	return cachedScriptSha256;
+}
+
+/** The cache key: SHA256 of the serialized inputs, whose key order is fixed by construction. */
+export function computeCacheKey(inputs: CacheInputs): string {
+	return sha256Hex(JSON.stringify(inputs));
+}
+
+async function commandOutput(command: string, args: readonly string[], cwd?: string): Promise<string | undefined> {
+	try {
+		const process = Bun.spawnSync({ cmd: [command, ...args], cwd, stdout: "pipe", stderr: "pipe" });
+		if (process.exitCode !== 0) return undefined;
+		return process.stdout.toString().trim();
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The npm configuration keys that change the installed tree. `undefined` means it could not be read.
+ *
+ * The queries run in the directory `npm ci` will use, so a project-level `.npmrc` that changes the
+ * installed tree is part of the key instead of being invisible to it.
+ */
+async function readNpmConfig(npm: string, cwd: string): Promise<Record<string, string> | undefined> {
+	const config: Record<string, string> = {};
+	for (const key of NPM_CONFIG_KEYS) {
+		const value = await commandOutput(npm, ["config", "get", key], cwd);
+		if (value === undefined) return undefined;
+		config[key] = value;
+	}
+	return config;
+}
+
+/**
+ * The Pi cache inputs, or `undefined` when a tool version or the effective npm config cannot be read.
+ *
+ * `cwd` is the directory `npm ci` installs into. The tool queries run there so the version and the
+ * effective config are the ones the generation step sees.
+ *
+ * The tool queries are separate from the generation step: a failure here only means the Pi cache is
+ * skipped, never that the build fails.
+ */
+export async function buildPiCacheInputs(options: {
+	version: string;
+	installerPackageJson: string;
+	installerPackageLock: string;
+	npm: string;
+	cwd: string;
+}): Promise<PiCacheInputs | undefined> {
+	const [npmVersion, tarVersion, gzipVersion, npmConfig] = await Promise.all([
+		commandOutput(options.npm, ["--version"], options.cwd),
+		commandOutput("tar", ["--version"], options.cwd),
+		commandOutput("gzip", ["--version"], options.cwd),
+		readNpmConfig(options.npm, options.cwd),
+	]);
+	if (npmVersion === undefined || tarVersion === undefined || gzipVersion === undefined || npmConfig === undefined) {
+		return undefined;
+	}
+	return {
+		kind: "pi",
+		formatVersion: CACHE_FORMAT_VERSION,
+		scriptSha256: await scriptSha256(),
+		piVersion: options.version,
+		hostPackageName: hostDescriptor().packageName,
+		installerPackageJsonSha256: sha256Hex(options.installerPackageJson),
+		installerPackageLockSha256: sha256Hex(options.installerPackageLock),
+		platform: `${process.platform}-${process.arch}`,
+		bunVersion: Bun.version,
+		npmVersion,
+		tarVersion,
+		gzipVersion,
+		npmCiArgs: [...NPM_CI_ARGS],
+		npmConfig,
+		tarOptions: [...PI_TAR_FIXED_OPTIONS],
+		gzipLevel: PI_GZIP_LEVEL,
+	};
+}
+
+/** The Bun cache inputs. The registry URL is normalized so a trailing slash does not change the key. */
+export async function buildBunCacheInputs(options: { registryBaseUrl?: string }): Promise<BunCacheInputs> {
+	const registry = (options.registryBaseUrl ?? NPM_REGISTRY_BASE_URL).replace(/\/+$/u, "");
+	return {
+		kind: "bun",
+		formatVersion: CACHE_FORMAT_VERSION,
+		scriptSha256: await scriptSha256(),
+		bunVersion: PINNED_PI.bunVersion,
+		bunNpmPackage: PINNED_PI.bunNpmPackage,
+		registryUrl: registry,
+	};
+}
+
+function isCacheMetadata(value: unknown): value is CacheMetadata {
+	if (typeof value !== "object" || value === null) return false;
+	const metadata = value as Partial<CacheMetadata>;
+	return (
+		typeof metadata.formatVersion === "number" &&
+		(metadata.kind === "pi" || metadata.kind === "bun") &&
+		typeof metadata.key === "string" &&
+		typeof metadata.assetName === "string" &&
+		typeof metadata.size === "number" &&
+		typeof metadata.sha256 === "string" &&
+		typeof metadata.inputs === "object" &&
+		metadata.inputs !== null
+	);
+}
+
+function validateOverlay(metadata: CacheMetadata, inputs: PiCacheInputs): string | undefined {
+	const text = metadata.overlayPackageJson;
+	if (typeof text !== "string" || typeof metadata.overlaySha256 !== "string") return undefined;
+	if (sha256Hex(text) !== metadata.overlaySha256) return undefined;
+	try {
+		const parsed = JSON.parse(text) as { name?: unknown; version?: unknown };
+		if (parsed.name !== inputs.hostPackageName) return undefined;
+		if (parsed.version !== inputs.piVersion) return undefined;
+	} catch {
+		return undefined;
+	}
+	return text;
+}
+
+async function lstatOrNull(path: string) {
+	try {
+		return await lstat(path);
+	} catch {
+		return null;
+	}
+}
+
+/** Read a file, distinguishing a plain miss (`ENOENT`) from any other read failure. */
+type FileRead = { ok: true; bytes: Uint8Array } | { ok: false; missing: boolean; message: string };
+async function readFileResult(path: string): Promise<FileRead> {
+	try {
+		return { ok: true, bytes: await readFile(path) };
+	} catch (error) {
+		return { ok: false, missing: (error as { code?: unknown }).code === "ENOENT", message: errorMessage(error) };
+	}
+}
+
+/** Whether the cache root and each named directory below it are trusted. Missing levels are fine. */
+async function isTrustedCachePath(cacheDir: string, segments: readonly string[], uid: number): Promise<boolean> {
+	const root = await lstatOrNull(cacheDir);
+	if (root !== null && !isTrustedEntry(root, uid, "directory")) return false;
+	let current = cacheDir;
+	for (const segment of segments) {
+		current = join(current, segment);
+		const stats = await lstatOrNull(current);
+		if (stats === null) return true;
+		if (!isTrustedEntry(stats, uid, "directory")) return false;
+	}
+	return true;
+}
+
+/**
+ * Ensure the cache root and each named directory below it exist and are trusted.
+ *
+ * Levels are checked one at a time from the root, and only a missing level is created (0700) and then
+ * checked again. An existing level that is a symlink, group/other writable, or foreign-owned stops the
+ * walk, so nothing is created through a link and no untrusted directory is written into.
+ */
+async function ensureTrustedDirectory(root: string, segments: readonly string[], uid: number): Promise<boolean> {
+	let current = root;
+	for (let index = -1; index < segments.length; index++) {
+		if (index >= 0) current = join(current, segments[index]);
+		let stats = await lstatOrNull(current);
+		if (stats === null) {
+			try {
+				// The root may sit under missing parents, so create those too (0700). Below the root a
+				// missing level is created one at a time, so an existing untrusted level still stops the walk.
+				await mkdir(current, { mode: 0o700, recursive: index < 0 });
+			} catch (error) {
+				// A concurrent build may have created the level first; that is not a failure.
+				if ((error as { code?: unknown }).code !== "EEXIST") {
+					warn(`could not create ${current}: ${errorMessage(error)}`);
+					return false;
+				}
+			}
+			stats = await lstatOrNull(current);
+			if (stats === null) return false;
+		}
+		if (!isTrustedEntry(stats, uid, "directory")) return false;
+	}
+	return true;
+}
+
+function cacheKindDir(kind: CacheInputs["kind"]): string {
+	return kind === "pi" ? CACHE_PI_SUBDIR : CACHE_BUN_SUBDIR;
+}
+
+/**
+ * Read and verify a cached artifact.
+ *
+ * Returns `undefined` for a miss, a corrupt entry, an untrusted entry, or a key mismatch. A warning is
+ * printed for the cases that are not a plain miss. The returned bytes are the verified bytes; the
+ * caller writes them without reopening the file.
+ */
+export async function readCacheEntry(
+	cacheDir: string,
+	inputs: CacheInputs,
+	assetName: string,
+): Promise<CacheHit | undefined> {
+	const uid = process.getuid?.() ?? 0;
+	const key = computeCacheKey(inputs);
+	const kindDir = cacheKindDir(inputs.kind);
+	const entryDir = join(resolve(cacheDir), kindDir, key);
+	if (!(await isTrustedCachePath(resolve(cacheDir), [kindDir, key], uid))) {
+		warn(`refusing untrusted cache entry ${entryDir}; generating normally`);
+		return undefined;
+	}
+	const metadataPath = join(entryDir, CACHE_METADATA_NAME);
+	const metadataStats = await lstatOrNull(metadataPath);
+	if (metadataStats === null) return undefined;
+	if (!isTrustedEntry(metadataStats, uid, "file")) {
+		warn(`ignoring untrusted cache metadata ${metadataPath}`);
+		return undefined;
+	}
+	const metadataRead = await readFileResult(metadataPath);
+	if (!metadataRead.ok) {
+		if (!metadataRead.missing) warn(`could not read cache metadata ${metadataPath}: ${metadataRead.message}`);
+		return undefined;
+	}
+	const metadataText = metadataRead.bytes;
+	let metadata: unknown;
+	try {
+		metadata = JSON.parse(metadataText.toString());
+	} catch (error) {
+		warn(`ignoring unreadable metadata in ${entryDir}: ${errorMessage(error)}`);
+		return undefined;
+	}
+	if (!isCacheMetadata(metadata)) {
+		warn(`ignoring malformed metadata in ${entryDir}`);
+		return undefined;
+	}
+	if (
+		metadata.key !== key ||
+		metadata.formatVersion !== CACHE_FORMAT_VERSION ||
+		metadata.kind !== inputs.kind ||
+		JSON.stringify(metadata.inputs) !== JSON.stringify(inputs)
+	) {
+		warn(`ignoring stale cache entry ${entryDir}`);
+		return undefined;
+	}
+	if (metadata.assetName !== assetName) {
+		warn(`ignoring cache entry ${entryDir} with unexpected asset name`);
+		return undefined;
+	}
+	const assetPath = join(entryDir, assetName);
+	const assetStats = await lstatOrNull(assetPath);
+	if (assetStats === null) {
+		warn(`ignoring missing cache asset ${assetPath}`);
+		return undefined;
+	}
+	if (!isTrustedEntry(assetStats, uid, "file")) {
+		warn(`ignoring untrusted cache asset ${assetPath}`);
+		return undefined;
+	}
+	const assetRead = await readFileResult(assetPath);
+	if (!assetRead.ok) {
+		warn(`ignoring unreadable cache asset ${assetPath}: ${assetRead.message}`);
+		return undefined;
+	}
+	const bytes = assetRead.bytes;
+	if (bytes.byteLength !== metadata.size || sha256Hex(bytes) !== metadata.sha256) {
+		warn(`ignoring corrupt cache asset ${assetPath}`);
+		return undefined;
+	}
+	if (inputs.kind === "pi") {
+		const overlay = validateOverlay(metadata, inputs);
+		if (overlay === undefined) {
+			warn(`ignoring cache entry ${entryDir} with an invalid overlay package.json`);
+			return undefined;
+		}
+		return { bytes, sha256: metadata.sha256, overlayPackageJson: overlay };
+	}
+	return { bytes, sha256: metadata.sha256 };
+}
+
+/**
+ * Save a verified artifact and its metadata.
+ *
+ * The asset is written to a unique temporary file and renamed into place, then the metadata is written
+ * and renamed last, so a reader never sees a half-written pair. Only this run's temporary files are
+ * removed. A failure is a warning: the generated output stays valid.
+ */
+export async function writeCacheEntry(
+	cacheDir: string,
+	inputs: CacheInputs,
+	assetName: string,
+	bytes: Uint8Array,
+	overlay?: { packageJson: string; sha256: string },
+): Promise<void> {
+	const uid = process.getuid?.() ?? 0;
+	const key = computeCacheKey(inputs);
+	const kindDir = cacheKindDir(inputs.kind);
+	const root = resolve(cacheDir);
+	const entryDir = join(root, kindDir, key);
+	if (!(await ensureTrustedDirectory(root, [kindDir, key], uid))) {
+		warn(`refusing to write untrusted cache entry ${entryDir}; not caching`);
+		return;
+	}
+	for (const existing of [join(entryDir, assetName), join(entryDir, CACHE_METADATA_NAME)]) {
+		const stats = await lstatOrNull(existing);
+		if (stats !== null && !isTrustedEntry(stats, uid, "file")) {
+			warn(`refusing to update untrusted cache file ${existing}`);
+			return;
+		}
+	}
+	const metadata: CacheMetadata = {
+		formatVersion: CACHE_FORMAT_VERSION,
+		kind: inputs.kind,
+		key,
+		inputs,
+		assetName,
+		size: bytes.byteLength,
+		sha256: sha256Hex(bytes),
+		...(overlay === undefined ? {} : { overlayPackageJson: overlay.packageJson, overlaySha256: overlay.sha256 }),
+	};
+	const tempAsset = join(entryDir, `${CACHE_TEMP_PREFIX}${crypto.randomUUID()}-${assetName}`);
+	const tempMetadata = join(entryDir, `${CACHE_TEMP_PREFIX}${crypto.randomUUID()}-${CACHE_METADATA_NAME}`);
+	try {
+		await writeFile(tempAsset, bytes, { mode: 0o600 });
+		await rename(tempAsset, join(entryDir, assetName));
+		await writeFile(tempMetadata, `${JSON.stringify(metadata, null, "\t")}\n`, { mode: 0o600 });
+		await rename(tempMetadata, join(entryDir, CACHE_METADATA_NAME));
+	} catch (error) {
+		warn(`could not save ${entryDir}: ${errorMessage(error)}; keeping generated output`);
+		await rm(tempAsset, { force: true }).catch(() => {});
+		await rm(tempMetadata, { force: true }).catch(() => {});
+	}
+}
 
 /**
  * Revision suffix of the identity overlay version. The overlay is generated from the npm package's
@@ -164,6 +703,8 @@ export interface BuildPiNpmArtifactOptions {
 	npm?: string;
 	/** Directory to assemble in. A temporary one when absent. */
 	workDir?: string;
+	/** Trusted local cache directory. Absent means no cache I/O. */
+	cacheDir?: string;
 }
 
 /**
@@ -188,6 +729,29 @@ export async function buildPiNpmArtifact(options: BuildPiNpmArtifactOptions): Pr
 		await writeFile(join(work, "package.json"), packageJson);
 		await writeFile(join(work, "package-lock.json"), packageLock);
 		const npm = options.npm ?? "npm";
+		const cacheDir = options.cacheDir === undefined ? undefined : resolve(options.cacheDir);
+		const cacheInputs =
+			cacheDir === undefined || hasCredentials(baseUrl)
+				? undefined
+				: await buildPiCacheInputs({
+						version: options.version,
+						installerPackageJson: packageJson,
+						installerPackageLock: packageLock,
+						npm,
+						cwd: work,
+					});
+		if (cacheDir !== undefined && cacheInputs === undefined) {
+			warn("could not determine Pi cache inputs; generating normally");
+		}
+		if (cacheDir !== undefined && cacheInputs !== undefined) {
+			const hit = await readCacheEntry(cacheDir, cacheInputs, MANAGED_PI_PI_ASSET_NAME);
+			if (hit !== undefined && hit.overlayPackageJson !== undefined) {
+				const tarballPath = join(outDir, MANAGED_PI_PI_ASSET_NAME);
+				await writeFile(tarballPath, hit.bytes);
+				await writeSha256Sidecar(tarballPath, hit.sha256);
+				return { tarballPath, sha256: hit.sha256, packageJson: hit.overlayPackageJson };
+			}
+		}
 		const installed = Bun.spawnSync({
 			cmd: [npm, ...NPM_CI_ARGS],
 			cwd: work,
@@ -215,23 +779,7 @@ export async function buildPiNpmArtifact(options: BuildPiNpmArtifactOptions): Pr
 		const uncompressedPath = join(outDir, PI_NPM_TAR_NAME);
 		try {
 			const tar = Bun.spawnSync({
-				cmd: [
-					"tar",
-					`--format=${PI_TAR_FORMAT}`,
-					`--sort=${PI_TAR_SORT}`,
-					`--mtime=${PI_TAR_MTIME}`,
-					`--owner=${PI_TAR_OWNER}`,
-					`--group=${PI_TAR_GROUP}`,
-					"--numeric-owner",
-					`--mode=${PI_TAR_MODE}`,
-					"--no-acls",
-					"--no-xattrs",
-					"-cf",
-					uncompressedPath,
-					"-C",
-					staging,
-					"pi",
-				],
+				cmd: ["tar", ...PI_TAR_FIXED_OPTIONS, "-cf", uncompressedPath, "-C", staging, "pi"],
 				stdout: "pipe",
 				stderr: "pipe",
 				env: { ...process.env, LC_ALL: "C", TAR_OPTIONS: undefined },
@@ -255,6 +803,12 @@ export async function buildPiNpmArtifact(options: BuildPiNpmArtifactOptions): Pr
 		}
 		const sha256 = sha256Hex(await readFile(tarballPath));
 		await writeSha256Sidecar(tarballPath, sha256);
+		if (cacheDir !== undefined && cacheInputs !== undefined) {
+			await writeCacheEntry(cacheDir, cacheInputs, MANAGED_PI_PI_ASSET_NAME, await readFile(tarballPath), {
+				packageJson: npmPackageJson,
+				sha256: sha256Hex(npmPackageJson),
+			});
+		}
 		return { tarballPath, sha256, packageJson: npmPackageJson };
 	} finally {
 		if (ownWorkDir) await rm(work, { recursive: true, force: true });
@@ -275,6 +829,8 @@ export interface BuildBunArtifactOptions {
 	outDir: string;
 	/** Base URL of the npm registry. Overridable for a fixture registry. */
 	registryBaseUrl?: string;
+	/** Trusted local cache directory. Absent means no cache I/O. */
+	cacheDir?: string;
 }
 
 /**
@@ -289,6 +845,20 @@ export async function buildBunArtifact(options: BuildBunArtifactOptions): Promis
 	const registry = (options.registryBaseUrl ?? NPM_REGISTRY_BASE_URL).replace(/\/+$/, "");
 	const unscoped = PINNED_PI.bunNpmPackage.replace(/^@[^/]+\//u, "");
 	const url = `${registry}/${PINNED_PI.bunNpmPackage}/-/${unscoped}-${PINNED_PI.bunVersion}.tgz`;
+	const cacheDir = options.cacheDir === undefined ? undefined : resolve(options.cacheDir);
+	const cacheInputs =
+		cacheDir === undefined || hasCredentials(url)
+			? undefined
+			: await buildBunCacheInputs({ registryBaseUrl: options.registryBaseUrl });
+	if (cacheDir !== undefined && cacheInputs !== undefined) {
+		const hit = await readCacheEntry(cacheDir, cacheInputs, MANAGED_PI_BUN_ASSET_NAME);
+		if (hit !== undefined) {
+			const tarballPath = join(outDir, MANAGED_PI_BUN_ASSET_NAME);
+			await writeFile(tarballPath, hit.bytes);
+			await writeSha256Sidecar(tarballPath, hit.sha256);
+			return { tarballPath, sha256: hit.sha256 };
+		}
+	}
 	const response = await fetch(url);
 	if (!response.ok) throw new Error(`Could not fetch ${url}: HTTP ${response.status}`);
 	const bytes = new Uint8Array(await response.arrayBuffer());
@@ -296,6 +866,9 @@ export async function buildBunArtifact(options: BuildBunArtifactOptions): Promis
 	await writeFile(tarballPath, bytes);
 	const sha256 = sha256Hex(bytes);
 	await writeSha256Sidecar(tarballPath, sha256);
+	if (cacheDir !== undefined && cacheInputs !== undefined) {
+		await writeCacheEntry(cacheDir, cacheInputs, MANAGED_PI_BUN_ASSET_NAME, bytes);
+	}
 	return { tarballPath, sha256 };
 }
 
@@ -305,6 +878,30 @@ function parseArg(args: readonly string[], name: string): string | undefined {
 	const index = args.indexOf(name);
 	if (index === -1) return undefined;
 	return args[index + 1];
+}
+
+type CacheDirParse = { ok: true; value: string | undefined } | { ok: false; message: string };
+
+/**
+ * Parse `--cache-dir <dir>` and `--cache-dir=<dir>`.
+ *
+ * A missing value, an empty value, or the next option being taken as the value is an argument error,
+ * reported before anything is fetched or written.
+ */
+export function parseCacheDir(args: readonly string[]): CacheDirParse {
+	const inline = args.find((arg) => arg.startsWith("--cache-dir="));
+	if (inline !== undefined) {
+		const value = inline.slice("--cache-dir=".length);
+		if (value.length === 0) return { ok: false, message: "--cache-dir requires a non-empty value." };
+		return { ok: true, value };
+	}
+	const index = args.indexOf("--cache-dir");
+	if (index === -1) return { ok: true, value: undefined };
+	const value = args[index + 1];
+	if (value === undefined || value.length === 0 || value.startsWith("--")) {
+		return { ok: false, message: "--cache-dir requires a non-empty value." };
+	}
+	return { ok: true, value };
 }
 
 /**
@@ -489,9 +1086,23 @@ if (import.meta.main) {
 	const args = process.argv.slice(2);
 	const version = parseArg(args, "--version") ?? readSpiritsVersion();
 	const outDir = parseArg(args, "--out") ?? join(ROOT, "dist");
-	const pi = await buildPiNpmArtifact({ version: PINNED_PI.version, outDir });
+	const cacheDirResult = parseCacheDir(args);
+	if (!cacheDirResult.ok) {
+		console.error(cacheDirResult.message);
+		process.exit(2);
+	}
+	const cacheDir = cacheDirResult.value;
+	if (cacheDir !== undefined) {
+		try {
+			await assertCacheSeparateFromOutput(cacheDir, outDir);
+		} catch (error) {
+			console.error(errorMessage(error));
+			process.exit(2);
+		}
+	}
+	const pi = await buildPiNpmArtifact({ version: PINNED_PI.version, outDir, cacheDir });
 	console.log(`Built ${pi.tarballPath} (${pi.sha256})`);
-	const bun = await buildBunArtifact({ outDir });
+	const bun = await buildBunArtifact({ outDir, cacheDir });
 	console.log(`Built ${bun.tarballPath} (${bun.sha256})`);
 	const built = await buildManagedInputs({
 		version,
