@@ -472,6 +472,10 @@ describe("tsrepl セル用子プロセスの実行", () => {
 
 	test("中断は進行中のホスト関数に伝わる", async () => {
 		let observed = "running";
+		let notifyListenerRegistered = () => {};
+		const listenerRegistered = new Promise<void>((resolve) => {
+			notifyListenerRegistered = () => resolve();
+		});
 		const child = createHarness({
 			entries: [
 				{
@@ -484,6 +488,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 									observed = "aborted";
 									resolve("ended");
 								});
+								notifyListenerRegistered();
 							});
 					},
 				},
@@ -491,7 +496,7 @@ describe("tsrepl セル用子プロセスの実行", () => {
 		});
 		const controller = new AbortController();
 		const running = child.run("return await waiter();", { signal: controller.signal });
-		await new Promise((resolve) => setTimeout(resolve, 60));
+		await listenerRegistered;
 		expect(observed).toBe("running");
 		controller.abort();
 		const result = await running;

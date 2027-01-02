@@ -35,8 +35,8 @@ jobs:
       - name: Test spirits
         run: |
           set -euo pipefail
+          bun run test:all
           cd packages/spirits
-          bun test
           bun run check
 
       # Build the managed inputs first: the extension bundle and its manifest, plus the npm Pi tree

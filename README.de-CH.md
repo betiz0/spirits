@@ -199,7 +199,8 @@ bun install --frozen-lockfile   # ein Workspace, eine bun.lock
 bun run check                   # biome + tsc für scripts + tsc für packages/spirits, ohne Umschreiben
 bun run check:fast              # schnelle lokale Typprüfung (Bun >= 1.5.0); check bleibt maßgeblich
 bun run fix                     # die schreibende Variante
-cd packages/spirits && bun test
+bun run test:fast               # schneller Durchlauf ohne Integrationstest
+bun run test:all                # alle Tests; Integrationstest in eigenem Prozess
 ```
 
 Entwicklungsbuild starten:

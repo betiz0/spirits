@@ -27,7 +27,7 @@ Before submitting a PR:
 ```bash
 bun install --frozen-lockfile --ignore-scripts
 bun run check
-cd packages/spirits && bun test
+bun run test:all   # all tests; use bun run test:fast while iterating
 ```
 
 All three must pass. `bun run check` does not rewrite files; formatting fixes come from `bun run fix`.

@@ -100,11 +100,18 @@ export interface CompatResult {
 	data?: unknown;
 	/** Execution-mode label; fixture results are always `fixture-only`. */
 	label?: string;
+	/** Wall-clock milliseconds the item's check took; absent for items that were never run. */
+	durationMs?: number;
 }
 
 /** One line of a summary issue list. */
 function issueLine(result: CompatResult): string {
 	return `- [${result.state}] ${result.name}${result.detail ? `: ${result.detail}` : ""}`;
+}
+
+/** One line of the Items dump: the issue line plus the measured time, which no other list carries. */
+function itemLine(result: CompatResult): string {
+	return `${issueLine(result)}${result.durationMs === undefined ? "" : ` (${result.durationMs} ms)`}`;
 }
 
 /**
@@ -231,7 +238,7 @@ function renderSummary(evidence: CompatEvidence, results: readonly CompatResult[
 		"",
 	];
 	for (const result of results) {
-		lines.push(issueLine(result));
+		lines.push(itemLine(result));
 	}
 	lines.push("", "## Required observations", "");
 	for (const name of evidence.requiredObservations) {
@@ -275,9 +282,10 @@ export async function createCompatRunner(options: { workRoot?: string; mode?: Ru
 	// One bookkeeping path, so an item recorded outside `run()` (the existing agent dir check) still
 	// lands in the results and the log list.
 	const recordRun: CompatRunner["run"] = async (name, check) => {
+		const startedAt = Date.now();
 		try {
 			const { log, ...value } = await check();
-			const result = { name, ...value };
+			const result = { name, ...value, durationMs: Date.now() - startedAt };
 			recorded.push(result);
 			logs.push(itemLog(name, runnerCommand, log));
 			return result;
@@ -286,6 +294,7 @@ export async function createCompatRunner(options: { workRoot?: string; mode?: Ru
 				name,
 				state: "failed" as const,
 				detail: error instanceof Error ? error.message : String(error),
+				durationMs: Date.now() - startedAt,
 			};
 			recorded.push(result);
 			logs.push(itemLog(name, runnerCommand));
@@ -354,9 +363,10 @@ export async function createCompatRunner(options: { workRoot?: string; mode?: Ru
 			return recordRun(name, check);
 		},
 		async verifyExistingAgentDir() {
-			const unchanged = await measureExistingUnchanged();
-			return await recordRun(EXISTING_AGENT_DIR_ITEM, async () =>
-				unchanged
+			return await recordRun(EXISTING_AGENT_DIR_ITEM, async () => {
+				// The comparison runs inside the check, so its own tree walk is part of the measured time.
+				const unchanged = await measureExistingUnchanged();
+				return unchanged
 					? {
 							state: "confirmed" as const,
 							detail:
@@ -367,8 +377,8 @@ export async function createCompatRunner(options: { workRoot?: string; mode?: Ru
 							state: "failed" as const,
 							detail: `a managed launch changed ${existingAgentDir}; the managed route must never write there`,
 							data: { existingAgentDir },
-						},
-			);
+						};
+			});
 		},
 		results() {
 			return [...recorded];

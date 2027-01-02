@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createCompatRunner } from "../../../scripts/managed-pi-compat/runner.ts";
 import { runRpcProbe } from "../../../scripts/managed-pi-compat/rpc.ts";
 import { classifyAuthRead, classifyDedicatedRead, classifyDedicatedWrite, classifyExternalExtensionRead, classifySettingsWrite, classifyWriteBackCompatibility, REDACTED_AGENT_FIXTURE_DIR, seedRedactedAgentFixture } from "../../../scripts/managed-pi-compat/data.ts";
@@ -14,6 +14,38 @@ import { FAKE_RPC_PI_SCRIPT } from "./managed-pi-fixtures.ts";
 const dirs: string[] = [];
 afterAll(async () => {
 	for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+});
+
+test("an executed item records its duration and a not-run item does not", async () => {
+	const runner = await createCompatRunner();
+	dirs.push(runner.workRoot);
+	try {
+		const executed = await runner.run("data read compatibility", async () => ({
+			state: "confirmed",
+			detail: "settings and sessions were read",
+		}));
+		const skipped = runner.notRun("auth read compatibility", "the API did not answer");
+		expect(executed.durationMs).toBeTypeOf("number");
+		expect(skipped.durationMs).toBeUndefined();
+
+		const path = await runner.writeResult();
+		const parsed = JSON.parse(await Bun.file(path).text()) as {
+			results: Array<{ name: string; durationMs?: number }>;
+		};
+		const byName = new Map(parsed.results.map((result) => [result.name, result]));
+		expect(byName.get("data read compatibility")?.durationMs).toBeTypeOf("number");
+		expect(byName.get("auth read compatibility")?.durationMs).toBeUndefined();
+
+		// The millisecond appears in Items only: the issue lists keep their original shape.
+		const summary = await Bun.file(join(dirname(path), "managed-pi-compat-result.md")).text();
+		const items = summary.slice(summary.indexOf("## Items"));
+		expect(items).toMatch(/data read compatibility: settings and sessions were read \(\d+ ms\)/);
+		expect(summary.slice(0, summary.indexOf("## Items"))).not.toContain(" ms)");
+		const existing = await runner.verifyExistingAgentDir();
+		expect(existing.durationMs).toBeTypeOf("number");
+	} finally {
+		await runner.cleanup();
+	}
 });
 
 test("reads settings and sessions through the dedicated Pi", () => {

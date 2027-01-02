@@ -237,10 +237,7 @@ const STRONG_PROMPT = "compat strong prompt answer ok";
 const MODEL_PURPOSE_LEVEL = "high";
 /** The turn that shows whether the role's thinking level reached the provider. */
 const MODEL_PURPOSE_PROMPT = "compat thinking level prompt answer ok";
-/**
- * Extension commands write their result file synchronously and the RPC surface reports no
- * completion for them, so a stage that sends one waits a fixed settle instead of an event.
- */
+/** The bound for a command that never answers; official host 1.12.0 answers once the command finishes. */
 const PURPOSE_SETTLE_MS = 1500;
 /** Real provider credentials never reach a managed Pi launch started by this harness. */
 const noRealCredentials: Record<string, string | undefined> = {
@@ -467,6 +464,17 @@ function notifyRecords(records: readonly RpcRecord[]): string[] {
 	return records
 		.filter((record) => record.type === "extension_ui_request" && record.method === "notify")
 		.map((record) => String((record as { message?: unknown }).message ?? ""));
+}
+
+/**
+ * Whether a command stage already saw the signal that ends it.
+ *
+ * The fixture host answers a command and settles the run; official host 1.12.0 answers only after
+ * the command finishes, so the timeout is the bound for a command that never answers.
+ */
+function commandCompleted(id: string, records: readonly RpcRecord[], since: number): boolean {
+	const seen = records.slice(since);
+	return seen.some((record) => (record.type === "response" && record.id === id) || record.type === "agent_settled");
 }
 
 function promptCommand(id: string, message: string) {
@@ -1806,7 +1814,7 @@ async function main(): Promise<number> {
 							// `spirits/auto` and only the role changes, and the very next request has to follow it.
 							{
 								requests: [promptCommand("pin-strong", "/spirits-role strong")],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("pin-strong", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
@@ -1816,7 +1824,7 @@ async function main(): Promise<number> {
 							},
 							{
 								requests: [promptCommand("pin-normal", "/spirits-role normal")],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("pin-normal", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
@@ -1830,7 +1838,7 @@ async function main(): Promise<number> {
 							// the model-purpose writes carry it: an unapproved project save is inert over RPC.
 							{
 								requests: [promptCommand("step-set", `/spirits-role global ${REVIEW_STEP_NAME} role normal`)],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("step-set", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
@@ -1844,7 +1852,7 @@ async function main(): Promise<number> {
 							// matrix judges is one that has a lock, a step, and a last request to name.
 							{
 								requests: [promptCommand("status-report", "/spirits-role status")],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("status-report", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 						],
@@ -1931,14 +1939,14 @@ async function main(): Promise<number> {
 										`/spirits-role global normal model ${COMPAT_PROVIDER}/${FAKE_MODEL_ID}`,
 									),
 								],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("mp-target", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
 								requests: [
 									promptCommand("mp-level", `/spirits-role global normal thinking ${MODEL_PURPOSE_LEVEL}`),
 								],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("mp-level", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							// The routing model is what applies them. A physical selection would leave the level to pi.
@@ -2055,17 +2063,17 @@ async function main(): Promise<number> {
 							},
 							{
 								requests: [promptCommand("clear-before", "/compat-purpose-state before")],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("clear-before", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
 								requests: [promptCommand("clear-run", "/spirits-clear")],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("clear-run", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
 								requests: [promptCommand("clear-after", "/compat-purpose-state after")],
-								waitFor: () => false,
+								waitFor: (records, since) => commandCompleted("clear-after", records, since),
 								timeoutMs: PURPOSE_SETTLE_MS,
 							},
 							{
@@ -2118,7 +2126,7 @@ async function main(): Promise<number> {
 				});
 				const boundaryCommand = (id: string, line: string): RpcStep => ({
 					requests: [promptCommand(id, line)],
-					waitFor: () => false,
+					waitFor: (records, since) => commandCompleted(id, records, since),
 					timeoutMs: PURPOSE_SETTLE_MS,
 				});
 				// Pi decides compaction from the settings file, so the threshold the boundary items are measured
@@ -2531,7 +2539,7 @@ async function main(): Promise<number> {
 					);
 				const fitGateEntriesStep = (id: string): RpcStep => ({
 					requests: [{ id, type: "get_entries" }],
-					waitFor: () => false,
+					waitFor: (records, since) => commandCompleted(id, records, since),
 					timeoutMs: PURPOSE_SETTLE_MS,
 				});
 				/** Compaction entries the host wrote, read off the scenario's `get_entries` response. */
@@ -2616,11 +2624,12 @@ async function main(): Promise<number> {
 				await run(FIT_GATE_ITEMS.blocked, async () => {
 					const provider = startFitGateProvider(FIT_GATE_FILLER_CHARS);
 					// A refusal answers `handled` and starts no run, so a blocked stage waits for the notice
-					// the refusal carries instead of `agent_settled`, which it never produces. The wait is
-					// capped below the RPC timeout: a gate that neither refuses nor blocks would otherwise
-					// hold the whole scenario for two minutes before the judgement could say so.
+					// the refusal carries. The fixture host settles immediately, so `agent_settled` is the
+					// other end condition; the 20 second bound remains for an official host that never answers.
 					const refused = (count: number): Pick<RpcStep, "waitFor" | "timeoutMs"> => ({
-						waitFor: (records) => notifyRecords(records).length >= count,
+						waitFor: (records, since) =>
+							notifyRecords(records).length >= count ||
+							modelEvents(records.slice(since), "agent_settled").length > 0,
 						timeoutMs: 20_000,
 					});
 					try {

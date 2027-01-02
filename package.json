@@ -12,7 +12,9 @@
 		"check:spirits": "cd packages/spirits && bun run check",
 		"check:fast": "bun scripts/check-fast.ts",
 		"fix": "biome check --write --error-on-warnings .",
-		"test": "cd packages/spirits && bun run test",
+		"test": "bun run test:all",
+		"test:fast": "bun scripts/test-loop.ts --fast",
+		"test:all": "bun scripts/test-loop.ts --all",
 		"prepare": "husky"
 	},
 	"devDependencies": {

@@ -11,7 +11,9 @@ import { createShHostFn } from "../src/repl/hostfns.ts";
 import { createRlmHostFn } from "../src/rlm/hostfn.ts";
 import type { SpawnParams } from "../src/rlm/spawn.ts";
 import { readdirSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CHILD_TMPDIR_PREFIX } from "../src/repl/supervisor.ts";
 import { createTsreplTool, registerTsrepl, TSREPL_PROMPT_SNIPPET, type TsreplTool } from "../src/tools.ts";
 import { sessionEntryToContextMessages, SessionManager } from "./pi-runtime/session-manager.ts";
@@ -37,23 +39,35 @@ function childDirectories(): string[] {
 // The supervisor starts the child at the first cell, not when the tool is built: a session that never runs a
 // cell should not leave a process and a directory behind, and the extension registers this tool on every
 // startup.
+// The supervisor and this test both read `os.tmpdir()` per call, so pointing `TMPDIR` at a private
+// directory makes `childDirectories()` count only this test's children even when another worker is
+// running the same kind of cell.
 test("ツール登録時点では子を起動しない", async () => {
-	const before = childDirectories().length;
-	const pi = new FakePi();
-	registerTsrepl(asExtensionApi(pi));
-	const tool = pi.tools.find((entry) => entry.name === "tsrepl") as unknown as TsreplTool | undefined;
-	if (tool === undefined) throw new Error("the extension registered no tsrepl tool");
-	expect(childDirectories().length).toBe(before);
+	const savedTmpdir = process.env.TMPDIR;
+	const privateRoot = await mkdtemp(join(tmpdir(), "spirits-tools-child-"));
+	process.env.TMPDIR = privateRoot;
+	try {
+		const before = childDirectories().length;
+		const pi = new FakePi();
+		registerTsrepl(asExtensionApi(pi));
+		const tool = pi.tools.find((entry) => entry.name === "tsrepl") as unknown as TsreplTool | undefined;
+		if (tool === undefined) throw new Error("the extension registered no tsrepl tool");
+		expect(childDirectories().length).toBe(before);
 
-	await tool.execute("id", { code: "return 1" }, undefined, undefined, makeToolContext());
-	expect(childDirectories().length).toBeGreaterThan(before);
+		await tool.execute("id", { code: "return 1" }, undefined, undefined, makeToolContext());
+		expect(childDirectories().length).toBeGreaterThan(before);
 
-	// The session ending is what stops it again.
-	for (const handler of pi.handlers.get("session_shutdown") ?? []) {
-		await handler({ type: "session_shutdown" } as never, undefined as never);
+		// The session ending is what stops it again.
+		for (const handler of pi.handlers.get("session_shutdown") ?? []) {
+			await handler({ type: "session_shutdown" } as never, undefined as never);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(childDirectories().length).toBe(before);
+	} finally {
+		if (savedTmpdir === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = savedTmpdir;
+		await rm(privateRoot, { recursive: true, force: true });
 	}
-	await new Promise((resolve) => setTimeout(resolve, 200));
-	expect(childDirectories().length).toBe(before);
 }, 30_000);
 
 test("切り替えが取り消されたら子は生き残る", async () => {
@@ -123,6 +137,13 @@ test("tool prompt snippet and guidelines", () => {
 	expect(guidelines.join("\n")).toContain("tsrepl");
 });
 
+test("description explains the fresh re-import", () => {
+	const description = createTsreplTool().description;
+	expect(description).toContain('await use("./m.ts", { fresh: true })');
+	expect(description).toContain("編集した後");
+	expect(description).toContain("編集前");
+});
+
 // The expected numbers come from the constants, so a limit change cannot pass by editing only the test.
 test("description states the new limits", () => {
 	const description = createTsreplTool().description;
@@ -137,13 +158,6 @@ test("description states the new limits", () => {
 		expect(description).toContain(needle);
 	}
 });
-test("description explains the fresh re-import", () => {
-	const description = createTsreplTool().description;
-	expect(description).toContain('await use("./m.ts", { fresh: true })');
-	expect(description).toContain("編集した後");
-	expect(description).toContain("編集前");
-});
-
 
 // What the model has to know about a cell that runs beside it: where it runs, what happens to a failure that
 // escapes it, what a lost child takes with it, and what a cutoff costs.

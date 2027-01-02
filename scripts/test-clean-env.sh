@@ -5,8 +5,10 @@
 #   bash scripts/test-clean-env.sh              every suite, in order
 #   bash scripts/test-clean-env.sh <suite>...   only the named suites
 #   bash scripts/test-clean-env.sh -- <cmd>     any command, in the cleaned environment
+#   bash scripts/test-clean-env.sh -- bun run test:fast
 #
-# Suites: check, test, install, tmux-verify.
+# Suites: check, test, install, tmux-verify. The `test` suite runs every test,
+# including the integration test, through `bun run test:all`.
 #
 # Why this exists: the host takes its identity out of the package.json at PI_PACKAGE_DIR and derives
 # from that name the variable it reads for the agent directory, so a run started from a live spirits
@@ -47,7 +49,7 @@ run_suite() {
 	printf '\n== %s ==\n' "$suite"
 	case "$suite" in
 		check) bun run check ;;
-		test) (cd packages/spirits && bun test) ;;
+		test) bun run test:all ;;
 		install) sh scripts/install.test.sh ;;
 		tmux-verify) bash scripts/tmux-verify.test.sh ;;
 		*)

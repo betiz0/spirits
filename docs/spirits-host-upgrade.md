@@ -478,7 +478,7 @@ sh scripts/self-update-smoke.sh /tmp/smoke-old/spirits-linux-x64 dist/spirits-li
 
 ```sh
 bun run check
-cd packages/spirits && bun test
+bun run test:all
 bash scripts/test-clean-env.sh
 ```
 

@@ -197,7 +197,8 @@ bun install --frozen-lockfile   # 一个 workspace，一个 bun.lock
 bun run check                   # biome + scripts 的 tsc + packages/spirits 的 tsc，不改写文件
 bun run check:fast              # 快速本地类型检查（Bun >= 1.5.0）；check 仍是正本
 bun run fix                     # 会改写文件的版本
-cd packages/spirits && bun test
+bun run test:fast               # 快速循环（不含集成测试）
+bun run test:all                # 全部测试（集成测试在单独进程中并行）
 ```
 
 运行开发构建：

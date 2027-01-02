@@ -197,7 +197,8 @@ bun install --frozen-lockfile   # workspace は 1 つ、lock も bun.lock 1 本
 bun run check                   # biome + scripts の tsc + packages/spirits の tsc、書き換えはしない
 bun run check:fast              # 高速なローカル型検査(Bun >= 1.5.0)。正本の check は維持
 bun run fix                     # 書き換える側
-cd packages/spirits && bun test
+bun run test:fast               # 高速ループ（統合テストを除く）
+bun run test:all                # 全件（統合テストは別プロセスで並列）
 ```
 
 開発ビルドの起動:

@@ -100,7 +100,7 @@ test("the Pi npm artifact is assembled from the installer files and the npm tree
 		const names = listing.trim().split("\n");
 		expect(names).toEqual([...names].sort());
 		const verboseListing = Bun.spawnSync({
-			cmd: ["tar", "--full-time", "-tvzf", artifact.tarballPath],
+			cmd: ["tar", "--full-time", "--utc", "-tvzf", artifact.tarballPath],
 			stdout: "pipe",
 			env: { ...process.env, LC_ALL: "C" },
 		}).stdout.toString();

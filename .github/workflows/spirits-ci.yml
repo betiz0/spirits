@@ -63,8 +63,7 @@ jobs:
       - name: Test spirits
         run: |
           set -euo pipefail
-          cd packages/spirits
-          bun test
+          bun run test:all
 
       # The shell entry embeds the Bun executable digest from the same bun.tgz that installation
       # extracts, so the managed inputs must exist before the launcher assets are built.

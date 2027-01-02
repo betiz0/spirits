@@ -203,7 +203,8 @@ bun install --frozen-lockfile   # one workspace, one bun.lock
 bun run check                   # biome + scripts tsc + packages/spirits tsc, never rewrites
 bun run check:fast              # fast local type check (Bun >= 1.5.0); check stays canonical
 bun run fix                     # the rewriting variant
-cd packages/spirits && bun test
+bun run test:fast               # fast loop; excludes the integration test
+bun run test:all                # all tests; integration test in a separate process
 ```
 
 Run the development build:

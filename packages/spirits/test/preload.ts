@@ -26,6 +26,7 @@
  * installed package and two generated files, and it is removed when the run exits.
  */
 
+import { afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,7 +73,11 @@ function stageHostPackage(dir: string): string {
 }
 
 const staging = mkdtempSync(join(tmpdir(), STAGING_PREFIX));
-process.on("exit", () => rmSync(staging, { recursive: true, force: true }));
+// `process.on("exit")` never fires under `bun test`, so the staging leaked on every run. `afterAll`
+// runs once per run in series and once per file (per worker) under `--parallel`.
+afterAll(() => {
+	rmSync(staging, { recursive: true, force: true });
+});
 
 dropCallerRuntimeEnv();
 const agentDir = join(staging, AGENT_DIR_NAME);

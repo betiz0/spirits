@@ -111,6 +111,7 @@ test("install, update, launch, and the compatibility runner complete on a fixtur
 	const outDir = await mkdtemp(join(tmpdir(), "spirits-managed-integration-result-"));
 	try {
 		const out = join(outDir, "result.json");
+		const startedAt = Date.now();
 		const child = Bun.spawn(
 			[
 				process.execPath,
@@ -127,9 +128,10 @@ test("install, update, launch, and the compatibility runner complete on a fixtur
 			{ stdout: "pipe", stderr: "pipe" },
 		);
 		const exitCode = await child.exited;
+		const processMs = Date.now() - startedAt;
 		const stderr = await new Response(child.stderr).text();
 		const result = JSON.parse(await readFile(out, "utf8")) as {
-			results: Array<{ name: string; state: string; detail?: string }>;
+			results: Array<{ name: string; state: string; detail?: string; durationMs?: number }>;
 		};
 		expect(result.results.filter((entry) => entry.state === "failed")).toEqual([]);
 		expect(stderr).toBe("");
@@ -149,6 +151,31 @@ test("install, update, launch, and the compatibility runner complete on a fixtur
 		]) {
 			expect(names.has(item), item).toBe(true);
 		}
+
+		// Item-level breakdown: every item whose check ran reports its own time, and the sum of those
+		// times is compared with the whole runner process, which is what makes the 80 s visible.
+		const executed = result.results.filter((entry) => entry.durationMs !== undefined);
+		for (const entry of result.results) {
+			if (entry.state === "not-run") continue;
+			expect(typeof entry.durationMs, `${entry.name} の durationMs`).toBe("number");
+			expect(entry.durationMs!, `${entry.name} の durationMs`).toBeGreaterThanOrEqual(0);
+		}
+		// Only items recorded without running a check are left without a time. The fit gate item runs
+		// its check and ends as `not-run`, so it still carries a time.
+		const fitGate = result.results.find(
+			(entry) => entry.name === "fit gate refuses a conversation that stays over the small window",
+		);
+		expect(fitGate?.state).toBe("not-run");
+		expect(typeof fitGate?.durationMs, `${fitGate?.name} の durationMs`).toBe("number");
+		expect(fitGate!.durationMs).toBeGreaterThanOrEqual(0);
+		expect(result.results.every((entry) => entry.durationMs === undefined || entry.durationMs < processMs)).toBe(true);
+		const itemSum = executed.reduce((total, entry) => total + (entry.durationMs ?? 0), 0);
+		console.log("[integration] compat runner item breakdown (ms):");
+		const ranked = [...executed].sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0));
+		for (const entry of ranked) console.log(`[integration]   ${entry.name}: ${entry.durationMs} ms`);
+		console.log(`[integration] compat items total: ${itemSum} ms`);
+		console.log(`[integration] compat runner process total: ${processMs} ms`);
+		console.log(`[integration] compat outside items: ${processMs - itemSum} ms`);
 	} finally {
 		await rm(outDir, { recursive: true, force: true });
 	}

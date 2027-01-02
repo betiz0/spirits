@@ -382,10 +382,11 @@ SPIRITS_MANAGED_PI_MANIFEST_URL=file:///tmp/managed/spirits-managed-pi-manifest.
 
 ```sh
 # リポジトリルートから
+bun run test:fast   # 統合テストを除く高速な実行
+bun run test:all    # 全件（統合テストは別プロセスで並列）
 bun run check:fast  # 高速なローカル型検査（Bun >= 1.5.0）。正本の check は維持
 cd packages/spirits
-bun test          # 全テスト
-bun run check     # tsc --noEmit(pi の型は devDependencies の公式パッケージで解決)
+bun run check       # tsc --noEmit(pi の型は devDependencies の公式パッケージで解決)
 ```
 
 `check:fast` は Bun 1.5.0 以上でのみ使え、Biome と 2 プロジェクトの型検査を最初の失敗で止めて実行します。CI とリリースは従来どおり `tsc` を使う `bun run check` を実行します。

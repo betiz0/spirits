@@ -32,6 +32,7 @@
 		"scripts/check-fast.ts",
 		"scripts/free-port.ts",
 		"scripts/serve-static.ts",
+		"scripts/test-loop.ts",
 		"scripts/managed-pi-compat/**/*.ts"
 	],
 	// fixtures/redacted-agent/ is redacted user data copied into a temporary agent dir by the data
