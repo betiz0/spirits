@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>review — improve-cell-error-hints</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0 auto;
+        padding: 1rem;
+        max-width: 46rem;
+        font: 15px/1.6 system-ui, sans-serif;
+        word-break: break-word;
+      }
+      h1 { font-size: 1.15rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+      h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; overflow-wrap: anywhere; }
+      h3 { font-size: .95rem; margin: 1rem 0 .25rem; overflow-wrap: anywhere; }
+      p { margin: .25rem 0 .75rem; }
+      .muted { color: graytext; }
+      nav { margin: 0 0 1rem; }
+      pre {
+        margin: .25rem 0;
+        padding: .5rem;
+        border-inline-start: 3px solid graytext;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+      }
+      fieldset { border: 1px solid graytext; margin: 0 0 1rem; padding: .5rem .75rem; }
+      legend { font-weight: 600; overflow-wrap: anywhere; }
+      label { display: block; margin: .5rem 0 .25rem; overflow-wrap: anywhere; }
+      .option { display: flex; gap: .4rem; align-items: baseline; }
+      .option span { font-weight: 600; }
+      .option p { margin: 0 0 0 1.4rem; color: graytext; }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 4rem;
+        padding: .5rem;
+        font: 13px/1.5 ui-monospace, monospace;
+      }
+      .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+      button { padding: .5rem .9rem; font: inherit; }
+      #status { min-height: 1.5rem; }
+      ul.findings { padding-inline-start: 1.25rem; }
+      ul.findings li { margin-bottom: .5rem; }
+      .where, .fix { color: graytext; font-size: .9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>review — improve-cell-error-hints</h1>
+    <p class="muted">このページはレビューの run が書いた写しです。正本ではなく、出来上がった文をターミナルに貼り付けて渡します。</p>
+    <h2>intent.md</h2>
+    <nav><a href="intent.html">意図の編集ページ</a></nav>
+    <pre id="intent">## Anchor
+
+- A1: セル失敗後に LLM が1回で修正できる情報を返し、往復を減らす。
+- A2: 着手前に3分類の実例を読み取り専用で確認し、ログ本文や個人情報は成果物へ転記しない。
+- A3: 既存の `repl/format.ts` の `提案:` 機構を拡張し、`is not defined` には永続変数とホスト関数から近い名前の候補を少数だけ示す。
+- A4: `is not a function` と `undefined is not an object` には、安全に判明した対象の型や使用可能キー名だけを示す。
+- A5: 値の出力、getter / Proxy の評価、不確実なヒントを禁止し、候補数とヒント長に上限を設け、元のエラー本文と行番号を保つ。
+- A6: セル実行前の型検査は対象外とし、既存の `tsrepl_cell` のエラー率で変更前後を比較できるようにする。
+
+## In and Out of Scope
+
+- In scope: 3分類の解析、永続 `globalThis` と登録済みホスト関数のメタデータだけを使う安全な検査、候補選定、上限付きの `提案:` 追加。
+- In scope: 各分類と誤ヒント抑止のテスト、既存ログの読み取り専用集計と変更前後の比較手順。
+- Out of scope: セル実行前の型検査、セル内局所変数の型推論、値の表示、getter / Proxy の評価、既存の未提供グローバル提案の重複実装、ログ本文・個人情報の成果物への転記。
+
+## Completion Criteria
+
+- 3分類それぞれのテストと、誤ったヒントを出さないケースのテストが通る。
+- 元のエラー本文、行番号、抜粋が保たれ、値の出力や検査による副作用がない。
+- 候補数とヒント長に上限があり、確信できない場合は追加ヒントを出さない。
+- `bun run check`、対象の `bun test`、`openspec validate improve-cell-error-hints --strict` が通る。
+- 既存の `tsrepl_cell` の `outcome` を使った変更前後のエラー率比較手順が残る。
+
+## Open Questions
+
+- 候補の近さの判定と、ヒント長・候補数の上限の具体的な値は依頼で未指定。
+- 変更前後のエラー率比較に使うログの期間と、 apply 環境で実ログが無い場合の代替方法は依頼で未指定。
+
+## Original Request
+
+````text
+/opsx:propose improve-cell-error-hints 目的: セルの失敗後、LLMが1回で直せる情報を返し、往復を減らす。 根拠 (過去のセッションログを正規表現で集計した概数): - tsrepl のエラー結果393件のうち169件 (43%)。 - 内訳: is not defined 84件、"is not a function" 61件、"undefined is not an object" 24件。 含めること: 1. 着手前に3分類の実例を調べ、ヒントで防げるものを確かめる。ログの本文や個人情報を成果物に転記しない。 2. is not defined: 近い名前の候補を、セル間で残る変数とホスト関数から少数だけ示す。 3. is not a function と undefined is not an object: 安全に分かる範囲で、対象の型や使えるキー名を示す。 制約: - 既存の、名前を提案する実行時エラーの仕組みを先に調べ、重複させず拡張する。 - 変数の値は出さず、名前と型だけにする。getter や Proxy を評価して副作用を起こさない。 - ヒントの長さと候補数に上限を設ける。確信が持てないときは何も出さない。 - 元のエラーメッセージと行番号を保つ。 対象外: セル実行前の型検査。 完了条件: 各分類のテストに加え、誤ったヒントを出さないケースのテストがある。効果は既存の tsrepl_cell ログのエラー率で、変更前後を比較できるようにする。
+````
+</pre>
+    <h2>機械的な指摘</h2>
+    <ul class="findings">
+      <li><code>R-1</code> — Blocker<div class="where">`design.md` Decisions 1・4、`tasks.md` 2.1</div><div class="fix">新規 `hints.ts` を設けず、既存の `format.ts` 内にヒント生成と定数を置く。関連する成果物とテスト配置を統一する（rule 4）。</div></li>
+      <li><code>R-2</code> — Blocker<div class="where">`design.md` Decisions 3・5、`specs/tsrepl/spec.md`「型とキー名の安全な提示」、`tasks.md` 2.1・3.2</div><div class="fix">失敗した識別子が永続側の対象を指すと確認できない場合は型・キーの提案を抑止する。局所変数の型推論を追加せず、同名の局所変数があるケースを抑止シナリオと実セル検証に加える（rule 1）。</div></li>
+      <li><code>R-3</code> — Major<div class="where">`specs/tsrepl/spec.md`「近い候補がない」「それ以外の未定義の識別子」</div><div class="fix">両シナリオとも、提案のみを省き、元のエラー本文・行番号・行の抜粋を維持する記述に統一する（rule 1）。</div></li>
+      <li><code>R-4</code> — Major<div class="where">`specs/tsrepl/spec.md`「長い名前と多数の候補」「型とキー名の安全な提示」、`tasks.md` 2.1・3.1</div><div class="fix">上限内と超過時の出力を区別する具体例、および4件以上のキーで最良候補が同率になる例をシナリオと対応する検証に追加する（rule 2）。</div></li>
+      <li><code>R-5</code> — Major<div class="where">`tasks.md` 1.1</div><div class="fix">1.1 も実ログがない場合は合成メタデータで集計結果と再現性を検証し、変更前の実測値が未取得である事実を Workflow follow-up に残す（rule 4）。</div></li>
+      <li><code>R-6</code> — Major<div class="where">`tasks.md` 3.2</div><div class="fix">3.2 の `cell.test.ts` に、各分類の実セルで期待する名前・型・キーと元メッセージ、変換後の行番号・抜粋を確認する条件を明記する（rule 4）。</div></li>
+      <li><code>R-7</code> — Major<div class="where">`design.md` Decision 7、`tasks.md` 1.1・4.3・Workflow follow-up</div><div class="fix">変更前版と変更後版で取得した重複しないログ集合を入力として区別し、同じ抽出条件・集計式で比較する手順を残す。実測できない側は未確認とする（rule 1）。</div></li>
+      <li><code>R-8</code> — Major<div class="where">`tasks.md` 2.1・3.1、`design.md` Decisions 1・3</div><div class="fix">既存の未定義名抽出を専用提案と近似候補提示の共通処理として拡張し、同じ分類を別のパターンで再解析しないことを明記する（rule 1）。</div></li>
+      <li><code>R-9</code> — Major<div class="where">`design.md` Migration Plan、`tasks.md` 4.1</div><div class="fix">4.1 に既存のバンドル構築を通るテストを対応付け、親と埋め込み子の同一版での再構築確認を明記する。新しいビルド経路は追加しない（rule 4）。</div></li>
+    </ul>
+    <h2>判断事項</h2>
+    <p class="muted">判断事項はありません。</p>
+    <label for="global">全体への指示</label>
+    <textarea id="global" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="build" type="button">修正用の文を作る</button>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="status"></p>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <h2>レビュー結果の全文</h2>
+    <pre id="report">## Collection Log
+
+- 対象: `improve-cell-error-hints`
+- レビュー: Phase 1（前回レポートの指定なし）。A・B、C・D、F を並列レビューし、根拠を親側で照合した。
+- OpenSpec: `2.5.0`
+- schemaName: `spec-driven`
+- planningHome.root: `/home/betiz/projects/spirits`
+- changeRoot: `openspec/changes/improve-cell-error-hints/`
+- `skip_specs` / `retire_capabilities`: ともに未設定
+- `openspec/config.yaml`: rules あり
+- `openspec status`: 全4成果物が `done`。proposal → specs・design → tasks の依存関係。
+- `openspec instructions`: proposal、specs、design、tasks の全件取得成功。各 instruction・rules を適用。
+- `openspec validate improve-cell-error-hints --strict`: 終了コード0。
+- `openspec list`: 他の進行中の変更は `speed-up-check-and-build`。`tsrepl` の競合なし。
+- 規約正本: `docs/architecture/convention-registry.md`。全10規約（SHALL）、判定方法、依存許可表を確認。
+- 読み取り対象:
+  - change 内の `.openspec.yaml`、`intent.md`、`intent.html`、`proposal.md`、`design.md`、`tasks.md`、`specs/tsrepl/spec.md`
+  - `openspec/config.yaml`、`openspec/specs/tsrepl/spec.md`
+  - `packages/spirits/src/repl/{format,context,cell,registry}.ts`、`packages/spirits/src/tools.ts` の関連実装・依存関係
+  - `packages/spirits/test/{format,context,cell,rlm-cell}.test.ts` の関連箇所
+  - `docs/spirits-m1-repl.md`、`scripts/build-managed-pi-inputs.ts`、`packages/spirits/test/managed-pi-compat-guard.test.ts` の関連箇所
+- 存在しない現行 spec: なし。
+- 既存実装の検索: `packages/spirits/src`、`packages/spirits/test`、`scripts` で `suggestFix`、`MISSING_GLOBALS`、`isProxy`、`getOwnPropertyDescriptor`、`Levenshtein`、`editDistance`、`tsrepl_cell`、対象3分類のエラー文、`buildExtensionBundle` を検索。既存の未定義名抽出・専用提案・ログ記録・子の埋め込み処理を確認。
+- 更新順: `git log` に対象成果物の履歴なし。`ls -l` では intent（13:34）→ proposal・specs・design（13:44、相互の順序不明）→ tasks（13:45）。
+- ファイル変更、テスト、archive、sync は実行していない。
+
+## validate Result
+
+no report
+
+```text
+Change 'improve-cell-error-hints' is valid
+```
+
+## Intent Comparison
+
+- **Original Request → intent.md: traceable from the original request**
+  - A1〜A6、In scope、Completion Criteria は、3分類の改善、安全性、出力制限、既存機構の利用、効果測定に対応している。
+  - セル内局所変数の型推論を対象外とすることは、安全に確信できる場合だけ提示する制約と整合する。
+- **intent.md → proposal.md: traceable from the original request**
+  - What Changes の5項目はいずれも intent に対応する。
+  - 汎用提案の抑止は **BREAKING** と明記されており、依頼の「確信が持てないときは何も出さない」に根拠がある。
+- needs decision: なし。
+- out of scope: なし。
+- Next candidates: なし。
+- Lines: **16 / 60行**。上限以内。
+
+## Seams
+
+| # | Seam | Kind | Source (place in an artifact) | Matching Decision | Related convention ID | Finding |
+|---|---|---|---|---|---|---|
+| N-1 | `packages/spirits/src/repl/hints.ts` | boundary | proposal Impact、design Decision 4、tasks 2.1 | None | ARCH-REPL、ARCH-LAYER、ARCH-CYCLE | R-1 |
+
+`ReplContext` の検査口は既存クラスの拡張であり、独立した抽象型や差し替え口の新設ではない。`node:util` は既存ランタイムの組み込みであり、新しい外部依存には数えない。
+
+## Findings
+
+### [R-1] Blocker | F2
+
+- Target: `design.md` Decisions 1・4、`tasks.md` 2.1
+- Problem: 新しい `hints.ts` のモジュール境界を設ける判断が記録されていない。
+- Evidence: N-1。Decision 4 の「これらの値は `repl/hints.ts` の file-local 定数にする」は配置指定であり、モジュール分離自体の判断は absent (searched: Decisions 1〜7)。
+- Compared with: `packages/spirits/src/repl/format.ts` の既存 `suggestFix`、`missingName`。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 新規 `hints.ts` を設けず、既存の `format.ts` 内にヒント生成と定数を置く。関連する成果物とテスト配置を統一する（rule 4）。
+
+### [R-2] Blocker | B5・C5・E2
+
+- Target: `design.md` Decisions 3・5、`specs/tsrepl/spec.md`「型とキー名の安全な提示」、`tasks.md` 2.1・3.2
+- Problem: セル内の局所変数が同名の永続変数を隠している場合、別の変数の型を確信できる情報として提示してしまう。
+- Evidence: 「安全に読めた対象が `undefined` または関数でないことを確認して `typeof` の型だけを示す」。参照先の同一性を確認する条件は absent (searched: Decisions 2・3・5、型とキー名の各 Scenario)。
+- Compared with: 現行 `tsrepl` spec「永続コンテキスト」、`intent.md` A4・A5、Out of scope。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 失敗した識別子が永続側の対象を指すと確認できない場合は型・キーの提案を抑止する。局所変数の型推論を追加せず、同名の局所変数があるケースを抑止シナリオと実セル検証に加える（rule 1）。
+
+例えば、先行セルと失敗セルが次の場合である。
+
+```ts
+globalThis.note = "secret-value"
+```
+
+```ts
+const note = 1
+return note()
+```
+
+永続側も局所側も非関数だが、失敗した対象は `number` である。永続側の検査だけでは誤って `string` を提示できてしまう。通常のセル利用で発生し、依頼の誤ヒント禁止に直接反するため Blocker とする。
+
+### [R-3] Major | B4
+
+- Target: `specs/tsrepl/spec.md`「近い候補がない」「それ以外の未定義の識別子」
+- Problem: 候補がない場合に行の抜粋を残すかどうかが要件とシナリオで一致しない。
+- Evidence: 2か所の「元のエラー本文と行番号だけが残る」。
+- Compared with: 同ファイル「セル失敗時の安全なヒント」の「元のエラー本文、行番号、行の抜粋は維持する」および `intent.md` Completion Criteria。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 両シナリオとも、提案のみを省き、元のエラー本文・行番号・行の抜粋を維持する記述に統一する（rule 1）。
+
+### [R-4] Major | B4・B5・D3
+
+- Target: `specs/tsrepl/spec.md`「長い名前と多数の候補」「型とキー名の安全な提示」、`tasks.md` 2.1・3.1
+- Problem: 上限を超えた場合と、キー候補の最良距離が同率の場合の抑止を具体的に検証できない。
+- Evidence: 「長い名前の永続変数が多数」「提案は240文字以内で候補は3件以内」。キー提示の具体例は `read` / `write` の2件のみ。
+- Compared with: `design.md` Decisions 4・5 の80文字、240文字、3件超での一意性条件。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 上限内と超過時の出力を区別する具体例、および4件以上のキーで最良候補が同率になる例をシナリオと対応する検証に追加する（rule 2）。
+
+### [R-5] Major | D2
+
+- Target: `tasks.md` 1.1
+- Problem: 変更前の実ログがない環境では、ベースライン取得を apply 内で完了できない。
+- Evidence: 「既存のセッションログを読み取り専用で集計し」「ベースラインを一時JSONに保存する」。合成メタデータによる代替は4.3だけにある。
+- Compared with: `intent.md` Open Questions、`tasks.md` 4.3・Workflow follow-up。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 1.1 も実ログがない場合は合成メタデータで集計結果と再現性を検証し、変更前の実測値が未取得である事実を Workflow follow-up に残す（rule 4）。
+
+### [R-6] Major | D3
+
+- Target: `tasks.md` 3.2
+- Problem: 型・キーの正常な提示と、3分類の元の位置情報の維持を実セル経路で確認する条件が不足している。
+- Evidence: 3.2 の検証は「永続変数からの候補、値の漏えい防止、getter / Proxy の副作用の抑止、エラー後のコンテキスト維持」。
+- Compared with: delta spec「元のエラー位置を維持する」「型だけを示す」「使えるキー名を示す」「undefined の対象を示す」。現行 `packages/spirits/test/cell.test.ts:94–97` の位置確認は `null` 参照であり、対象3分類の検証ではない。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 3.2 の `cell.test.ts` に、各分類の実セルで期待する名前・型・キーと元メッセージ、変換後の行番号・抜粋を確認する条件を明記する（rule 4）。
+
+### [R-7] Major | C5・D4・E3
+
+- Target: `design.md` Decision 7、`tasks.md` 1.1・4.3・Workflow follow-up
+- Problem: 変更前後の標本を区別する条件がなく、同じログを再集計しても効果を比較できない。
+- Evidence: 「同じセッション集合・同じ期間・同じ集計クエリ」「トップレベルの `customType === "tsrepl_cell"` と `data.outcome` だけを読み」。
+- Compared with: `intent.md` A6・Completion Criteria、現行 `tsrepl` spec「セル実行ログの実行フィールド」。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 変更前版と変更後版で取得した重複しないログ集合を入力として区別し、同じ抽出条件・集計式で比較する手順を残す。実測できない側は未確認とする（rule 1）。
+
+同じログ集合・同じ期間を2回集計すれば、同じ結果になる。再現性の確認には使えるが、変更の効果測定にはならない。
+
+### [R-8] Major | F4
+
+- Target: `tasks.md` 2.1・3.1、`design.md` Decisions 1・3
+- Problem: 新しい3分類のパースと既存の未定義名抽出の責任分担が明示されず、同じエラー解析を二重に実装する余地がある。
+- Evidence: 2.1「3分類の anchored パース」、3.1「既存の `suggestFix` と `MISSING_GLOBALS` を維持しつつ拡張する」。
+- Compared with: `packages/spirits/src/repl/format.ts:207–229,240–248` の `MISSING_REFERENCE`、`MISSING_CALL`、`missingName`、`suggestFix`。
+- Confidence: estimated（既存処理を再利用する実装も可能だが、計画上の共有箇所が未指定）
+- Ruling: mechanical
+- Fix direction: 既存の未定義名抽出を専用提案と近似候補提示の共通処理として拡張し、同じ分類を別のパターンで再解析しないことを明記する（rule 1）。
+
+### [R-9] Major | D4
+
+- Target: `design.md` Migration Plan、`tasks.md` 4.1
+- Problem: 同一版での拡張バンドルと埋め込み子本体の再構築について、対応する検証箇所がタスクから特定できない。
+- Evidence: 「拡張バンドルと子用の埋め込み本体を同じ版で再構築」。対応する確認の明記は absent (searched: tasks 4.1〜4.3)。
+- Compared with: `scripts/build-managed-pi-inputs.ts:401–444` の `buildExtensionBundle`、`packages/spirits/test/managed-pi-compat-guard.test.ts:198` の既存呼び出し。
+- Confidence: confirmed
+- Ruling: mechanical
+- Fix direction: 4.1 に既存のバンドル構築を通るテストを対応付け、親と埋め込み子の同一版での再構築確認を明記する。新しいビルド経路は追加しない（rule 4）。
+
+## Findings Not Counted
+
+なし。
+
+## User Decisions
+
+None
+
+## Viewpoint Check
+
+以下は問題なし。
+
+- **A:** A1、A2、A3、A4、A5、A6
+- **B:** B1、B2、B3、B6、B7、B8、B9、B10、B11、B12、B13
+- **C:** C1、C2、C3、C4
+- **D:** D1、D5、D6、D7
+- **E:** E1
+- **F:** F1、F3、F5、F6
+
+archive 関連では、既存2要件の見出し一致、全既存シナリオの維持、追加5要件の名前の非衝突を確認した。REMOVED・RENAMED・capability の廃止はない。
+
+## Summary
+
+| 項目 | 結果 |
+|---|---|
+| Blocker | 2件: R-1、R-2 |
+| Major | 7件: R-3〜R-9 |
+| Minor | 0件 |
+| Findings Not Counted | 0件 |
+| needs decision | なし |
+| Seams | 1件: N-1（ユーザー判断対象なし） |
+| validate | PASS |
+| **Implementation start** | **NO** |
+
+実装開始を止める理由は、**新規モジュールの設計判断がないこと**と、**同名の局所変数に対して誤った型を提示できること**の2点。いずれもユーザー判断を追加せずに修正できる。
+
+Unconfirmed items:
+
+- 読み取り専用レビューのため、Bun での実セル動作、Proxy の trap、実ログの有無、変更後の効果は未実測。
+- 成果物に記載された過去ログの実例調査と `types.isProxy` の実測は、今回独立に再実行していない。
+- 成果物の分単位で同時刻の更新順は不明。内容の比較で判定した。
+
+## Fix Instructions
+
+```text
+/opsx-update improve-cell-error-hints
+レビュー指摘のうち、以下だけを change の成果物へ反映してください。記載のない変更は行わず、intent.md は変更しないでください。
+
+## Fix artifacts
+- [R-1] proposal.md、design.md、tasks.md: hints.ts の新規モジュール境界に設計判断がない。新規モジュールを設けず既存 format.ts 内にヒント生成と定数を置く。テストも既存 format.test.ts に集約し、同じファイルを編集するタスクは同一グループにまとめ、依存順と待つグループを整合させる（rule 4）。
+- [R-2] design.md Decisions 3・5、specs/tsrepl/spec.md「型とキー名の安全な提示」、tasks.md: 同名の局所変数と永続変数を区別できないと誤った型を提示する。失敗した参照先が永続側の対象だと確認できない場合は型・キーを提示しない。局所変数の型推論は追加せず、永続 note が文字列、局所 note が数値で note() が失敗する場合の抑止シナリオと実セル検証を追加する（rule 1）。
+- [R-3] specs/tsrepl/spec.md「近い候補がない」「それ以外の未定義の識別子」: 提案のみを省き、元のエラー本文・行番号・行の抜粋を維持する記述へ統一する（rule 1）。
+- [R-4] specs/tsrepl/spec.md、tasks.md: 候補名80文字、提案240文字、最大3件の上限内と超過時の期待結果を具体化し、4件以上のキーで最良候補が同率の場合のキー一覧抑止をシナリオと検証に加える（rule 2）。
+- [R-5] tasks.md 1.1: 変更前の実ログがない場合も合成メタデータで集計と再現性を確認できるようにし、実測値が未取得である事実を Workflow follow-up に残す（rule 4）。
+- [R-6] tasks.md 3.2: cell.test.ts で3分類の実セルを通し、期待する名前・型・キー、元メッセージ、変換後の行番号・抜粋を検証することを明記する（rule 4）。
+- [R-7] design.md Decision 7、tasks.md 1.1・4.3・Workflow follow-up: 同じログの再集計では効果を比較できない。変更前版と変更後版で取得した重複しないログ集合を区別し、同一の抽出条件・集計式で比較する手順を残す。実測できない側は未確認とし、ログ形式を変更しない（rule 1）。
+- [R-8] design.md Decisions 1・3、tasks.md: 既存 format.ts の未定義名抽出を専用提案と近似候補提示で共有し、同じ分類のパースを重複実装しないことを明記する（rule 1）。
+- [R-9] tasks.md 4.1: Migration Plan の同一版での再構築確認を、既存 buildExtensionBundle を通る managed-pi-compat-guard.test.ts の検証に対応付ける。新しいビルド経路は追加しない（rule 4）。
+
+## When done
+- スコープの基準は intent.md とする。基準から到達できない変更は追加せず、次の候補として報告する。
+- openspec validate improve-cell-error-hints --strict を実行し、項目ごとに変更ファイルと結果を報告する。
+- git 操作、openspec archive、openspec sync は実行しない。
+```</pre>
+    <script type="application/json" id="review-data">{"changeName":"improve-cell-error-hints","command":"/skill:openspec-update-change","fenceMin":3,"ownIdeaLabel":"自分の案","supplementLabel":"補足","globalInstructionLabel":"全体への指示","mechanicalHeading":"機械的な指摘","constraints":["選んだ選択肢・「自分の案」・補足・全体への指示は、利用者の決定として扱う。","この文に載った回答済みの Q と機械的な R-n、および全体への指示だけを見る。未回答の Q は反映しない。","範囲の基準は intent.md、それが無ければ proposal の Why と What Changes。基準から辿れない要求は実装せず「次の候補」として報告する。","intent.md は変えない。意図の改訂は intent.html と /spirits-intent-apply が担う。","git 操作・openspec archive・openspec sync はしない。"],"questions":[],"mechanicalRs":[{"id":"R-1","severity":"Blocker","target":"`design.md` Decisions 1・4、`tasks.md` 2.1","direction":"新規 `hints.ts` を設けず、既存の `format.ts` 内にヒント生成と定数を置く。関連する成果物とテスト配置を統一する（rule 4）。"},{"id":"R-2","severity":"Blocker","target":"`design.md` Decisions 3・5、`specs/tsrepl/spec.md`「型とキー名の安全な提示」、`tasks.md` 2.1・3.2","direction":"失敗した識別子が永続側の対象を指すと確認できない場合は型・キーの提案を抑止する。局所変数の型推論を追加せず、同名の局所変数があるケースを抑止シナリオと実セル検証に加える（rule 1）。"},{"id":"R-3","severity":"Major","target":"`specs/tsrepl/spec.md`「近い候補がない」「それ以外の未定義の識別子」","direction":"両シナリオとも、提案のみを省き、元のエラー本文・行番号・行の抜粋を維持する記述に統一する（rule 1）。"},{"id":"R-4","severity":"Major","target":"`specs/tsrepl/spec.md`「長い名前と多数の候補」「型とキー名の安全な提示」、`tasks.md` 2.1・3.1","direction":"上限内と超過時の出力を区別する具体例、および4件以上のキーで最良候補が同率になる例をシナリオと対応する検証に追加する（rule 2）。"},{"id":"R-5","severity":"Major","target":"`tasks.md` 1.1","direction":"1.1 も実ログがない場合は合成メタデータで集計結果と再現性を検証し、変更前の実測値が未取得である事実を Workflow follow-up に残す（rule 4）。"},{"id":"R-6","severity":"Major","target":"`tasks.md` 3.2","direction":"3.2 の `cell.test.ts` に、各分類の実セルで期待する名前・型・キーと元メッセージ、変換後の行番号・抜粋を確認する条件を明記する（rule 4）。"},{"id":"R-7","severity":"Major","target":"`design.md` Decision 7、`tasks.md` 1.1・4.3・Workflow follow-up","direction":"変更前版と変更後版で取得した重複しないログ集合を入力として区別し、同じ抽出条件・集計式で比較する手順を残す。実測できない側は未確認とする（rule 1）。"},{"id":"R-8","severity":"Major","target":"`tasks.md` 2.1・3.1、`design.md` Decisions 1・3","direction":"既存の未定義名抽出を専用提案と近似候補提示の共通処理として拡張し、同じ分類を別のパターンで再解析しないことを明記する（rule 1）。"},{"id":"R-9","severity":"Major","target":"`design.md` Migration Plan、`tasks.md` 4.1","direction":"4.1 に既存のバンドル構築を通るテストを対応付け、親と埋め込み子の同一版での再構築確認を明記する。新しいビルド経路は追加しない（rule 4）。"}],"nothingText":"反映するものはありません。"}</script>
+    <script type="module">
+/**
+ * The browser side of a review page: the pure function that turns what the person answered into the text
+ * `/skill:openspec-update-change` reads back.
+ *
+ * This file is the product, not a copy of it. The page embeds it as a source string (Bun's text loader,
+ * `html.ts`) and `bun test` imports it as a module, so the shape of a review text has exactly one
+ * implementation and the case that pins it runs the code the browser runs (design Decision 5). That is
+ * why it is plain JavaScript: it has to survive being pasted into a module script element with no build
+ * step, and it has to stay importable where `node:` specifiers do not exist. Nothing in it may spell an
+ * HTML script tag either, opening or closing: this file's own text is what goes inside one.
+ *
+ * Nothing here touches the DOM or a browser API. The page hands over the parsed questions, the mechanical
+ * findings, and the global instruction, and gets a string back.
+ *
+ * The words of the wire form — the command the text opens with, the labels of its parts, the shortest
+ * fence, and the sentences that close it — belong to `src/constants.ts`. This file holds none of them: the
+ * page carries them in its embedded data and hands them in, so a rename on the product side cannot leave a
+ * page building a text for a command nobody registers (d-verify2 W-3). A call that names none of them is a
+ * wiring mistake, and it fails here rather than as a text nobody can act on.
+ *
+ * The whole point of the shape is that the update step reads this text and acts without opening the review
+ * again: every choice therefore carries its option's own description, and every mechanical finding its
+ * target and its direction (spec `opsx-review-html` / 修正用の文が伝える内容).
+ */
+
+/** The caller's wiring, read once: the words and numbers the text is made of. */
+function reviewForm(input) {
+	const command = input.command;
+	const fenceMin = input.fenceMin;
+	const template = input.template;
+	const missing =
+		typeof command !== "string" ||
+		command === "" ||
+		!Number.isFinite(fenceMin) ||
+		template === null ||
+		template === undefined ||
+		typeof template.ownIdeaLabel !== "string" ||
+		typeof template.supplementLabel !== "string" ||
+		typeof template.globalInstructionLabel !== "string" ||
+		typeof template.mechanicalHeading !== "string" ||
+		!Array.isArray(template.constraints);
+	if (missing) {
+		// A page built without them would write `/undefined …` into the terminal and a text with no rules at
+		// its end, so say which wiring is missing rather than hand out a text no update step can read.
+		throw new TypeError(
+			"buildReviewText needs the command name, the fence floor, and the template (labels and constraints) from the caller",
+		);
+	}
+	return { command, fenceMin, template };
+}
+
+/**
+ * The value the page's "自分の案" radio carries: the answer that is not an option's position.
+ *
+ * `html.ts` writes it into the same attribute as an option's position, and the fork between an option and
+ * the free input is decided here rather than there. One rule for "which of the two did this question get
+ * answered with", in the one file both readers exercise: a page that decided it itself would put the rule on
+ * the side no test reaches.
+ */
+const OWN_IDEA = "own";
+
+/** The text of a field, with the whitespace around it cut off. */
+function trimmed(value) {
+	return String(value === null || value === undefined ? "" : value).replace(/^\s+/u, "").replace(/\s+$/u, "");
+}
+
+/**
+ * A fence longer than any backtick run in `content`, and at least `min` backticks.
+ *
+ * A quote that is not longer than the content's own run would end early and let the rest of the input be
+ * read as structure — which is how a pasted answer could open a heading of its own.
+ */
+export function reviewFenceFor(content, min) {
+	let longest = 0;
+	for (const run of String(content).match(/`+/gu) ?? []) longest = run.length > longest ? run.length : longest;
+	return "`".repeat(longest + 1 > min ? longest + 1 : min);
+}
+
+/** One quoted free-input answer: the label, then the content inside a fence that cannot be closed early. */
+function quote(label, content, min) {
+	const body = trimmed(content);
+	if (body === "") return "";
+	const fence = reviewFenceFor(body, min);
+	return `- ${label}:\n${fence}\n${body}\n${fence}`;
+}
+
+/**
+ * The option a question was answered with, or undefined when its radio carries something else.
+ *
+ * A page hands over the radio's own value: an option's position, {@link OWN_IDEA}, or nothing at all. A
+ * question whose list never parsed has no radios and no position to carry, so its free field stands on its
+ * own and is answered by what it holds.
+ */
+function pickedOption(question) {
+	const options = question.options ?? [];
+	const value = question.selected;
+	if (options.length === 0 || value === undefined || value === null) return undefined;
+	if (String(value) === OWN_IDEA) return undefined;
+	const position = Number(value);
+	if (!Number.isInteger(position) || position < 0 || position >= options.length) return undefined;
+	return options[position];
+}
+
+/** Whether the free field under "自分の案" belongs to this answer, which is a choice of the page's radio. */
+function ownChosen(question) {
+	const options = question.options ?? [];
+	if (options.length === 0) return true;
+	return question.selected !== undefined && question.selected !== null && String(question.selected) === OWN_IDEA;
+}
+
+/** The section of one answered question: what was asked, what was picked, and what was added. */
+function questionSection(question, form) {
+	const lines = [`### ${question.id}`];
+	if (trimmed(question.related) !== "") lines.push(`- 対応: ${trimmed(question.related)}`);
+	if (trimmed(question.ask) !== "") lines.push(`- Question: ${trimmed(question.ask)}`);
+	const option = pickedOption(question);
+	if (option !== undefined) {
+		const description = trimmed(option.description);
+		lines.push(description === "" ? `- Chosen option: ${trimmed(option.name)}` : `- Chosen option: ${trimmed(option.name)} — ${description}`);
+	}
+	// Re-picking an option drops the idea typed beside it earlier: two answers to one question would leave
+	// the update step choosing between them (spec 修正用の文の形).
+	const own = ownChosen(question) ? quote(form.template.ownIdeaLabel, question.ownIdea, form.fenceMin) : "";
+	if (own !== "") lines.push(own);
+	const supplement = quote(form.template.supplementLabel, question.supplement, form.fenceMin);
+	if (supplement !== "") lines.push(supplement);
+	return lines.join("\n");
+}
+
+/** The mechanical findings, as one list: each item names the file or heading it touches and the fix. */
+function mechanicalSection(findings) {
+	const lines = [];
+	for (const finding of findings) {
+		const head = trimmed(finding.severity) === "" ? `- ${finding.id}` : `- ${finding.id} (${trimmed(finding.severity)})`;
+		const parts = [head];
+		if (trimmed(finding.target) !== "") parts.push(`  - Target: ${trimmed(finding.target)}`);
+		if (trimmed(finding.direction) !== "") parts.push(`  - Fix direction: ${trimmed(finding.direction)}`);
+		lines.push(parts.join("\n"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Build the text `/skill:openspec-update-change` reads, or report that there is nothing to send.
+ *
+ * The first line is the command word and the change name and nothing else: the text goes into the same
+ * input field a command is typed into, and that step reads the rest of the lines as its argument. An answer
+ * arrives as `{ kind: "nothing" }` when no question was answered, no mechanical finding is on the page, and
+ * the global instruction is empty — there is then no decision for the update to carry, and a text saying so
+ * would be an instruction to change something (spec 修正用の文を作る).
+ */
+export function buildReviewText(input) {
+	if (input === null || input === undefined) {
+		throw new TypeError("buildReviewText needs an input");
+	}
+	const form = reviewForm(input);
+	// A question is answered when its radio stands on something: an option, or the free input that stands
+	// beside them. A question nobody touched is no section at all (spec 修正用の文の形).
+	const answers = (input.questions ?? []).filter(
+		(question) => pickedOption(question) !== undefined || (ownChosen(question) && trimmed(question.ownIdea) !== ""),
+	);
+	const findings = input.mechanicalRs ?? [];
+	const globalInstruction = trimmed(input.globalInstruction);
+	if (answers.length === 0 && findings.length === 0 && globalInstruction === "") return { kind: "nothing" };
+
+	const blocks = [`${form.command} ${input.changeName}`];
+	for (const answer of answers) blocks.push(questionSection(answer, form));
+	if (findings.length > 0) blocks.push(`${form.template.mechanicalHeading}\n${mechanicalSection(findings)}`);
+	if (globalInstruction !== "") {
+		const fence = reviewFenceFor(globalInstruction, form.fenceMin);
+		blocks.push(`${form.template.globalInstructionLabel}\n${fence}\n${globalInstruction}\n${fence}`);
+	}
+
+	// The rules close the text rather than open it: the first thing the update step reads is its own
+	// argument, and the last thing is what it must not do on the way.
+	blocks.push(`---\n${form.template.constraints.map((line) => `- ${line}`).join("\n")}`);
+	return { kind: "text", text: blocks.join("\n\n") };
+}
+
+
+const data = JSON.parse(document.getElementById("review-data").textContent);
+const output = document.getElementById("output");
+const status = document.getElementById("status");
+
+// With options to choose from, the free field belongs to "自分の案" alone: an answer typed beside a chosen
+// option would be two answers to one question, so it starts disabled and opens only for that radio. A
+// question without options has no such fork (spec 選択肢が無い Q).
+for (const box of document.querySelectorAll("fieldset[data-question]")) {
+	const own = box.querySelector("textarea[id$='-own']");
+	// A question whose field is already open had no options to fork the answer on, so it has no radios and
+	// needs no handler.
+	if (own === null || !own.disabled) continue;
+	for (const radio of box.querySelectorAll("input[type=radio]")) {
+		radio.addEventListener("change", () => {
+			own.disabled = !(radio.checked && radio.value === "own");
+		});
+	}
+}
+
+/** The answered questions, in the page's own order. */
+function answers() {
+	const list = [];
+	for (const [index, box] of [...document.querySelectorAll("fieldset[data-question]")].entries()) {
+		const question = data.questions[index];
+		if (question === undefined) continue;
+		const own = box.querySelector("textarea[id$='-own']");
+		const supplement = box.querySelector("textarea[id$='-supplement']");
+		const chosen = box.querySelector("input[type=radio]:checked");
+		// The radio's own value goes over untouched. Which of an option and the free field that names it is
+		// buildReviewText's rule, not this page's (spec 修正用の文の形).
+		list.push({
+			id: question.id,
+			related: question.title,
+			ask: question.ask,
+			options: question.options,
+			selected: chosen === null ? undefined : chosen.value,
+			ownIdea: own === null ? "" : own.value,
+			supplement: supplement === null ? "" : supplement.value,
+		});
+	}
+	return list;
+}
+
+/** Copy the text, or select it when this browser will not hand a clipboard to a local file. */
+async function copy() {
+	if (output.value === "") return;
+	try {
+		await navigator.clipboard.writeText(output.value);
+		status.textContent = "コピーしました。ターミナルの入力欄に貼って送信してください。";
+	} catch {
+		output.select();
+		status.textContent = "クリップボードが使えないため全文を選択しました。コピーしてターミナルの入力欄に貼ってください。";
+	}
+}
+
+document.getElementById("build").addEventListener("click", () => {
+	const built = buildReviewText({
+		changeName: data.changeName,
+		command: data.command,
+		fenceMin: data.fenceMin,
+		template: {
+			ownIdeaLabel: data.ownIdeaLabel,
+			supplementLabel: data.supplementLabel,
+			globalInstructionLabel: data.globalInstructionLabel,
+			mechanicalHeading: data.mechanicalHeading,
+			constraints: data.constraints,
+		},
+		questions: answers(),
+		mechanicalRs: data.mechanicalRs,
+		globalInstruction: document.getElementById("global").value,
+	});
+	if (built.kind === "nothing") {
+		output.value = "";
+		status.textContent = data.nothingText;
+		return;
+	}
+// Building is not copying: the person reads the text before it goes anywhere, so only the copy button
+// writes the clipboard or falls back to selecting it (spec 修正用の文を作るとコピー).
+	output.value = built.text;
+	status.textContent = "作りました。内容を確認してコピーボタンを押してください。";
+});
+
+document.getElementById("copy").addEventListener("click", () => {
+	void copy();
+});
+    </script>
+  </body>
+</html>
